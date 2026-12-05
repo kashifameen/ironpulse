@@ -148,7 +148,7 @@ data class WearCompleteSetCommand(
 
 @Serializable
 data class AppSettings(
-    val serverUrl: String = "http://192.168.1.100:8000",
+    val serverUrl: String = "https://ironpulse.kashjelly.vip",
     val authToken: String = "",
     val userEmail: String = "",
     val username: String = "",

@@ -152,13 +152,29 @@ fun SettingsScreen(vm: IronPulseViewModel) {
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Self-Hosted Server (VPS / Proxmox)", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "VPS HTTPS" to "https://ironpulse.kashjelly.vip",
+                        "VPS IP" to "http://192.255.232.91:8000",
+                        "Proxmox" to "http://192.168.1.111:8000",
+                    ).forEach { (label, url) ->
+                        FilterChip(
+                            selected = serverUrl == url,
+                            onClick = {
+                                serverUrl = url
+                                vm.updateSettings { s -> s.copy(serverUrl = url) }
+                            },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = {
                         serverUrl = it
                         vm.updateSettings { s -> s.copy(serverUrl = it) }
                     },
-                    label = { Text("Server URL (e.g. http://192.168.1.50:8000)") },
+                    label = { Text("Server URL") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
