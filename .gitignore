@@ -8,6 +8,7 @@ backend/media/
 
 # Android / Gradle
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/**/build/
 *.iml
