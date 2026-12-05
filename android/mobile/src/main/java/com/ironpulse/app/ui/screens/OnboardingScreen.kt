@@ -1,0 +1,462 @@
+package com.ironpulse.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.MotivationLibrary
+import com.ironpulse.app.data.ProgressiveOverloadEngine
+import com.ironpulse.app.ui.theme.BgDark
+import com.ironpulse.app.ui.theme.BorderSubtle
+import com.ironpulse.app.ui.theme.CyanAccent
+import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.GoldPr
+import com.ironpulse.app.ui.theme.HeroBlueGradient
+import com.ironpulse.app.ui.theme.MagentaAccent
+import com.ironpulse.app.ui.theme.QuotePurpleGradient
+import com.ironpulse.app.ui.theme.SurfaceDark
+import com.ironpulse.app.ui.theme.SurfaceElevated
+import com.ironpulse.app.ui.theme.TextMuted
+import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.app.ui.theme.goalAccentColor
+
+private data class GoalOption(
+    val key: String,
+    val emoji: String,
+    val title: String,
+    val subtitle: String,
+)
+
+private val GOAL_OPTIONS = listOf(
+    GoalOption(
+        key = "muscle_building",
+        emoji = "💪",
+        title = "Build Muscle (Hypertrophy)",
+        subtitle = "8–12 rep hypertrophy progression, muscle volume & recovery tracking",
+    ),
+    GoalOption(
+        key = "strength",
+        emoji = "🏋️",
+        title = "Build Raw Strength",
+        subtitle = "Heavy compound lifts, 3–6 rep progression & estimated 1RM PRs",
+    ),
+    GoalOption(
+        key = "fat_loss",
+        emoji = "🔥",
+        title = "Fat Loss & Conditioning",
+        subtitle = "Higher rep density, shorter rest timers & bodyweight goal tracking",
+    ),
+    GoalOption(
+        key = "athletic",
+        emoji = "⚡",
+        title = "Athletic Performance",
+        subtitle = "Explosive power, balanced split & all-around fitness",
+    ),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OnboardingScreen(vm: IronPulseViewModel) {
+    val settings by vm.settings.collectAsState()
+    val measurements by vm.measurements.collectAsState()
+    val latestWeight = remember(measurements, settings.startingBodyWeight) {
+        measurements.firstOrNull { it.bodyWeight != null }?.bodyWeight ?: settings.startingBodyWeight
+    }
+
+    var step by remember { mutableIntStateOf(0) } // 0 = Profile (Name, Age, Weight), 1 = Goals & Schedule
+
+    var name by remember { mutableStateOf(settings.username) }
+    var ageText by remember { mutableStateOf(settings.userAge?.toString().orEmpty()) }
+    var weightUnit by remember { mutableStateOf(settings.weightUnit) }
+    var weightText by remember {
+        mutableStateOf(latestWeight?.let { ProgressiveOverloadEngine.formatWeight(it) }.orEmpty())
+    }
+    var goalWeightText by remember {
+        mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) }.orEmpty())
+    }
+
+    var selectedGoal by remember { mutableStateOf(settings.fitnessGoal) }
+    var daysPerWeek by remember { mutableIntStateOf(settings.weeklyWorkoutGoal.coerceIn(2, 6)) }
+    var equipmentProfile by remember { mutableStateOf("full_gym") }
+    var experienceLevel by remember { mutableStateOf(settings.experienceLevel) }
+    var autoBuildPlan by remember { mutableStateOf(true) }
+
+    val (welcomeQuote, welcomeAuthor) = remember { MotivationLibrary.quoteForToday(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Brand & Step Indicator
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.FitnessCenter, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("IRON", color = CyanAccent, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                Text("PULSE", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+            }
+            TextButton(onClick = { vm.skipOnboarding() }) {
+                Text("Skip for now", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (step == 0) "STEP 1 OF 2 • ABOUT YOU" else "STEP 2 OF 2 • YOUR GOALS",
+                    color = CyanAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = if (step == 0) "50%" else "100%",
+                    color = EmeraldPr,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { if (step == 0) 0.5f else 1f },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                color = EmeraldPr,
+                trackColor = SurfaceElevated,
+            )
+        }
+
+        // Hero Welcome Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(HeroBlueGradient)
+                .border(1.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                .padding(18.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (step == 0) "Welcome! Let's build your profile" else "What are we chasing together?",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = if (step == 0) {
+                        "Tell IronPulse your name, age & weight so we can personalize your workouts, progressive overload targets & body tracker."
+                    } else {
+                        "Pick your primary fitness goal and weekly schedule — IronPulse will tailor your plan & daily coaching."
+                    },
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+        }
+
+        if (step == 0) {
+            // STEP 1: Name, Age, Weight Unit, Current & Goal Weight
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark, RoundedCornerShape(16.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Your Name") },
+                    placeholder = { Text("e.g. Kashif") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                OutlinedTextField(
+                    value = ageText,
+                    onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
+                    label = { Text("Age (years)") },
+                    placeholder = { Text("e.g. 28") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Text("Preferred Weight Unit", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = weightUnit == "kg",
+                        onClick = { weightUnit = "kg" },
+                        label = { Text("Kilograms (kg)", fontWeight = FontWeight.SemiBold) },
+                    )
+                    FilterChip(
+                        selected = weightUnit == "lb",
+                        onClick = { weightUnit = "lb" },
+                        label = { Text("Pounds (lb)", fontWeight = FontWeight.SemiBold) },
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = weightText,
+                        onValueChange = { weightText = it },
+                        label = { Text("Current Weight ($weightUnit)") },
+                        placeholder = { Text(if (weightUnit == "kg") "80" else "176") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = goalWeightText,
+                        onValueChange = { goalWeightText = it },
+                        label = { Text("Goal ($weightUnit, opt)") },
+                        placeholder = { Text(if (weightUnit == "kg") "75" else "165") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+            }
+
+            // Motivational Quote Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(QuotePurpleGradient)
+                    .border(1.dp, MagentaAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("⚡ DAY ONE MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = "\"$welcomeQuote\"",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        lineHeight = 19.sp,
+                    )
+                    Text("— $welcomeAuthor", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                }
+            }
+
+            Button(
+                onClick = { step = 1 },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text("Next: Choose Your Goals", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.Black)
+            }
+        } else {
+            // STEP 2: Primary Fitness Goal, Days/Week, Equipment, Experience
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("1. Primary Fitness Goal", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                GOAL_OPTIONS.forEach { opt ->
+                    val isSelected = selectedGoal == opt.key
+                    val accent = goalAccentColor(opt.key)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) accent.copy(alpha = 0.2f) else SurfaceDark)
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) accent else BorderSubtle,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .clickable { selectedGoal = opt.key }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "${opt.emoji}  ${opt.title}",
+                                color = if (isSelected) Color.White else TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = opt.subtitle,
+                                color = if (isSelected) Color.White.copy(alpha = 0.85f) else TextMuted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        if (isSelected) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark, RoundedCornerShape(16.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("2. Training Days per Week ($daysPerWeek days)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(2, 3, 4, 5, 6).forEach { d ->
+                        FilterChip(
+                            selected = daysPerWeek == d,
+                            onClick = { daysPerWeek = d },
+                            label = { Text("$d days", fontSize = 12.sp) },
+                        )
+                    }
+                }
+
+                Text("3. Equipment Access", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "full_gym" to "Full Gym",
+                        "dumbbells_only" to "Dumbbells Only",
+                        "bodyweight" to "Bodyweight",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = equipmentProfile == key,
+                            onClick = { equipmentProfile = key },
+                            label = { Text(label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+
+                Text("4. Experience Level", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "beginner" to "Beginner",
+                        "intermediate" to "Intermediate",
+                        "advanced" to "Advanced",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = experienceLevel == key,
+                            onClick = { experienceLevel = key },
+                            label = { Text(label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tailor my starter plan automatically", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Generates an optimal split matched to your goal & days", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(checked = autoBuildPlan, onCheckedChange = { autoBuildPlan = it })
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { step = 0 },
+                    modifier = Modifier.height(54.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Back")
+                }
+                Button(
+                    onClick = {
+                        vm.completeOnboarding(
+                            name = name.trim(),
+                            age = ageText.toIntOrNull()?.takeIf { it in 10..110 },
+                            weightUnit = weightUnit,
+                            currentWeight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
+                            goalWeight = goalWeightText.toDoubleOrNull()?.takeIf { it > 0.0 },
+                            fitnessGoal = selectedGoal,
+                            daysPerWeek = daysPerWeek,
+                            equipmentProfile = equipmentProfile,
+                            experienceLevel = experienceLevel,
+                            autoBuildPlan = autoBuildPlan,
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                    modifier = Modifier.weight(1f).height(54.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text("Start Training 🚀", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}

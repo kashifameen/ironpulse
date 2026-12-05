@@ -1,8 +1,11 @@
 package com.ironpulse.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,10 +49,12 @@ import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     vm: IronPulseViewModel,
@@ -66,6 +71,7 @@ fun SettingsScreen(
     var fitbitMcpToken by remember(settings.fitbitMcpToken) { mutableStateOf(settings.fitbitMcpToken) }
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
+    var ageText by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
     var password by remember { mutableStateOf("") }
     var goalWeightText by remember(settings.goalBodyWeight) {
         mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
@@ -88,6 +94,69 @@ fun SettingsScreen(
             if (onClose != null) {
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary)
+                }
+            }
+        }
+
+        // Athlete Profile Card (Name, Age, Goal, Experience & Re-run Setup)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Athlete Profile", color = CyanAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = {
+                            username = it
+                            vm.updateSettings { s -> s.copy(username = it) }
+                        },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { it.isDigit() }.take(3)
+                            ageText = clean
+                            vm.updateSettings { s -> s.copy(userAge = clean.toIntOrNull()) }
+                        },
+                        label = { Text("Age") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.7f),
+                    )
+                }
+
+                Text("Primary Fitness Goal", color = TextMuted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "muscle_building" to "💪 Build Muscle",
+                        "strength" to "🏋️ Strength",
+                        "fat_loss" to "🔥 Fat Loss",
+                        "athletic" to "⚡ Athletic",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = settings.fitnessGoal == key,
+                            onClick = { vm.updateSettings { it.copy(fitnessGoal = key) } },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onClose?.invoke()
+                        vm.resetOnboarding()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Re-run Welcome Profile & Goal Setup", color = PurpleAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

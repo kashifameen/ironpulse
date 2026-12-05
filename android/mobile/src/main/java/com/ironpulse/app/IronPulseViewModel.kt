@@ -194,7 +194,63 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val all = _allExercises.value
         val ex = all.firstOrNull { it.id == exerciseId }
             ?: if (exerciseName.isNotBlank()) all.firstOrNull { it.name.equals(exerciseName, ignoreCase = true) } else null
-        return repo.alternativesFor(ex, all, limit = 40)
+        return repo.alternativesFor(ex, all, limit = 200)
+    }
+
+    fun completeOnboarding(
+        name: String,
+        age: Int?,
+        weightUnit: String,
+        currentWeight: Double?,
+        goalWeight: Double?,
+        fitnessGoal: String,
+        daysPerWeek: Int,
+        equipmentProfile: String,
+        experienceLevel: String,
+        autoBuildPlan: Boolean,
+    ) {
+        val safeDays = daysPerWeek.coerceIn(2, 6)
+        updateSettings { s ->
+            s.copy(
+                hasCompletedOnboarding = true,
+                username = name.ifBlank { s.username },
+                userAge = age,
+                weightUnit = weightUnit,
+                startingBodyWeight = currentWeight ?: s.startingBodyWeight,
+                goalBodyWeight = goalWeight ?: s.goalBodyWeight,
+                fitnessGoal = fitnessGoal,
+                experienceLevel = experienceLevel,
+                weeklyWorkoutGoal = safeDays,
+                barWeightKg = if (weightUnit == "lb") 45.0 else 20.0,
+            )
+        }
+        if (currentWeight != null && currentWeight > 0.0) {
+            logMeasurement(bodyWeight = currentWeight, notes = "Starting weight (profile setup)")
+        }
+        if (autoBuildPlan) {
+            val trainingDays = when (safeDays) {
+                2 -> listOf("TUE", "FRI")
+                3 -> listOf("MON", "WED", "FRI")
+                4 -> listOf("MON", "TUE", "THU", "FRI")
+                5 -> listOf("MON", "TUE", "WED", "THU", "FRI")
+                else -> listOf("MON", "TUE", "WED", "THU", "FRI", "SAT")
+            }
+            generateAndSavePlan(
+                goal = fitnessGoal,
+                splitType = "auto",
+                trainingDays = trainingDays,
+                equipmentProfile = equipmentProfile,
+                experienceLevel = experienceLevel,
+            )
+        }
+    }
+
+    fun skipOnboarding() {
+        updateSettings { it.copy(hasCompletedOnboarding = true) }
+    }
+
+    fun resetOnboarding() {
+        updateSettings { it.copy(hasCompletedOnboarding = false) }
     }
 
     fun toggleFavoriteExercise(exerciseId: String) {

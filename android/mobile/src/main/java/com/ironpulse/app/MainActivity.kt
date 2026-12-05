@@ -56,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironpulse.app.ui.screens.ExercisesScreen
 import com.ironpulse.app.ui.screens.HistoryScreen
 import com.ironpulse.app.ui.screens.HomeScreen
+import com.ironpulse.app.ui.screens.OnboardingScreen
 import com.ironpulse.app.ui.screens.PlanScreen
 import com.ironpulse.app.ui.screens.SettingsScreen
 import com.ironpulse.app.ui.screens.WorkoutScreen
@@ -95,6 +96,12 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     val context = LocalContext.current
     val workout by vm.workout.collectAsState()
     val settings by vm.settings.collectAsState()
+
+    // First-launch profile & goal setup wizard
+    if (!settings.hasCompletedOnboarding) {
+        OnboardingScreen(vm = vm)
+        return
+    }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var planSubTab by rememberSaveable { mutableIntStateOf(0) }

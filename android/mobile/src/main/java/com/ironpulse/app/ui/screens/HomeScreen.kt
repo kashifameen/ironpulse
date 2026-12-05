@@ -138,12 +138,18 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Greeting + Streak Pill
+        val goalLabel = when (settings.fitnessGoal) {
+            "strength" -> "🏋️ Strength"
+            "fat_loss" -> "🔥 Fat Loss"
+            "athletic" -> "⚡ Athletic"
+            else -> "💪 Build Muscle"
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (settings.username.isNotBlank()) "$greeting, ${settings.username}" else "$greeting, Athlete",
                     color = TextPrimary,
@@ -151,9 +157,10 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = activePlan?.name ?: "Build your training habit",
-                    color = TextMuted,
-                    fontSize = 13.sp,
+                    text = "$goalLabel • ${activePlan?.name ?: "Build your training habit"}",
+                    color = CyanAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Row(

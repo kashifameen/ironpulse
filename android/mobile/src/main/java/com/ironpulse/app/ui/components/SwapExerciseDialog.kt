@@ -3,6 +3,7 @@ package com.ironpulse.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +18,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -42,21 +47,52 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ironpulse.app.data.EquipmentFilter
+import com.ironpulse.app.data.EquipmentGroup
+import com.ironpulse.app.data.EquipmentGrouping
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.GoldPr
 import com.ironpulse.app.ui.theme.HeroBlueGradient
+import com.ironpulse.app.ui.theme.MagentaAccent
+import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
+import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 import com.ironpulse.app.ui.theme.muscleAccentColor
 import com.ironpulse.shared.Exercise
 
+private fun equipmentGroupColor(group: EquipmentGroup): Color = when (group) {
+    EquipmentGroup.DUMBBELL -> SunsetOrange
+    EquipmentGroup.BARBELL -> CyanAccent
+    EquipmentGroup.KETTLEBELLS -> GoldPr
+    EquipmentGroup.MACHINES -> PurpleAccent
+    EquipmentGroup.CABLES -> ElectricBlue
+    EquipmentGroup.BODYWEIGHT -> EmeraldPr
+    EquipmentGroup.BANDS_OTHER -> MagentaAccent
+}
+
+private fun equipmentFilterColor(filter: EquipmentFilter): Color = when (filter) {
+    EquipmentFilter.ALL -> CyanAccent
+    EquipmentFilter.FREE_WEIGHTS -> SunsetOrange
+    EquipmentFilter.DUMBBELL -> SunsetOrange
+    EquipmentFilter.BARBELL -> CyanAccent
+    EquipmentFilter.MACHINES -> PurpleAccent
+    EquipmentFilter.CABLES -> ElectricBlue
+    EquipmentFilter.KETTLEBELLS -> GoldPr
+    EquipmentFilter.BODYWEIGHT -> EmeraldPr
+    EquipmentFilter.BANDS_OTHER -> MagentaAccent
+}
+
 /**
  * Full-screen, rock-solid Swap Exercise Dialog used in both Active Workouts and Workout Plans.
- * Avoids AlertDialog + LazyColumn measurement bugs, includes instant search across all 876+
- * exercises, Recommended Same-Muscle tab, and 1-tap How-To-Perform preview before swapping!
+ * Features instant search across all 876+ exercises, Same-Muscle vs All Exercises scope,
+ * Equipment Filters (Free Weights, Dumbbell, Barbell, Machines, Cables, Kettlebells, Bodyweight, Bands),
+ * collapsible "Group by Equipment" sections, and 1-tap How-To-Perform preview before swapping!
  */
 @Composable
 fun SwapExerciseDialog(
@@ -69,16 +105,35 @@ fun SwapExerciseDialog(
 ) {
     var query by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(alternatives.isEmpty()) }
+    var selectedEquipment by remember { mutableStateOf(EquipmentFilter.ALL) }
+    var groupByEquipment by remember { mutableStateOf(true) }
+    var collapsedGroups by remember { mutableStateOf(emptySet<EquipmentGroup>()) }
 
-    val displayed = remember(query, showAll, alternatives, allExercises) {
+    // Step 1: Scope + search query (used for live filter counts)
+    val scopedAndSearched = remember(query, showAll, alternatives, allExercises) {
         val base = if (showAll || query.isNotBlank()) allExercises else alternatives
         val q = query.trim().lowercase()
-        if (q.isEmpty()) base.take(150)
+        if (q.isEmpty()) base
         else base.filter { ex ->
             ex.name.lowercase().contains(q) ||
                 ex.primaryMuscles.any { it.lowercase().contains(q) } ||
-                (ex.equipment?.lowercase()?.contains(q) == true)
-        }.take(150)
+                (ex.equipment?.lowercase()?.contains(q) == true) ||
+                EquipmentGrouping.groupOf(ex.equipment).label.lowercase().contains(q)
+        }
+    }
+
+    val filterCounts = remember(scopedAndSearched) {
+        EquipmentGrouping.countsByFilter(scopedAndSearched)
+    }
+
+    // Step 2: Apply chosen Equipment filter
+    val displayed = remember(scopedAndSearched, selectedEquipment) {
+        EquipmentGrouping.filter(scopedAndSearched, selectedEquipment).take(220)
+    }
+
+    // Step 3: Optionally group by Equipment category
+    val groupedSections = remember(displayed, groupByEquipment) {
+        if (groupByEquipment) EquipmentGrouping.grouped(displayed) else emptyList()
     }
 
     Dialog(
@@ -121,7 +176,7 @@ fun SwapExerciseDialog(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search any of ${allExercises.size} exercises...") },
+                placeholder = { Text("Search ${allExercises.size} exercises, muscles, or equipment...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -136,7 +191,13 @@ fun SwapExerciseDialog(
 
             Spacer(Modifier.height(8.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Scope + Group-by-Equipment Toggle Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FilterChip(
                     selected = !showAll && query.isBlank(),
                     onClick = {
@@ -148,79 +209,238 @@ fun SwapExerciseDialog(
                 FilterChip(
                     selected = showAll || query.isNotBlank(),
                     onClick = { showAll = true },
-                    label = { Text("All Exercises (${allExercises.size})", fontSize = 12.sp) },
+                    label = { Text("All (${allExercises.size})", fontSize = 12.sp) },
+                )
+                FilterChip(
+                    selected = groupByEquipment,
+                    onClick = { groupByEquipment = !groupByEquipment },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PurpleAccent.copy(alpha = 0.28f),
+                        selectedLabelColor = Color.White,
+                    ),
+                    label = {
+                        Text(
+                            if (groupByEquipment) "▦ Grouped ✓" else "▦ Group by Equipment",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            // Equipment Category Filter Chips (Free Weights, Dumbbell, Barbell, Machines, Cables, etc.)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                EquipmentFilter.entries.forEach { eqFilter ->
+                    val count = filterCounts[eqFilter] ?: 0
+                    if (eqFilter == EquipmentFilter.ALL || count > 0 || selectedEquipment == eqFilter) {
+                        val chipColor = equipmentFilterColor(eqFilter)
+                        FilterChip(
+                            selected = selectedEquipment == eqFilter,
+                            onClick = {
+                                selectedEquipment = if (selectedEquipment == eqFilter) EquipmentFilter.ALL else eqFilter
+                                collapsedGroups = emptySet()
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = chipColor.copy(alpha = 0.25f),
+                                selectedLabelColor = Color.White,
+                            ),
+                            label = {
+                                Text(
+                                    text = "${eqFilter.emoji} ${eqFilter.label} ($count)",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selectedEquipment == eqFilter) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             Text(
-                "Tap any exercise to swap immediately, or tap ⓘ to see how to do it first.",
+                "Tap any exercise to swap immediately, or tap ⓘ to view its form guide first.",
                 color = TextMuted,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
             )
 
             Spacer(Modifier.height(8.dp))
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                items(displayed, key = { it.id }) { ex ->
-                    val accent = muscleAccentColor(ex.primaryMuscles.firstOrNull())
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(SurfaceDark, RoundedCornerShape(12.dp))
-                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .clickable { onSelectSwap(ex) }
-                            .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(ex.name, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(3.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val m = ex.primaryMuscles.firstOrNull()?.replaceFirstChar { it.uppercase() } ?: "General"
-                                Box(
-                                    modifier = Modifier
-                                        .background(accent.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(m, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Text(
-                                    text = ex.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight",
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(
-                                onClick = { onInspect(ex) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(Icons.Default.Info, contentDescription = "How to do", tint = ElectricBlue, modifier = Modifier.size(20.dp))
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .background(EmeraldPr.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                                    .border(1.dp, EmeraldPr.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                    .clickable { onSelectSwap(ex) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = EmeraldPr, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Swap", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
+            if (displayed.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "No exercises match ${selectedEquipment.label} in this view.",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                        )
+                        if (!showAll) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showAll = true },
+                                label = { Text("Search All ${allExercises.size} Exercises") },
+                            )
                         }
                     }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    if (groupByEquipment) {
+                        groupedSections.forEach { (group, groupItems) ->
+                            val grpColor = equipmentGroupColor(group)
+                            val isCollapsed = group in collapsedGroups
+                            item(key = "header_${group.name}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(grpColor.copy(alpha = 0.16f))
+                                        .border(1.dp, grpColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            collapsedGroups = if (isCollapsed) {
+                                                collapsedGroups - group
+                                            } else {
+                                                collapsedGroups + group
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "${group.emoji} ${group.label.uppercase()}",
+                                            color = grpColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                        if (group.isFreeWeight) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(SurfaceElevated, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            ) {
+                                                Text("FREE WEIGHTS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${groupItems.size}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Icon(
+                                            imageVector = if (isCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                            contentDescription = null,
+                                            tint = grpColor,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (!isCollapsed) {
+                                items(groupItems, key = { "${group.name}_${it.id}" }) { ex ->
+                                    SwapExerciseRow(
+                                        ex = ex,
+                                        onInspect = { onInspect(ex) },
+                                        onSelectSwap = { onSelectSwap(ex) },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(displayed, key = { it.id }) { ex ->
+                            SwapExerciseRow(
+                                ex = ex,
+                                onInspect = { onInspect(ex) },
+                                onSelectSwap = { onSelectSwap(ex) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwapExerciseRow(
+    ex: Exercise,
+    onInspect: () -> Unit,
+    onSelectSwap: () -> Unit,
+) {
+    val accent = muscleAccentColor(ex.primaryMuscles.firstOrNull())
+    val eqGroup = EquipmentGrouping.groupOf(ex.equipment)
+    val eqColor = equipmentGroupColor(eqGroup)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceDark, RoundedCornerShape(12.dp))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable { onSelectSwap() }
+            .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(ex.name, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val m = ex.primaryMuscles.firstOrNull()?.replaceFirstChar { it.uppercase() } ?: "General"
+                Box(
+                    modifier = Modifier
+                        .background(accent.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(m, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .background(eqColor.copy(alpha = 0.15f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "${eqGroup.emoji} ${ex.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight"}",
+                        color = eqColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(
+                onClick = onInspect,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(Icons.Default.Info, contentDescription = "How to do", tint = CyanAccent, modifier = Modifier.size(20.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .background(EmeraldPr.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                    .border(1.dp, EmeraldPr.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .clickable { onSelectSwap() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = EmeraldPr, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Swap", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

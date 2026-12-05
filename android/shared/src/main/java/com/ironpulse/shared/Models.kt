@@ -239,6 +239,11 @@ data class WearCompleteSetCommand(
 
 @Serializable
 data class AppSettings(
+    val hasCompletedOnboarding: Boolean = false,
+    val userAge: Int? = null,
+    val startingBodyWeight: Double? = null,
+    val fitnessGoal: String = "muscle_building",
+    val experienceLevel: String = "intermediate",
     val serverUrl: String = "https://ironpulse.kashjelly.vip",
     val authToken: String = "",
     val userEmail: String = "",
