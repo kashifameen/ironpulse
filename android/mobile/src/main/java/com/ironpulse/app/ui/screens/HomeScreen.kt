@@ -70,6 +70,7 @@ import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.WorkoutRoutine
 import java.time.LocalTime
 
@@ -88,6 +89,9 @@ fun HomeScreen(
     val checkIns by vm.checkIns.collectAsState()
     val fitbit by vm.fitbitSnapshot.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
+    val allExercises by vm.allExercises.collectAsState()
+    val exerciseById = remember(allExercises) { allExercises.associateBy { it.id } }
+    var inspectExercise by remember { mutableStateOf<Exercise?>(null) }
 
     val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
     val recoveryMap = remember(history) { vm.muscleRecoveryMap() }
@@ -328,6 +332,12 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(BgDark.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    inspectExercise = exerciseById[exItem.exerciseId] ?: Exercise(
+                                        id = exItem.exerciseId,
+                                        name = exItem.exerciseName,
+                                    )
+                                }
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -617,6 +627,20 @@ fun HomeScreen(
         }
 
         Spacer(Modifier.height(72.dp))
+    }
+
+    inspectExercise?.let { ex ->
+        ExerciseDetailDialog(
+            exercise = ex,
+            recommendation = vm.recommendationFor(ex.id),
+            weightUnit = settings.weightUnit,
+            serverUrl = settings.serverUrl,
+            isFavorite = ex.id in settings.favoriteExerciseIds,
+            onToggleFavorite = { vm.toggleFavoriteExercise(ex.id) },
+            canAddToActiveWorkout = false,
+            onAddToWorkout = {},
+            onDismiss = { inspectExercise = null },
+        )
     }
 }
 

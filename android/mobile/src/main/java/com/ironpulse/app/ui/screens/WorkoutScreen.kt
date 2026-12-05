@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Share
@@ -358,6 +359,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     }
 
     // Smart Mid-Workout Swap Dialog
+    var browseAllSwapIdx by remember { mutableStateOf<Int?>(null) }
     swapIndex?.let { idx ->
         val cur = workout.exercises.getOrNull(idx)
         if (cur != null) {
@@ -366,33 +368,70 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 onDismissRequest = { swapIndex = null },
                 title = { Text("Swap ${cur.exerciseName}", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
                 text = {
-                    LazyColumn(
-                        modifier = Modifier.height(320.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        itemsIndexed(alternatives) { _, alt ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(SurfaceElevated, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        vm.swapExerciseInWorkout(idx, alt)
-                                        swapIndex = null
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Same-muscle alternatives (tap to swap, ⓘ for form):", color = TextMuted, fontSize = 12.sp)
+                        LazyColumn(
+                            modifier = Modifier.height(300.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            itemsIndexed(alternatives) { _, alt ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(SurfaceElevated, RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            vm.swapExerciseInWorkout(idx, alt)
+                                            swapIndex = null
+                                        }
+                                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(alt.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                        Text(
+                                            "${alt.equipment ?: "Bodyweight"} • ${alt.primaryMuscles.joinToString(", ")}",
+                                            color = TextMuted,
+                                            fontSize = 11.sp,
+                                        )
                                     }
-                                    .padding(10.dp),
-                            ) {
-                                Text(alt.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(
-                                    "${alt.equipment ?: "Bodyweight"} • ${alt.primaryMuscles.joinToString(", ")}",
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                )
+                                    IconButton(
+                                        onClick = { inspectExercise = alt },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(Icons.Default.Info, contentDescription = "How to do", tint = ElectricBlue, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                browseAllSwapIdx = idx
+                                swapIndex = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Browse All Exercises")
                         }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = { swapIndex = null }) { Text("Cancel") }
+                },
+            )
+        }
+    }
+
+    browseAllSwapIdx?.let { idx ->
+        Dialog(
+            onDismissRequest = { browseAllSwapIdx = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            ExercisesScreen(
+                vm = vm,
+                onAddToWorkout = { ex ->
+                    vm.swapExerciseInWorkout(idx, ex)
+                    browseAllSwapIdx = null
                 },
             )
         }

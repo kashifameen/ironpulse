@@ -60,6 +60,7 @@ jobs:
             release-apks/IronPulse-WearOS-Watch.apk \
             --title "IronPulse $TAG (Android Phone + Wear OS APKs)" \
             --notes "## What's New in $TAG
+          - **Plan Exercise Swap & Tap-to-View Form Guides**: Tap any exercise in **My Plan**, **Today's Session**, **Community Program Previews**, or an **Active Workout** to open its animated form demo, Front/Back Muscle Diagram, strength record & target, and step-by-step instructions. Tap \`⇄\` on any plan exercise (or **Swap This Exercise** inside the guide) to swap with same-muscle alternatives (with \`ⓘ\` preview) or pick from all 876+ exercises.
           - **Fitbit Air via MCP (Google Health API v4)**: Full Streamable HTTP MCP client (\`google-health-fitbit-mcp\`, \`google-health-mcp\`) pulling Fitbit Air **Readiness (0–100), Sleep, HRV, Resting HR, Steps, Active Zone Minutes, SpO₂, and Bodyweight** right onto your Home Dashboard, Body Tracker, Coach Insights, and Wear OS watch — plus optional 192 MiB Docker Compose sidecar (\`--profile fitbit-mcp\`).
           - **Native IronPulse MCP Server (\`POST /mcp\`)**: Connect Claude, Cursor, or Antigravity directly to your IronPulse workouts, plans, progressive overload, and Fitbit Air telemetry.
           - **Smart Progressive Overload Coach**: Tracks previous weights & reps (\`PREV\` column) and auto-recommends next session weight & rep targets (double-progression + RPE awareness + automatic stall/deload detection).

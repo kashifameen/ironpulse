@@ -381,6 +381,27 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         _activePlan.value = updated
     }
 
+    fun swapExerciseInRoutine(routineId: String, exerciseIndex: Int, replacement: Exercise) {
+        val plan = _activePlan.value ?: return
+        val updated = plan.copy(
+            routines = plan.routines.map { r ->
+                if (r.id != routineId) r
+                else r.copy(
+                    exercises = r.exercises.mapIndexed { idx, old ->
+                        if (idx != exerciseIndex) old
+                        else old.copy(
+                            exerciseId = replacement.id,
+                            exerciseName = replacement.name,
+                            notes = _settings.value.exerciseNotes[replacement.id].orEmpty(),
+                        )
+                    }
+                )
+            }
+        )
+        store.saveActivePlan(updated)
+        _activePlan.value = updated
+    }
+
     fun removeExerciseFromRoutine(routineId: String, exerciseIndex: Int) {
         val plan = _activePlan.value ?: return
         val updated = plan.copy(

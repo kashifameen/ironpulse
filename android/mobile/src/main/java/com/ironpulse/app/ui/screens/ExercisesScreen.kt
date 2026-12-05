@@ -272,6 +272,7 @@ fun ExerciseDetailDialog(
     canAddToActiveWorkout: Boolean,
     onAddToWorkout: () -> Unit,
     onDismiss: () -> Unit,
+    actionButtonLabel: String = "Add Exercise",
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -383,7 +384,7 @@ fun ExerciseDetailDialog(
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("Add Exercise", fontWeight = FontWeight.Bold)
+                    Text(actionButtonLabel, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(24.dp))

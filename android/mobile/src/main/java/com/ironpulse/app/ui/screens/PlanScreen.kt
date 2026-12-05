@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,8 +28,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,7 +72,15 @@ import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 import com.ironpulse.shared.CommunityProgram
+import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.WorkoutRoutine
+
+private data class PlanSwapTarget(
+    val routineId: String,
+    val exerciseIndex: Int,
+    val exerciseId: String,
+    val exerciseName: String,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,10 +92,16 @@ fun PlanScreen(
     val context = LocalContext.current
     val activePlan by vm.activePlan.collectAsState()
     val communityPrograms by vm.communityPrograms.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val allExercises by vm.allExercises.collectAsState()
+    val exerciseById = remember(allExercises) { allExercises.associateBy { it.id } }
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0=My Plan, 1=Discover, 2=Custom Builder
     var editingRoutineId by remember { mutableStateOf<String?>(null) }
     var addingExerciseForRoutineId by remember { mutableStateOf<String?>(null) }
+    var inspectExercise by remember { mutableStateOf<Pair<Exercise, PlanSwapTarget?>?>(null) }
+    var swapTarget by remember { mutableStateOf<PlanSwapTarget?>(null) }
+    var browseAllSwapTarget by remember { mutableStateOf<PlanSwapTarget?>(null) }
     var previewProgram by remember { mutableStateOf<CommunityProgram?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
@@ -214,32 +233,68 @@ fun PlanScreen(
                                         }
                                     }
 
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Tap any exercise to view form & muscle guide, or tap ⇄ to swap",
+                                        color = TextMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
                                     routine.exercises.forEachIndexed { idx, item ->
+                                        val target = PlanSwapTarget(routine.id, idx, item.exerciseId, item.exerciseName)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(vertical = 3.dp)
                                                 .background(SurfaceElevated, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                .clickable {
+                                                    val exObj = exerciseById[item.exerciseId] ?: Exercise(
+                                                        id = item.exerciseId,
+                                                        name = item.exerciseName,
+                                                    )
+                                                    inspectExercise = exObj to target
+                                                }
+                                                .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = item.exerciseName,
-                                                color = TextPrimary,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s",
-                                                color = EmeraldPr,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            if (isEditing) {
-                                                IconButton(onClick = { vm.removeExerciseFromRoutine(routine.id, idx) }) {
-                                                    Icon(Icons.Default.Delete, contentDescription = "Remove", tint = CoralPrimary)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = item.exerciseName,
+                                                    color = TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s rest",
+                                                    color = EmeraldPr,
+                                                    fontSize = 11.sp,
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = { swapTarget = target },
+                                                    modifier = Modifier.size(34.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.SwapHoriz,
+                                                        contentDescription = "Swap exercise",
+                                                        tint = CyanAccent,
+                                                        modifier = Modifier.size(19.dp),
+                                                    )
+                                                }
+                                                if (isEditing) {
+                                                    IconButton(
+                                                        onClick = { vm.removeExerciseFromRoutine(routine.id, idx) },
+                                                        modifier = Modifier.size(34.dp),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Delete,
+                                                            contentDescription = "Remove",
+                                                            tint = CoralPrimary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -556,8 +611,18 @@ fun PlanScreen(
                             )
                             r.exercises.forEach { ex ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val exObj = exerciseById[ex.exerciseId] ?: Exercise(
+                                                id = ex.exerciseId,
+                                                name = ex.exerciseName,
+                                            )
+                                            inspectExercise = exObj to null
+                                        }
+                                        .padding(vertical = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(ex.exerciseName, color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                                     Text("${ex.targetSets}×${ex.targetReps}", color = EmeraldPr, fontSize = 12.sp)
@@ -597,6 +662,106 @@ fun PlanScreen(
                 },
             )
         }
+    }
+
+    // Smart Swap Exercise Dialog (same-muscle recommendations + Browse All 876+ Exercises)
+    swapTarget?.let { target ->
+        val alternatives = remember(target.exerciseId, allExercises) { vm.alternativesFor(target.exerciseId) }
+        AlertDialog(
+            onDismissRequest = { swapTarget = null },
+            title = {
+                Column {
+                    Text("Swap Exercise", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(target.exerciseName, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Same-muscle alternatives (tap to swap, ⓘ for form):", color = TextMuted, fontSize = 12.sp)
+                    LazyColumn(
+                        modifier = Modifier.height(300.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(alternatives, key = { it.id }) { alt ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(SurfaceElevated, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, alt)
+                                        swapTarget = null
+                                    }
+                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(alt.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(
+                                        "${alt.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight"} • ${alt.primaryMuscles.joinToString(", ")}",
+                                        color = TextMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { inspectExercise = alt to null },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Default.Info, contentDescription = "How to do", tint = ElectricBlue, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            browseAllSwapTarget = target
+                            swapTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Browse All ${allExercises.size} Exercises")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { swapTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    // Full Library Picker when user chooses "Browse All Exercises" for a swap
+    browseAllSwapTarget?.let { target ->
+        Dialog(
+            onDismissRequest = { browseAllSwapTarget = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            ExercisesScreen(
+                vm = vm,
+                onAddToWorkout = { ex ->
+                    vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, ex)
+                    browseAllSwapTarget = null
+                },
+            )
+        }
+    }
+
+    // Exercise Detail / How-To-Perform Dialog (with optional 1-tap Swap button)
+    inspectExercise?.let { (ex, targetForSwap) ->
+        ExerciseDetailDialog(
+            exercise = ex,
+            recommendation = vm.recommendationFor(ex.id),
+            weightUnit = settings.weightUnit,
+            serverUrl = settings.serverUrl,
+            isFavorite = ex.id in settings.favoriteExerciseIds,
+            onToggleFavorite = { vm.toggleFavoriteExercise(ex.id) },
+            canAddToActiveWorkout = targetForSwap != null,
+            actionButtonLabel = "Swap This Exercise",
+            onAddToWorkout = {
+                inspectExercise = null
+                if (targetForSwap != null) swapTarget = targetForSwap
+            },
+            onDismiss = { inspectExercise = null },
+        )
     }
 
     // Import JSON Plan Dialog
