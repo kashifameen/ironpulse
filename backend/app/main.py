@@ -1,3 +1,4 @@
+import datetime
 import os
 import shutil
 import uuid
@@ -11,12 +12,27 @@ from sqlalchemy.orm import Session
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
 from app.config import settings
 from app.database import Base, engine, get_db
-from app.models import Exercise, Routine, User, WorkoutPlan, WorkoutSession, WorkoutSet
+from app.models import (
+    BodyMeasurement,
+    CommunityProgram,
+    Exercise,
+    Routine,
+    User,
+    WorkoutPlan,
+    WorkoutSession,
+    WorkoutSet,
+    utc_now,
+)
 from app.plan_generator import generate_plan_routines
 from app.schemas import (
+    BodyMeasurementIn,
+    BodyMeasurementOut,
+    CommunityProgramIn,
+    CommunityProgramOut,
     ExerciseCreate,
     ExerciseOut,
     PlanGenerateRequest,
+    ProgressionOut,
     RoutineOut,
     SyncPayload,
     SyncResponse,
@@ -32,7 +48,7 @@ from app.schemas import (
 Base.metadata.create_all(bind=engine)
 Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="IronPulse Workout API", version="1.0.0")
+app = FastAPI(title="IronPulse Workout API", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -63,6 +79,25 @@ def _exercise_to_out(ex: Exercise) -> ExerciseOut:
         image_urls=image_urls,
         custom_media_url=ex.custom_media_url,
         is_custom=ex.is_custom,
+    )
+
+
+def _program_to_out(p: CommunityProgram) -> CommunityProgramOut:
+    return CommunityProgramOut(
+        id=p.id,
+        name=p.name,
+        author=p.author,
+        source=p.source,
+        goal=p.goal,
+        splitType=p.split_type,
+        difficulty=p.difficulty,
+        equipment=p.equipment,
+        daysPerWeek=p.days_per_week,
+        trainingDays=p.training_days or [],
+        description=p.description or "",
+        progressionNote=p.progression_note or "",
+        routines=p.routines_json or [],
+        is_official=p.is_official,
     )
 
 
@@ -121,10 +156,30 @@ def _session_to_out(s: WorkoutSession) -> WorkoutSessionOut:
     )
 
 
+def _measurement_to_out(m: BodyMeasurement) -> BodyMeasurementOut:
+    return BodyMeasurementOut(
+        id=m.id,
+        measured_at=m.measured_at,
+        body_weight=m.body_weight,
+        body_fat_pct=m.body_fat_pct,
+        chest_cm=m.chest_cm,
+        waist_cm=m.waist_cm,
+        arms_cm=m.arms_cm,
+        thighs_cm=m.thighs_cm,
+        notes=m.notes,
+    )
+
+
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
-    count = db.query(Exercise).count()
-    return {"status": "ok", "exercises_count": count}
+    ex_count = db.query(Exercise).count()
+    prog_count = db.query(CommunityProgram).count()
+    return {
+        "status": "ok",
+        "version": "2.0.0",
+        "exercises_count": ex_count,
+        "programs_count": prog_count,
+    }
 
 
 @app.post("/api/v1/auth/register", response_model=TokenResponse)
@@ -202,6 +257,98 @@ def get_exercise(exercise_id: str, db: Session = Depends(get_db)):
     return _exercise_to_out(ex)
 
 
+@app.get("/api/v1/exercises/{exercise_id}/progression", response_model=ProgressionOut)
+def get_exercise_progression(
+    exercise_id: str,
+    target_reps: str = Query(default="8-12"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sessions = (
+        db.query(WorkoutSession)
+        .filter(WorkoutSession.user_id == user.id)
+        .order_by(WorkoutSession.started_at.desc())
+        .all()
+    )
+    history_points = []
+    last_working_sets = []
+    best_e1rm = 0.0
+
+    for s in sessions:
+        working = [
+            st for st in s.sets
+            if st.exercise_id == exercise_id and st.completed and st.set_type != "warmup" and st.reps > 0
+        ]
+        if not working:
+            continue
+        if not last_working_sets:
+            last_working_sets = working
+        session_best_1rm = max(st.weight * (1.0 + st.reps / 30.0) for st in working)
+        best_e1rm = max(best_e1rm, session_best_1rm)
+        history_points.append({
+            "date": s.started_at.isoformat(),
+            "e1rm": round(session_best_1rm, 1),
+            "max_weight": max(st.weight for st in working),
+            "volume": round(sum(st.weight * st.reps for st in working), 1),
+        })
+
+    if not last_working_sets:
+        return ProgressionOut(exercise_id=exercise_id, sessions_logged=0)
+
+    parts = target_reps.replace("+", "").split("-")
+    min_rep = int(parts[0]) if parts[0].isdigit() else 8
+    max_rep = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else min_rep
+
+    top_weight = max(st.weight for st in last_working_sets)
+    avg_reps = round(sum(st.reps for st in last_working_sets) / len(last_working_sets))
+    all_hit_top = all(st.reps >= max_rep for st in last_working_sets)
+    avg_rpe = [st.rpe for st in last_working_sets if st.rpe is not None]
+    too_hard = bool(avg_rpe) and (sum(avg_rpe) / len(avg_rpe)) >= 9.5
+
+    # Stall detection over last 3 sessions
+    is_deload = False
+    if len(history_points) >= 3:
+        recent_1rms = [p["e1rm"] for p in history_points[:3]]
+        if recent_1rms[0] <= recent_1rms[1] <= recent_1rms[2]:
+            is_deload = True
+
+    increment = 2.5 if user.weight_unit == "kg" else 5.0
+    if is_deload:
+        rec_weight = round((top_weight * 0.9) * 2) / 2
+        rec_reps = min_rep
+        badge = "Deload Suggested"
+        reason = "e1RM plateaued for 3 sessions — lighten by 10% to recover and rebound stronger."
+    elif all_hit_top and not too_hard:
+        rec_weight = top_weight + increment
+        rec_reps = min_rep
+        badge = f"Level Up +{increment:g} {user.weight_unit}"
+        reason = f"You hit {max_rep}+ reps across all working sets last time. Time to add load!"
+    elif avg_reps >= min_rep and not too_hard:
+        rec_weight = top_weight
+        rec_reps = min(max_rep, avg_reps + 1)
+        badge = "Push +1 Rep"
+        reason = f"Keep {top_weight:g} {user.weight_unit} and aim for {rec_reps} clean reps per set."
+    else:
+        rec_weight = top_weight
+        rec_reps = max(min_rep, avg_reps)
+        badge = "Consolidate"
+        reason = "High effort or below target rep floor — nail clean form at this load."
+
+    return ProgressionOut(
+        exercise_id=exercise_id,
+        sessions_logged=len(history_points),
+        last_weight=top_weight,
+        last_reps=avg_reps,
+        best_e1rm=round(best_e1rm, 1),
+        recommended_weight=rec_weight,
+        recommended_reps=rec_reps,
+        badge=badge,
+        reason=reason,
+        is_deload_suggested=is_deload,
+        e1rm_history=list(reversed(history_points[:12])),
+    )
+
+
 @app.post("/api/v1/exercises", response_model=ExerciseOut)
 def create_custom_exercise(
     payload: ExerciseCreate,
@@ -255,13 +402,58 @@ def upload_exercise_media(
     return _exercise_to_out(ex)
 
 
+@app.get("/api/v1/programs", response_model=List[CommunityProgramOut])
+def list_community_programs(
+    goal: Optional[str] = Query(default=None),
+    days: Optional[int] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    query = db.query(CommunityProgram)
+    if goal:
+        query = query.filter(CommunityProgram.goal == goal)
+    if days:
+        query = query.filter(CommunityProgram.days_per_week == days)
+    if q:
+        query = query.filter(CommunityProgram.name.ilike(f"%{q}%"))
+    rows = query.order_by(CommunityProgram.is_official.desc(), CommunityProgram.name.asc()).all()
+    return [_program_to_out(p) for p in rows]
+
+
+@app.post("/api/v1/programs", response_model=CommunityProgramOut)
+def publish_community_program(
+    payload: CommunityProgramIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    prog = CommunityProgram(
+        id=payload.id or f"prog_{uuid.uuid4().hex[:10]}",
+        name=payload.name,
+        author=payload.author or user.username,
+        source=payload.source or "Self-Hosted Library",
+        goal=payload.goal,
+        split_type=payload.splitType,
+        difficulty=payload.difficulty,
+        equipment=payload.equipment,
+        days_per_week=payload.daysPerWeek,
+        training_days=payload.trainingDays,
+        description=payload.description,
+        progression_note=payload.progressionNote,
+        routines_json=payload.routines,
+        is_official=False,
+    )
+    db.merge(prog)
+    db.commit()
+    saved = db.query(CommunityProgram).filter(CommunityProgram.id == prog.id).first()
+    return _program_to_out(saved)
+
+
 @app.post("/api/v1/plans/generate", response_model=WorkoutPlanOut)
 def generate_plan(
     req: PlanGenerateRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Deactivate previous active plans
     db.query(WorkoutPlan).filter(
         WorkoutPlan.user_id == user.id, WorkoutPlan.is_active == True
     ).update({"is_active": False})
@@ -372,19 +564,71 @@ def list_workouts(
     return [_session_to_out(s) for s in rows]
 
 
+@app.post("/api/v1/measurements", response_model=BodyMeasurementOut)
+def save_measurement(
+    payload: BodyMeasurementIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    m = BodyMeasurement(
+        id=payload.id or str(uuid.uuid4()),
+        user_id=user.id,
+        measured_at=payload.measured_at or utc_now(),
+        body_weight=payload.body_weight,
+        body_fat_pct=payload.body_fat_pct,
+        chest_cm=payload.chest_cm,
+        waist_cm=payload.waist_cm,
+        arms_cm=payload.arms_cm,
+        thighs_cm=payload.thighs_cm,
+        notes=payload.notes,
+    )
+    db.merge(m)
+    db.commit()
+    saved = db.query(BodyMeasurement).filter(BodyMeasurement.id == m.id).first()
+    return _measurement_to_out(saved)
+
+
+@app.get("/api/v1/measurements", response_model=List[BodyMeasurementOut])
+def list_measurements(
+    limit: int = Query(default=60, le=200),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(BodyMeasurement)
+        .filter(BodyMeasurement.user_id == user.id)
+        .order_by(BodyMeasurement.measured_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_measurement_to_out(m) for m in rows]
+
+
 @app.post("/api/v1/sync", response_model=SyncResponse)
 def sync_data(
     payload: SyncPayload,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    synced = 0
+    synced_sessions = 0
     for s_in in payload.sessions:
         save_workout(s_in, user=user, db=db)
-        synced += 1
+        synced_sessions += 1
+    synced_measurements = 0
+    for m_in in payload.measurements:
+        save_measurement(m_in, user=user, db=db)
+        synced_measurements += 1
+
     sessions = list_workouts(limit=50, user=user, db=db)
     plans = list_plans(user=user, db=db)
-    return SyncResponse(synced_sessions=synced, sessions=sessions, plans=plans)
+    measurements = list_measurements(limit=60, user=user, db=db)
+    return SyncResponse(
+        synced_sessions=synced_sessions,
+        synced_measurements=synced_measurements,
+        sessions=sessions,
+        plans=plans,
+        measurements=measurements,
+    )
 
 
 @app.get("/api/v1/analytics/summary")

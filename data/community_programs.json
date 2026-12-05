@@ -1,0 +1,3573 @@
+[
+  {
+    "id": "reddit_ppl_6day",
+    "name": "Reddit r/Fitness PPL (Metallicadpa)",
+    "author": "u/Metallicadpa \u2022 r/Fitness Wiki",
+    "source": "The Fitness Wiki / Reddit",
+    "goal": "muscle_building",
+    "splitType": "ppl",
+    "difficulty": "Beginner\u2013Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 6,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT"
+    ],
+    "description": "The most famous community-tested 6-day Push/Pull/Legs linear progression program. Pairs heavy strength openers with high-volume hypertrophy accessories.",
+    "progressionNote": "Add 2.5 kg on upper compounds & 5 kg on lower compounds when you hit the top of the rep range on all sets (AMRAP on final set).",
+    "routines": [
+      {
+        "id": "rppl_push_a",
+        "name": "Push A (Bench Focus)",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "shoulders",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Last set AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Strict overhead press"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "30-degree incline"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Superset with lateral raises"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Controlled eccentric"
+          },
+          {
+            "exerciseId": "Cable_Rope_Overhead_Triceps_Extension",
+            "exerciseName": "Cable Rope Overhead Triceps Extension",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Full stretch behind head"
+          }
+        ]
+      },
+      {
+        "id": "rppl_pull_a",
+        "name": "Pull A (Deadlift Focus)",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "lats",
+          "middle back",
+          "biceps",
+          "lower back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Reset each rep on floor"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Pull elbows to hips"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Pause 1s at sternum"
+          },
+          {
+            "exerciseId": "Face_Pull",
+            "exerciseName": "Face Pull",
+            "targetSets": 5,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "External rotation at top"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Strict form, no swing"
+          },
+          {
+            "exerciseId": "Dumbbell_Bicep_Curl",
+            "exerciseName": "Dumbbell Bicep Curl",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Full supination"
+          }
+        ]
+      },
+      {
+        "id": "rppl_legs_a",
+        "name": "Legs A (Squat Focus)",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Last set AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Hinge hips back, feel hamstring stretch"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Deep range of motion"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Control the negative"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 5,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "2s pause at bottom stretch"
+          }
+        ]
+      },
+      {
+        "id": "rppl_push_b",
+        "name": "Push B (OHP Focus)",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "shoulders",
+          "chest",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Last set AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Hypertrophy volume"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper chest emphasis"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Squeeze inner chest"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Strict side delts"
+          },
+          {
+            "exerciseId": "EZ-Bar_Skullcrusher",
+            "exerciseName": "EZ-Bar Skullcrusher",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 75,
+            "notes": "Elbows tucked"
+          }
+        ]
+      },
+      {
+        "id": "rppl_pull_b",
+        "name": "Pull B (Row Focus)",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "middle back",
+          "lats",
+          "biceps",
+          "traps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Explosive pull to lower chest"
+          },
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Full hang at bottom"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Each side, drive elbow back"
+          },
+          {
+            "exerciseId": "Face_Pull",
+            "exerciseName": "Face Pull",
+            "targetSets": 5,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Rear delt & posture health"
+          },
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Keep elbows pinned"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Long-head bicep stretch"
+          }
+        ]
+      },
+      {
+        "id": "rppl_legs_b",
+        "name": "Legs B (Posterior & Quads)",
+        "dayOfWeek": "SAT",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Focus on bar speed"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Controlled eccentric"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Pause at top contraction"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Full hamstring squeeze"
+          },
+          {
+            "exerciseId": "Seated_Calf_Raise",
+            "exerciseName": "Seated Calf Raise",
+            "targetSets": 5,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Full ROM"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Curl pelvis up"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "classic_bro_split_5day",
+    "name": "Classic 5-Day Bro Split",
+    "author": "IronPulse Bodybuilding",
+    "source": "Classic Bodybuilding Split",
+    "goal": "muscle_building",
+    "splitType": "bro_split",
+    "difficulty": "Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 5,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+    ],
+    "description": "Dedicate one intense session per week to each major muscle group\u2014International Chest Monday, Back Tuesday, Legs Wednesday, Shoulders Thursday, Arms Friday.",
+    "progressionNote": "Use double progression: when you complete all target sets at the upper rep limit with clean form, increase weight by 2.5 kg next week.",
+    "routines": [
+      {
+        "id": "bro_chest",
+        "name": "Chest Day",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 150,
+            "notes": "Primary mass builder"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Upper pec thickness"
+          },
+          {
+            "exerciseId": "Dips_-_Chest_Version",
+            "exerciseName": "Dips - Chest Version",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Lean forward slightly"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "1s squeeze at center"
+          },
+          {
+            "exerciseId": "Dumbbell_Flyes",
+            "exerciseName": "Dumbbell Flyes",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Deep pec stretch"
+          }
+        ]
+      },
+      {
+        "id": "bro_back",
+        "name": "Back Day",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "lats",
+          "middle back",
+          "lower back",
+          "traps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 4,
+            "targetReps": "5-6",
+            "restSeconds": 180,
+            "notes": "Brace core tightly"
+          },
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Wide grip lat focus"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Pull to belly button"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Squeeze shoulder blades"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Full lat stretch"
+          }
+        ]
+      },
+      {
+        "id": "bro_legs",
+        "name": "Legs Day",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 180,
+            "notes": "Break parallel"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 120,
+            "notes": "Feet mid-low for quads"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Hamstrings & glutes"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Burnout quad squeeze"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Keep hips pressed down"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Pause at bottom & top"
+          }
+        ]
+      },
+      {
+        "id": "bro_shoulders",
+        "name": "Shoulders & Abs",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "shoulders",
+          "traps",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Seated or standing"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Lead with elbows"
+          },
+          {
+            "exerciseId": "Reverse_Flyes",
+            "exerciseName": "Reverse Flyes",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Rear deltoid focus"
+          },
+          {
+            "exerciseId": "Barbell_Shrug",
+            "exerciseName": "Barbell Shrug",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Pause at top for traps"
+          },
+          {
+            "exerciseId": "Cable_Crunch",
+            "exerciseName": "Cable Crunch",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Crunch ribs to pelvis"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Controlled lower"
+          }
+        ]
+      },
+      {
+        "id": "bro_arms",
+        "name": "Arms Day (Biceps & Triceps)",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "biceps",
+          "triceps",
+          "forearms"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Heavy strict curls"
+          },
+          {
+            "exerciseId": "Close-Grip_Barbell_Bench_Press",
+            "exerciseName": "Close-Grip Barbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Tricep mass builder"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Full long-head stretch"
+          },
+          {
+            "exerciseId": "EZ-Bar_Skullcrusher",
+            "exerciseName": "EZ-Bar Skullcrusher",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Lower behind forehead"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Brachialis & forearm thickness"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Flare rope at bottom"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "phul_4day",
+    "name": "PHUL (Power Hypertrophy Upper Lower)",
+    "author": "Brandon Campbell",
+    "source": "Muscle & Strength / Community Favorite",
+    "goal": "muscle_building",
+    "splitType": "upper_lower",
+    "difficulty": "Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 4,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "THU",
+      "FRI"
+    ],
+    "description": "Combines heavy low-rep Power days early in the week with high-volume Hypertrophy days later in the week for simultaneous strength and muscle size.",
+    "progressionNote": "Push load aggressively on Power days (3\u20135 reps) and focus on pump/controlled reps on Hypertrophy days (8\u201315 reps).",
+    "routines": [
+      {
+        "id": "phul_upper_power",
+        "name": "Upper Power",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "shoulders",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 4,
+            "targetReps": "3-5",
+            "restSeconds": 180,
+            "notes": "Heavy strength sets"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 120,
+            "notes": "Controlled press"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 4,
+            "targetReps": "3-5",
+            "restSeconds": 150,
+            "notes": "Heavy strict rows"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 90,
+            "notes": "Full stretch"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 3,
+            "targetReps": "5-8",
+            "restSeconds": 120,
+            "notes": "Brace core"
+          },
+          {
+            "exerciseId": "Barbell_Curl",
+            "exerciseName": "Barbell Curl",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 75,
+            "notes": "Heavy bicep work"
+          },
+          {
+            "exerciseId": "EZ-Bar_Skullcrusher",
+            "exerciseName": "EZ-Bar Skullcrusher",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 75,
+            "notes": "Heavy tricep extension"
+          }
+        ]
+      },
+      {
+        "id": "phul_lower_power",
+        "name": "Lower Power",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "3-5",
+            "restSeconds": 180,
+            "notes": "Heavy primary squat"
+          },
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 4,
+            "targetReps": "3-5",
+            "restSeconds": 180,
+            "notes": "Heavy pull from floor"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 4,
+            "targetReps": "10-15",
+            "restSeconds": 120,
+            "notes": "Quad volume"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 75,
+            "notes": "Strong eccentric"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "6-10",
+            "restSeconds": 60,
+            "notes": "Heavy calf work"
+          }
+        ]
+      },
+      {
+        "id": "phul_upper_hyp",
+        "name": "Upper Hypertrophy",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "shoulders",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper chest focus"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Peak contraction"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Mid-back thickness"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 75,
+            "notes": "Lat isolation"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Side delt pump"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Stretched biceps"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Full lockout"
+          }
+        ]
+      },
+      {
+        "id": "phul_lower_hyp",
+        "name": "Lower Hypertrophy",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Front_Barbell_Squat",
+            "exerciseName": "Front Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Upright quad focus"
+          },
+          {
+            "exerciseId": "Dumbbell_Lunges",
+            "exerciseName": "Dumbbell Lunges",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Each leg"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Quad isolation"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Hamstring isolation"
+          },
+          {
+            "exerciseId": "Seated_Calf_Raise",
+            "exerciseName": "Seated Calf Raise",
+            "targetSets": 4,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Soleus focus"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "arnold_split_6day",
+    "name": "Arnold Classic Split (6-Day)",
+    "author": "Golden Era Blueprint",
+    "source": "Classic Bodybuilding Community",
+    "goal": "muscle_building",
+    "splitType": "custom",
+    "difficulty": "Intermediate\u2013Advanced",
+    "equipment": "Full Gym",
+    "daysPerWeek": 6,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT"
+    ],
+    "description": "High-volume antagonist pairing: Chest & Back, Shoulders & Arms, and Legs trained twice weekly for massive pumps and shoulder/arm specialization.",
+    "progressionNote": "Ideal for supersetting Chest/Back and Biceps/Triceps. Track total tonnage weekly.",
+    "routines": [
+      {
+        "id": "arn_cb_1",
+        "name": "Chest & Back A",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "middle back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 4,
+            "targetReps": "6-10",
+            "restSeconds": 120,
+            "notes": "Superset option with Pullups"
+          },
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Wide grip"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper chest"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Back thickness"
+          },
+          {
+            "exerciseId": "Dumbbell_Flyes",
+            "exerciseName": "Dumbbell Flyes",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Deep stretch"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Full squeeze"
+          }
+        ]
+      },
+      {
+        "id": "arn_sa_1",
+        "name": "Shoulders & Arms A",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "shoulders",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Arnold_Dumbbell_Press",
+            "exerciseName": "Arnold Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Rotate smoothly on press"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Strict delts"
+          },
+          {
+            "exerciseId": "Barbell_Curl",
+            "exerciseName": "Barbell Curl",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 75,
+            "notes": "Superset with Skullcrushers"
+          },
+          {
+            "exerciseId": "EZ-Bar_Skullcrusher",
+            "exerciseName": "EZ-Bar Skullcrusher",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 75,
+            "notes": "Elbows stationary"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Superset with Pushdowns"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Squeeze triceps"
+          }
+        ]
+      },
+      {
+        "id": "arn_legs_1",
+        "name": "Legs & Abs A",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "calves",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "6-10",
+            "restSeconds": 180,
+            "notes": "Full depth"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Posterior chain"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Quad detail"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Hamstring pump"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Full stretch"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Core"
+          }
+        ]
+      },
+      {
+        "id": "arn_cb_2",
+        "name": "Chest & Back B",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "middle back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Dumbbell_Bench_Press",
+            "exerciseName": "Dumbbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Full chest stretch"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Lat width"
+          },
+          {
+            "exerciseId": "Dips_-_Chest_Version",
+            "exerciseName": "Dips - Chest Version",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Lower chest"
+          },
+          {
+            "exerciseId": "T-Bar_Row_with_Handle",
+            "exerciseName": "T-Bar Row with Handle",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Mid-back density"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Chest finisher"
+          },
+          {
+            "exerciseId": "Bent-Arm_Dumbbell_Pullover",
+            "exerciseName": "Bent-Arm Dumbbell Pullover",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Ribcage & lats"
+          }
+        ]
+      },
+      {
+        "id": "arn_sa_2",
+        "name": "Shoulders & Arms B",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "shoulders",
+          "biceps",
+          "triceps",
+          "traps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Overhead power"
+          },
+          {
+            "exerciseId": "Reverse_Flyes",
+            "exerciseName": "Reverse Flyes",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Rear delts"
+          },
+          {
+            "exerciseId": "Preacher_Curl",
+            "exerciseName": "Preacher Curl",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 75,
+            "notes": "Strict biceps"
+          },
+          {
+            "exerciseId": "Close-Grip_Barbell_Bench_Press",
+            "exerciseName": "Close-Grip Barbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Heavy triceps"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Forearms & brachialis"
+          },
+          {
+            "exerciseId": "Cable_Rope_Overhead_Triceps_Extension",
+            "exerciseName": "Cable Rope Overhead Triceps Extension",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Long-head stretch"
+          }
+        ]
+      },
+      {
+        "id": "arn_legs_2",
+        "name": "Legs & Abs B",
+        "dayOfWeek": "SAT",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Front_Barbell_Squat",
+            "exerciseName": "Front Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 150,
+            "notes": "Quad emphasis"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 120,
+            "notes": "Heavy volume"
+          },
+          {
+            "exerciseId": "Barbell_Hip_Thrust",
+            "exerciseName": "Barbell Hip Thrust",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Glute power"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Seated_Calf_Raise",
+            "exerciseName": "Seated Calf Raise",
+            "targetSets": 4,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Calves"
+          },
+          {
+            "exerciseId": "Cable_Crunch",
+            "exerciseName": "Cable Crunch",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Weighted abs"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "pplul_5day_hybrid",
+    "name": "PPLUL 5-Day Hybrid Split",
+    "author": "Modern Hypertrophy Community",
+    "source": "Hevy / Evidence-Based Split",
+    "goal": "muscle_building",
+    "splitType": "custom",
+    "difficulty": "Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 5,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "FRI",
+      "SAT"
+    ],
+    "description": "The sweet spot for 5 days/week: hits every muscle group 2\u00d7 per week by combining Push, Pull, Legs with Upper & Lower days.",
+    "progressionNote": "Train sets to 1\u20132 reps in reserve (RPE 8\u20139) and add weight once you beat the top rep target.",
+    "routines": [
+      {
+        "id": "pplul_push",
+        "name": "Push Day",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "shoulders",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 150,
+            "notes": "Main horizontal press"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper chest"
+          },
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 3,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Overhead strength"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Medial delts"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Triceps"
+          }
+        ]
+      },
+      {
+        "id": "pplul_pull",
+        "name": "Pull Day",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "lats",
+          "middle back",
+          "biceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 4,
+            "targetReps": "6-10",
+            "restSeconds": 120,
+            "notes": "Add weight if >10 reps"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 4,
+            "targetReps": "6-10",
+            "restSeconds": 120,
+            "notes": "Mid-back thickness"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Controlled squeeze"
+          },
+          {
+            "exerciseId": "Face_Pull",
+            "exerciseName": "Face Pull",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Rear delts"
+          },
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Brachialis"
+          }
+        ]
+      },
+      {
+        "id": "pplul_legs",
+        "name": "Legs Day",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 180,
+            "notes": "Primary quad/glute driver"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Posterior chain"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Quad volume"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Calves"
+          }
+        ]
+      },
+      {
+        "id": "pplul_upper",
+        "name": "Upper Body",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "shoulders",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Upper pec focus"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Lat width"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Chest stretch"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Unilateral back"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Delts"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          },
+          {
+            "exerciseId": "EZ-Bar_Skullcrusher",
+            "exerciseName": "EZ-Bar Skullcrusher",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Triceps"
+          }
+        ]
+      },
+      {
+        "id": "pplul_lower",
+        "name": "Lower Body & Core",
+        "dayOfWeek": "SAT",
+        "targetMuscles": [
+          "hamstrings",
+          "quadriceps",
+          "glutes",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "5-6",
+            "restSeconds": 180,
+            "notes": "Heavy hinge"
+          },
+          {
+            "exerciseId": "Hack_Squat",
+            "exerciseName": "Hack Squat",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 120,
+            "notes": "Quad hypertrophy"
+          },
+          {
+            "exerciseId": "Barbell_Hip_Thrust",
+            "exerciseName": "Barbell Hip Thrust",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Glute strength"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Quads"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Abs"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "stronglifts_5x5",
+    "name": "StrongLifts 5\u00d75 Strength",
+    "author": "StrongLifts Methodology",
+    "source": "Classic Strength Program",
+    "goal": "strength",
+    "splitType": "full_body",
+    "difficulty": "Beginner",
+    "equipment": "Barbell & Rack",
+    "daysPerWeek": 3,
+    "trainingDays": [
+      "MON",
+      "WED",
+      "FRI"
+    ],
+    "description": "The gold-standard 3-day barbell strength program. Just 3 compound movements per session, 5 sets of 5 reps, adding weight every single workout.",
+    "progressionNote": "Add 2.5 kg to Squat, Bench, Row, and OHP every time you complete 5\u00d75. Add 5 kg to Deadlift.",
+    "routines": [
+      {
+        "id": "sl_a1",
+        "name": "Workout A (Squat / Bench / Row)",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "quadriceps",
+          "chest",
+          "middle back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Add 2.5 kg each session"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Touch chest, full lockout"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Pendlay style from floor or strict bent row"
+          }
+        ]
+      },
+      {
+        "id": "sl_b1",
+        "name": "Workout B (Squat / OHP / Deadlift)",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "shoulders",
+          "lower back",
+          "hamstrings"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Squat every session"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Strict overhead press"
+          },
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 1,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "1 heavy top set of 5 after warm-ups"
+          }
+        ]
+      },
+      {
+        "id": "sl_a2",
+        "name": "Workout A2 (Squat / Bench / Row)",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "quadriceps",
+          "chest",
+          "middle back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Add 2.5 kg from Wednesday"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Strict form"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 5,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Strong upper back"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "gzclp_4day",
+    "name": "GZCLP 4-Day Tiered Progression",
+    "author": "Cody LeFever \u2022 r/gzcl",
+    "source": "r/Fitness Wiki / GZCL",
+    "goal": "strength",
+    "splitType": "full_body",
+    "difficulty": "Beginner\u2013Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 4,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "THU",
+      "FRI"
+    ],
+    "description": "Powerlifter-designed 3-tier system: Tier 1 heavy compound (5\u00d73+), Tier 2 volume compound (3\u00d710), and Tier 3 accessories (3\u00d715+).",
+    "progressionNote": "When Tier 1 fails 5\u00d73, switch to 6\u00d72, then 10\u00d71, then retest 5RM. Increase Tier 3 weight when AMRAP hits 25+ reps.",
+    "routines": [
+      {
+        "id": "gz_d1",
+        "name": "Day 1: T1 Squat / T2 Bench",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "quadriceps",
+          "chest",
+          "lats"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 5,
+            "targetReps": "3-3",
+            "restSeconds": 180,
+            "notes": "Tier 1: Final set AMRAP (3+)"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "10-10",
+            "restSeconds": 120,
+            "notes": "Tier 2: Volume bench"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Final set AMRAP (15+)"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Optional quad accessory"
+          }
+        ]
+      },
+      {
+        "id": "gz_d2",
+        "name": "Day 2: T1 OHP / T2 Deadlift",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "shoulders",
+          "hamstrings",
+          "middle back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 5,
+            "targetReps": "3-3",
+            "restSeconds": 180,
+            "notes": "Tier 1: Final set AMRAP (3+)"
+          },
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "10-10",
+            "restSeconds": 150,
+            "notes": "Tier 2: Controlled touch-and-go"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Final set AMRAP"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Delts"
+          }
+        ]
+      },
+      {
+        "id": "gz_d3",
+        "name": "Day 3: T1 Bench / T2 Squat",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "chest",
+          "quadriceps",
+          "lats"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 5,
+            "targetReps": "3-3",
+            "restSeconds": 180,
+            "notes": "Tier 1: Final set AMRAP (3+)"
+          },
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "10-10",
+            "restSeconds": 150,
+            "notes": "Tier 2: Hypertrophy squats"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Back volume"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Lockout strength"
+          }
+        ]
+      },
+      {
+        "id": "gz_d4",
+        "name": "Day 4: T1 Deadlift / T2 OHP",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "hamstrings",
+          "lower back",
+          "shoulders",
+          "biceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 5,
+            "targetReps": "3-3",
+            "restSeconds": 180,
+            "notes": "Tier 1: Final set AMRAP (3+)"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 3,
+            "targetReps": "10-10",
+            "restSeconds": 120,
+            "notes": "Tier 2: Volume press"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Upper back"
+          },
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 3,
+            "targetReps": "15-15",
+            "restSeconds": 60,
+            "notes": "Tier 3: Arm balance"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "wendler_531_bbb",
+    "name": "5/3/1 Boring But Big (4-Day)",
+    "author": "Jim Wendler Style",
+    "source": "Powerbuilding / Strength & Size",
+    "goal": "strength",
+    "splitType": "upper_lower",
+    "difficulty": "Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 4,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "THU",
+      "FRI"
+    ],
+    "description": "One of the highest-rated strength & mass templates ever written: 3 heavy working sets on a core lift followed by 5\u00d710 volume work and focused assistance.",
+    "progressionNote": "Cycle 3 weeks (5s / 3s / 5-3-1), then add 2.5 kg to upper Training Max and 5 kg to lower Training Max.",
+    "routines": [
+      {
+        "id": "bbb_ohp",
+        "name": "OHP + BBB Volume",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "shoulders",
+          "lats",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "5/3/1 Main Sets (last set AMRAP)"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 5,
+            "targetReps": "10-10",
+            "restSeconds": 90,
+            "notes": "Boring But Big 5\u00d710 @ 50\u201360%"
+          },
+          {
+            "exerciseId": "Chin-Up",
+            "exerciseName": "Chin-Up",
+            "targetSets": 5,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Antagonist back pull"
+          },
+          {
+            "exerciseId": "Face_Pull",
+            "exerciseName": "Face Pull",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 60,
+            "notes": "Shoulder health"
+          }
+        ]
+      },
+      {
+        "id": "bbb_dl",
+        "name": "Deadlift + BBB Volume",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "lower back",
+          "hamstrings",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "5/3/1 Main Sets (last set AMRAP)"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 5,
+            "targetReps": "10-10",
+            "restSeconds": 120,
+            "notes": "BBB 5\u00d710 posterior chain"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 5,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Core stability"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          }
+        ]
+      },
+      {
+        "id": "bbb_bench",
+        "name": "Bench + BBB Volume",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "chest",
+          "middle back",
+          "biceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "5/3/1 Main Sets (last set AMRAP)"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 5,
+            "targetReps": "10-10",
+            "restSeconds": 90,
+            "notes": "BBB 5\u00d710 @ 50\u201360%"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 5,
+            "targetReps": "10-10",
+            "restSeconds": 75,
+            "notes": "Heavy dumbbell rows"
+          },
+          {
+            "exerciseId": "Dumbbell_Bicep_Curl",
+            "exerciseName": "Dumbbell Bicep Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Arms"
+          }
+        ]
+      },
+      {
+        "id": "bbb_squat",
+        "name": "Squat + BBB Volume",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "5/3/1 Main Sets (last set AMRAP)"
+          },
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 5,
+            "targetReps": "10-10",
+            "restSeconds": 120,
+            "notes": "BBB 5\u00d710 @ 50\u201360%"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 5,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Ab_Roller",
+            "exerciseName": "Ab Roller",
+            "targetSets": 4,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Core"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "upper_lower_4day_gbr",
+    "name": "Upper / Lower Hypertrophy (GBR)",
+    "author": "Lyle McDonald Style",
+    "source": "Hypertrophy Community Classic",
+    "goal": "muscle_building",
+    "splitType": "upper_lower",
+    "difficulty": "Intermediate",
+    "equipment": "Full Gym",
+    "daysPerWeek": 4,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "THU",
+      "FRI"
+    ],
+    "description": "Balanced, sustainable 4-day muscle-building routine hitting every muscle group twice a week with optimal recovery days built in.",
+    "progressionNote": "Stay 1\u20132 reps shy of failure. Add weight when all sets reach top of rep range.",
+    "routines": [
+      {
+        "id": "gbr_u1",
+        "name": "Upper A",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "middle back",
+          "shoulders",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 150,
+            "notes": "Main push"
+          },
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Main horizontal pull"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Secondary push"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Vertical pull"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 2,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Triceps"
+          },
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 2,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          }
+        ]
+      },
+      {
+        "id": "gbr_l1",
+        "name": "Lower A",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "calves",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 180,
+            "notes": "Primary quad/glute"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Primary hamstring"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Secondary quad"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Secondary hamstring"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 60,
+            "notes": "Heavy calves"
+          },
+          {
+            "exerciseId": "Cable_Crunch",
+            "exerciseName": "Cable Crunch",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Abs"
+          }
+        ]
+      },
+      {
+        "id": "gbr_u2",
+        "name": "Upper B",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "shoulders",
+          "lats",
+          "chest",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Primary overhead"
+          },
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 4,
+            "targetReps": "6-8",
+            "restSeconds": 120,
+            "notes": "Primary vertical pull"
+          },
+          {
+            "exerciseId": "Dumbbell_Bench_Press",
+            "exerciseName": "Dumbbell Bench Press",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Hypertrophy chest"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Mid-back"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Side delts"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 2,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          }
+        ]
+      },
+      {
+        "id": "gbr_l2",
+        "name": "Lower B",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "hamstrings",
+          "quadriceps",
+          "glutes",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "5-6",
+            "restSeconds": 180,
+            "notes": "Primary hinge"
+          },
+          {
+            "exerciseId": "Front_Barbell_Squat",
+            "exerciseName": "Front Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Quad focus"
+          },
+          {
+            "exerciseId": "Split_Squat_with_Dumbbells",
+            "exerciseName": "Split Squat with Dumbbells",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Unilateral legs"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Seated_Calf_Raise",
+            "exerciseName": "Seated Calf Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Calves"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dumbbell_only_ppl",
+    "name": "Dumbbell-Only PPL (Home Gym)",
+    "author": "r/Fitness Dumbbell PPL",
+    "source": "The Fitness Wiki",
+    "goal": "muscle_building",
+    "splitType": "ppl",
+    "difficulty": "Beginner\u2013Intermediate",
+    "equipment": "Dumbbells Only",
+    "daysPerWeek": 6,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT"
+    ],
+    "description": "Build serious muscle at home or in a hotel gym with just a pair of adjustable dumbbells and a bench.",
+    "progressionNote": "Progress reps first (8\u219212), then jump to the next dumbbell increment and reset to 8 reps.",
+    "routines": [
+      {
+        "id": "db_push",
+        "name": "DB Push A",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "shoulders",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Dumbbell_Bench_Press",
+            "exerciseName": "Dumbbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Flat dumbbell press"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper chest"
+          },
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Seated or standing"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Side delts"
+          },
+          {
+            "exerciseId": "Dumbbell_One-Arm_Triceps_Extension",
+            "exerciseName": "Dumbbell One-Arm Triceps Extension",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Overhead stretch"
+          }
+        ]
+      },
+      {
+        "id": "db_pull",
+        "name": "DB Pull A",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "lats",
+          "middle back",
+          "biceps",
+          "traps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Heavy rows each arm"
+          },
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 90,
+            "notes": "Or bent-arm DB pullover if no bar"
+          },
+          {
+            "exerciseId": "Reverse_Flyes",
+            "exerciseName": "Reverse Flyes",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Rear delts"
+          },
+          {
+            "exerciseId": "Dumbbell_Shrug",
+            "exerciseName": "Dumbbell Shrug",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Traps"
+          },
+          {
+            "exerciseId": "Dumbbell_Bicep_Curl",
+            "exerciseName": "Dumbbell Bicep Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Brachialis"
+          }
+        ]
+      },
+      {
+        "id": "db_legs",
+        "name": "DB Legs A",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Goblet_Squat",
+            "exerciseName": "Goblet Squat",
+            "targetSets": 4,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Deep squats"
+          },
+          {
+            "exerciseId": "Stiff-Legged_Dumbbell_Deadlift",
+            "exerciseName": "Stiff-Legged Dumbbell Deadlift",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Hamstring stretch"
+          },
+          {
+            "exerciseId": "Split_Squat_with_Dumbbells",
+            "exerciseName": "Split Squat with Dumbbells",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Each leg"
+          },
+          {
+            "exerciseId": "Dumbbell_Lunges",
+            "exerciseName": "Dumbbell Lunges",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Walking or reverse"
+          },
+          {
+            "exerciseId": "Plank",
+            "exerciseName": "Plank",
+            "targetSets": 3,
+            "targetReps": "45-60",
+            "restSeconds": 45,
+            "notes": "Seconds hold"
+          }
+        ]
+      },
+      {
+        "id": "db_push_b",
+        "name": "DB Push B",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "shoulders",
+          "chest",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Arnold_Dumbbell_Press",
+            "exerciseName": "Arnold Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Full shoulder sweep"
+          },
+          {
+            "exerciseId": "Dumbbell_Bench_Press",
+            "exerciseName": "Dumbbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Chest power"
+          },
+          {
+            "exerciseId": "Dumbbell_Flyes",
+            "exerciseName": "Dumbbell Flyes",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Controlled stretch"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Strict form"
+          },
+          {
+            "exerciseId": "Bench_Dips",
+            "exerciseName": "Bench Dips",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Triceps"
+          }
+        ]
+      },
+      {
+        "id": "db_pull_b",
+        "name": "DB Pull B",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "lats",
+          "middle back",
+          "biceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 4,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Drive elbow to hip"
+          },
+          {
+            "exerciseId": "Bent-Arm_Dumbbell_Pullover",
+            "exerciseName": "Bent-Arm Dumbbell Pullover",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Lats"
+          },
+          {
+            "exerciseId": "Reverse_Flyes",
+            "exerciseName": "Reverse Flyes",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Upper back"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Curl",
+            "exerciseName": "Incline Dumbbell Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Stretched biceps"
+          },
+          {
+            "exerciseId": "Concentration_Curls",
+            "exerciseName": "Concentration Curls",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Peak contraction"
+          }
+        ]
+      },
+      {
+        "id": "db_legs_b",
+        "name": "DB Legs B",
+        "dayOfWeek": "SAT",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Goblet_Squat",
+            "exerciseName": "Goblet Squat",
+            "targetSets": 4,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Slow eccentric"
+          },
+          {
+            "exerciseId": "Stiff-Legged_Dumbbell_Deadlift",
+            "exerciseName": "Stiff-Legged Dumbbell Deadlift",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Posterior chain"
+          },
+          {
+            "exerciseId": "Split_Squat_with_Dumbbells",
+            "exerciseName": "Split Squat with Dumbbells",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 90,
+            "notes": "Glutes & quads"
+          },
+          {
+            "exerciseId": "Single_Leg_Glute_Bridge",
+            "exerciseName": "Single Leg Glute Bridge",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Glute activation"
+          },
+          {
+            "exerciseId": "Weighted_Crunches",
+            "exerciseName": "Weighted Crunches",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Core"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "bwf_recommended_routine",
+    "name": "r/bodyweightfitness Recommended Routine",
+    "author": "r/bodyweightfitness Wiki",
+    "source": "Reddit Calisthenics Community",
+    "goal": "athletic",
+    "splitType": "full_body",
+    "difficulty": "Beginner\u2013Intermediate",
+    "equipment": "Bodyweight",
+    "daysPerWeek": 3,
+    "trainingDays": [
+      "MON",
+      "WED",
+      "FRI"
+    ],
+    "description": "The internet's #1 calisthenics strength routine. Build functional muscle, core strength, and body control anywhere with zero weights.",
+    "progressionNote": "Pair Pullups + Squats, Dips + Hinges, Rows + Pushups as alternating supersets with 90s rest.",
+    "routines": [
+      {
+        "id": "bwf_a",
+        "name": "Full Body Calisthenics A",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "lats",
+          "quadriceps",
+          "chest",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 3,
+            "targetReps": "5-8",
+            "restSeconds": 90,
+            "notes": "Pair 1A: Vertical Pull"
+          },
+          {
+            "exerciseId": "Bodyweight_Squat",
+            "exerciseName": "Bodyweight Squat",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 90,
+            "notes": "Pair 1B: Squat (progress to pistol/split)"
+          },
+          {
+            "exerciseId": "Dips_-_Triceps_Version",
+            "exerciseName": "Dips - Triceps Version",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 90,
+            "notes": "Pair 2A: Vertical Push"
+          },
+          {
+            "exerciseId": "Single_Leg_Glute_Bridge",
+            "exerciseName": "Single Leg Glute Bridge",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Pair 2B: Hinge"
+          },
+          {
+            "exerciseId": "Inverted_Row",
+            "exerciseName": "Inverted Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Pair 3A: Horizontal Pull"
+          },
+          {
+            "exerciseId": "Pushups",
+            "exerciseName": "Pushups",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Pair 3B: Horizontal Push"
+          },
+          {
+            "exerciseId": "Plank",
+            "exerciseName": "Plank",
+            "targetSets": 3,
+            "targetReps": "45-60",
+            "restSeconds": 60,
+            "notes": "Core triplet (seconds)"
+          }
+        ]
+      },
+      {
+        "id": "bwf_b",
+        "name": "Full Body Calisthenics B",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "lats",
+          "quadriceps",
+          "chest",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Chin-Up",
+            "exerciseName": "Chin-Up",
+            "targetSets": 3,
+            "targetReps": "5-8",
+            "restSeconds": 90,
+            "notes": "Underhand grip"
+          },
+          {
+            "exerciseId": "Split_Squats",
+            "exerciseName": "Split Squats",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Each leg"
+          },
+          {
+            "exerciseId": "Dips_-_Triceps_Version",
+            "exerciseName": "Dips - Triceps Version",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 90,
+            "notes": "Full depth"
+          },
+          {
+            "exerciseId": "Single_Leg_Glute_Bridge",
+            "exerciseName": "Single Leg Glute Bridge",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 90,
+            "notes": "Pause at top"
+          },
+          {
+            "exerciseId": "Inverted_Row",
+            "exerciseName": "Inverted Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Chest to bar"
+          },
+          {
+            "exerciseId": "Pushups_Close_and_Wide_Hand_Positions",
+            "exerciseName": "Pushups (Close and Wide Hand Positions)",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 90,
+            "notes": "Full ROM"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 60,
+            "notes": "Strict core"
+          }
+        ]
+      },
+      {
+        "id": "bwf_c",
+        "name": "Full Body Calisthenics C",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "lats",
+          "quadriceps",
+          "chest",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Pullups",
+            "exerciseName": "Pullups",
+            "targetSets": 3,
+            "targetReps": "5-8",
+            "restSeconds": 90,
+            "notes": "Clean reps"
+          },
+          {
+            "exerciseId": "Bodyweight_Squat",
+            "exerciseName": "Bodyweight Squat",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 90,
+            "notes": "Controlled tempo"
+          },
+          {
+            "exerciseId": "Dips_-_Triceps_Version",
+            "exerciseName": "Dips - Triceps Version",
+            "targetSets": 3,
+            "targetReps": "6-10",
+            "restSeconds": 90,
+            "notes": "Full lockout"
+          },
+          {
+            "exerciseId": "Hyperextensions_With_No_Hyperextension_Bench",
+            "exerciseName": "Hyperextensions With No Hyperextension Bench",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Lower back & glutes"
+          },
+          {
+            "exerciseId": "Inverted_Row",
+            "exerciseName": "Inverted Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Squeeze back"
+          },
+          {
+            "exerciseId": "Pushups",
+            "exerciseName": "Pushups",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 90,
+            "notes": "Protract shoulders at top"
+          },
+          {
+            "exerciseId": "Mountain_Climbers",
+            "exerciseName": "Mountain Climbers",
+            "targetSets": 3,
+            "targetReps": "20-30",
+            "restSeconds": 45,
+            "notes": "Core & conditioning"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fat_loss_metabolic_4day",
+    "name": "Lean Cut & Conditioning (4-Day)",
+    "author": "IronPulse Performance",
+    "source": "Fat Loss & Muscle Retention",
+    "goal": "fat_loss",
+    "splitType": "upper_lower",
+    "difficulty": "All Levels",
+    "equipment": "Full Gym",
+    "daysPerWeek": 4,
+    "trainingDays": [
+      "MON",
+      "TUE",
+      "THU",
+      "SAT"
+    ],
+    "description": "Designed to preserve hard-earned muscle in a calorie deficit while keeping rest periods crisp (45\u201375s) for maximum caloric burn.",
+    "progressionNote": "Maintain your strength numbers on the first lift of each day while keeping accessory rest timers strict.",
+    "routines": [
+      {
+        "id": "cut_u1",
+        "name": "Upper Metabolic A",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "shoulders",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Keep intensity high"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Superset with press"
+          },
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Crisp pace"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Full squeeze"
+          },
+          {
+            "exerciseId": "Cable_Crossover",
+            "exerciseName": "Cable Crossover",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Pump finish"
+          },
+          {
+            "exerciseId": "Mountain_Climbers",
+            "exerciseName": "Mountain Climbers",
+            "targetSets": 3,
+            "targetReps": "30-40",
+            "restSeconds": 45,
+            "notes": "Conditioning finisher"
+          }
+        ]
+      },
+      {
+        "id": "cut_l1",
+        "name": "Lower Metabolic A",
+        "dayOfWeek": "TUE",
+        "targetMuscles": [
+          "quadriceps",
+          "hamstrings",
+          "glutes",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Goblet_Squat",
+            "exerciseName": "Goblet Squat",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 75,
+            "notes": "Deep & continuous tension"
+          },
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Hamstrings & glutes"
+          },
+          {
+            "exerciseId": "Dumbbell_Lunges",
+            "exerciseName": "Dumbbell Lunges",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Each leg"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 45,
+            "notes": "Control negative"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 45,
+            "notes": "Core"
+          }
+        ]
+      },
+      {
+        "id": "cut_u2",
+        "name": "Upper Metabolic B",
+        "dayOfWeek": "THU",
+        "targetMuscles": [
+          "chest",
+          "middle back",
+          "biceps",
+          "triceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Dumbbell_Bench_Press",
+            "exerciseName": "Dumbbell Bench Press",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 75,
+            "notes": "Maintain load"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 4,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Each side"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 4,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Shoulder cap"
+          },
+          {
+            "exerciseId": "Hammer_Curls",
+            "exerciseName": "Hammer Curls",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 45,
+            "notes": "Superset with Pushdowns"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 45,
+            "notes": "Full lockout"
+          },
+          {
+            "exerciseId": "Plank",
+            "exerciseName": "Plank",
+            "targetSets": 3,
+            "targetReps": "60-60",
+            "restSeconds": 45,
+            "notes": "Core stability"
+          }
+        ]
+      },
+      {
+        "id": "cut_l2",
+        "name": "Lower & Athletic Finisher",
+        "dayOfWeek": "SAT",
+        "targetMuscles": [
+          "quadriceps",
+          "glutes",
+          "hamstrings",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 75,
+            "notes": "Controlled depth"
+          },
+          {
+            "exerciseId": "Barbell_Hip_Thrust",
+            "exerciseName": "Barbell Hip Thrust",
+            "targetSets": 4,
+            "targetReps": "12-15",
+            "restSeconds": 75,
+            "notes": "Explosive glutes"
+          },
+          {
+            "exerciseId": "Leg_Extensions",
+            "exerciseName": "Leg Extensions",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Quad burn"
+          },
+          {
+            "exerciseId": "Seated_Leg_Curl",
+            "exerciseName": "Seated Leg Curl",
+            "targetSets": 3,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 4,
+            "targetReps": "15-20",
+            "restSeconds": 45,
+            "notes": "Calves"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fitness_wiki_beginner_3day",
+    "name": "r/Fitness Basic Beginner Routine",
+    "author": "The Fitness Wiki",
+    "source": "r/Fitness Community",
+    "goal": "strength",
+    "splitType": "full_body",
+    "difficulty": "Beginner",
+    "equipment": "Full Gym",
+    "daysPerWeek": 3,
+    "trainingDays": [
+      "MON",
+      "WED",
+      "FRI"
+    ],
+    "description": "The cleanest possible starting point for anyone new to barbell lifting. Alternating A/B sessions with 3\u00d75+ AMRAP sets to master technique fast.",
+    "progressionNote": "Add 2.5 kg to upper lifts and 5 kg to lower lifts every time you get 5+ reps on the final AMRAP set. Hit 10+ reps? Double the jump!",
+    "routines": [
+      {
+        "id": "fwb_a",
+        "name": "Session A (Row / Bench / Squat)",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "middle back",
+          "chest",
+          "quadriceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Set 3 AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Set 3 AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Set 3 AMRAP (5+)"
+          }
+        ]
+      },
+      {
+        "id": "fwb_b",
+        "name": "Session B (Chin-Up / OHP / Deadlift)",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "lats",
+          "shoulders",
+          "lower back"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Chin-Up",
+            "exerciseName": "Chin-Up",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Or Lat Pulldown if needed; Set 3 AMRAP"
+          },
+          {
+            "exerciseId": "Standing_Military_Press",
+            "exerciseName": "Standing Military Press",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Set 3 AMRAP (5+)"
+          },
+          {
+            "exerciseId": "Barbell_Deadlift",
+            "exerciseName": "Barbell Deadlift",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Set 3 AMRAP (5+)"
+          }
+        ]
+      },
+      {
+        "id": "fwb_a2",
+        "name": "Session A2 (Row / Bench / Squat)",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "middle back",
+          "chest",
+          "quadriceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Bent_Over_Barbell_Row",
+            "exerciseName": "Bent Over Barbell Row",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Add weight from Monday"
+          },
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 150,
+            "notes": "Add weight from Monday"
+          },
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "5-5",
+            "restSeconds": 180,
+            "notes": "Add weight from Monday"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "busy_3day_full_body_hypertrophy",
+    "name": "Busy Pro 3-Day Full Body Hypertrophy",
+    "author": "Jeff Nippard Style Essentials",
+    "source": "Time-Efficient Muscle Growth",
+    "goal": "muscle_building",
+    "splitType": "full_body",
+    "difficulty": "All Levels",
+    "equipment": "Full Gym",
+    "daysPerWeek": 3,
+    "trainingDays": [
+      "MON",
+      "WED",
+      "FRI"
+    ],
+    "description": "Only 45 minutes, 3 days a week\u2014hits every major muscle 3\u00d7 weekly with high-stimulus movements and minimal junk volume.",
+    "progressionNote": "Push your final set of every movement close to failure (RPE 9) and beat last week's log by 1 rep or 2.5 kg.",
+    "routines": [
+      {
+        "id": "fbh_1",
+        "name": "Full Body 1 (Quad & Chest Focus)",
+        "dayOfWeek": "MON",
+        "targetMuscles": [
+          "quadriceps",
+          "chest",
+          "lats",
+          "shoulders",
+          "biceps"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Squat",
+            "exerciseName": "Barbell Squat",
+            "targetSets": 3,
+            "targetReps": "6-8",
+            "restSeconds": 150,
+            "notes": "High intensity"
+          },
+          {
+            "exerciseId": "Incline_Dumbbell_Press",
+            "exerciseName": "Incline Dumbbell Press",
+            "targetSets": 3,
+            "targetReps": "8-10",
+            "restSeconds": 120,
+            "notes": "Full stretch"
+          },
+          {
+            "exerciseId": "Wide-Grip_Lat_Pulldown",
+            "exerciseName": "Wide-Grip Lat Pulldown",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Lat focus"
+          },
+          {
+            "exerciseId": "Side_Lateral_Raise",
+            "exerciseName": "Side Lateral Raise",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Delts"
+          },
+          {
+            "exerciseId": "EZ-Bar_Curl",
+            "exerciseName": "EZ-Bar Curl",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 60,
+            "notes": "Biceps"
+          }
+        ]
+      },
+      {
+        "id": "fbh_2",
+        "name": "Full Body 2 (Hinge & Back Focus)",
+        "dayOfWeek": "WED",
+        "targetMuscles": [
+          "hamstrings",
+          "middle back",
+          "shoulders",
+          "triceps",
+          "abdominals"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Romanian_Deadlift",
+            "exerciseName": "Romanian Deadlift",
+            "targetSets": 3,
+            "targetReps": "8-10",
+            "restSeconds": 150,
+            "notes": "Hamstrings & glutes"
+          },
+          {
+            "exerciseId": "Seated_Cable_Rows",
+            "exerciseName": "Seated Cable Rows",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Upper back"
+          },
+          {
+            "exerciseId": "Dumbbell_Shoulder_Press",
+            "exerciseName": "Dumbbell Shoulder Press",
+            "targetSets": 3,
+            "targetReps": "8-10",
+            "restSeconds": 90,
+            "notes": "Overhead"
+          },
+          {
+            "exerciseId": "Triceps_Pushdown_-_Rope_Attachment",
+            "exerciseName": "Triceps Pushdown - Rope Attachment",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Triceps"
+          },
+          {
+            "exerciseId": "Hanging_Leg_Raise",
+            "exerciseName": "Hanging Leg Raise",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Core"
+          }
+        ]
+      },
+      {
+        "id": "fbh_3",
+        "name": "Full Body 3 (Balanced Push/Pull/Legs)",
+        "dayOfWeek": "FRI",
+        "targetMuscles": [
+          "chest",
+          "lats",
+          "quadriceps",
+          "hamstrings",
+          "calves"
+        ],
+        "exercises": [
+          {
+            "exerciseId": "Barbell_Bench_Press_-_Medium_Grip",
+            "exerciseName": "Barbell Bench Press - Medium Grip",
+            "targetSets": 3,
+            "targetReps": "6-8",
+            "restSeconds": 150,
+            "notes": "Strength & size"
+          },
+          {
+            "exerciseId": "Leg_Press",
+            "exerciseName": "Leg Press",
+            "targetSets": 3,
+            "targetReps": "10-12",
+            "restSeconds": 120,
+            "notes": "Quad pump"
+          },
+          {
+            "exerciseId": "One-Arm_Dumbbell_Row",
+            "exerciseName": "One-Arm Dumbbell Row",
+            "targetSets": 3,
+            "targetReps": "8-12",
+            "restSeconds": 90,
+            "notes": "Unilateral back"
+          },
+          {
+            "exerciseId": "Lying_Leg_Curls",
+            "exerciseName": "Lying Leg Curls",
+            "targetSets": 3,
+            "targetReps": "10-15",
+            "restSeconds": 60,
+            "notes": "Hamstrings"
+          },
+          {
+            "exerciseId": "Standing_Calf_Raises",
+            "exerciseName": "Standing Calf Raises",
+            "targetSets": 3,
+            "targetReps": "12-15",
+            "restSeconds": 60,
+            "notes": "Calves"
+          }
+        ]
+      }
+    ]
+  }
+]

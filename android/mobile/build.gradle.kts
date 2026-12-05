@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
     }
 
     buildTypes {
@@ -63,4 +63,6 @@ dependencies {
     // Wear OS Data Layer API for companion phone <-> watch sync
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

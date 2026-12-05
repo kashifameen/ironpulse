@@ -1,5 +1,5 @@
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -11,12 +11,14 @@ class Settings(BaseSettings):
     exercises_json_path: str = str(
         Path(__file__).resolve().parent.parent.parent / "data" / "exercises.json"
     )
+    community_programs_json_path: str = str(
+        Path(__file__).resolve().parent.parent.parent / "data" / "community_programs.json"
+    )
     exercise_image_base_url: str = (
         "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises"
     )
 
-    class Config:
-        env_file = ".env"
+    model_config = SettingsConfigDict(env_file=".env")
 
 
 settings = Settings()

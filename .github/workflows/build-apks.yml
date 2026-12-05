@@ -27,9 +27,9 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Build Mobile & Wear OS Debug APKs
+      - name: Run Unit Tests & Build Mobile + Wear OS APKs
         working-directory: android
-        run: gradle :mobile:assembleDebug :wear:assembleDebug --no-daemon
+        run: gradle :mobile:testDebugUnitTest :mobile:assembleDebug :wear:assembleDebug --no-daemon
 
       - name: Prepare Release APKs
         run: |
@@ -59,4 +59,12 @@ jobs:
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
             --title "IronPulse $TAG (Android Phone + Wear OS APKs)" \
-            --notes "Compiled APKs for Android Phone (IronPulse-Android-Phone.apk) and Wear OS Watch (IronPulse-WearOS-Watch.apk), preconfigured with your VPS HTTPS (https://ironpulse.kashjelly.vip), VPS IP, and Proxmox server presets."
+            --notes "## What's New in $TAG
+          - **Smart Progressive Overload Coach**: Tracks previous weights & reps (\`PREV\` column) and auto-recommends next session weight & rep targets (double-progression + RPE awareness + automatic stall/deload detection).
+          - **Daily Home Coach Dashboard**: Weekly streak & consistency ring, Today's Session hero card with overload previews, daily motivation quote card, readiness check-in, and Front/Back **Muscle Recovery Heatmap**.
+          - **Daily Gym Motivation Notifications**: Configurable daily reminder schedule with context-aware messages (training day, rest day, comeback nudge) and Test Now button.
+          - **14 Proven Community Workout Programs**: Built-in library including Reddit r/Fitness Metallicadpa PPL, Classic 5-Day Bro Split, PHUL, Arnold Split, PPLUL 5-Day, StrongLifts 5x5, GZCLP, Wendler 5/3/1 BBB, Upper/Lower GBR, Dumbbell-Only PPL, r/bodyweightfitness Recommended Routine, and more — plus Routine Editor & JSON Import/Export.
+          - **Pro Workout Logger**: Visual Barbell Plate Calculator, 1-tap Warm-Up Ramp generator, Mid-Workout Smart Exercise Swap, Superset linking, RPE tracking, Keep Screen Awake, and Post-Workout Celebration Recap + Share.
+          - **Progress & Body Analytics**: Per-exercise Est. 1RM Line Charts, 7-day Weekly Sets per Muscle bars, Bodyweight & Measurements Tracker with Goal Weight line, Achievement Badges, and CSV Export.
+          - **Upgraded Wear OS Companion**: Shows Prev & Overload target on wrist, Workout Stats / Next Exercise / Finish controls, synced Rest Timer with haptics, and Standalone 60s/90s/120s Quick Rest Timers.
+          - Preconfigured with your VPS HTTPS (\`https://ironpulse.kashjelly.vip\`), VPS IP, and Proxmox presets."

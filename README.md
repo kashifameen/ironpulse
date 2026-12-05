@@ -1,74 +1,79 @@
-# IronPulse — Self-Hosted Workout App (Android + Wear OS + Docker Backend)
+# IronPulse v2.0 — Self-Hosted Daily Workout Coach (Android + Wear OS + Docker Backend)
 
-A self-hosted workout tracker inspired by **Hevy** and **JeFIT**, built with:
-- **Android Mobile App** (`:mobile` — Kotlin + Jetpack Compose, offline-first with 876 exercises)
-- **Wear OS Companion App** (`:wear` — Compose for Wear OS, live set logging, synced rest timer with haptics, live heart rate)
+A complete, zero-subscription self-hosted fitness companion built to rival **Hevy**, **JeFIT**, **Strong**, **Alpha Progression**, and **Boostcamp**:
+- **Android Mobile App** (`:mobile` — Kotlin + Jetpack Compose, offline-first with 876 exercises + 14 proven community programs)
+- **Wear OS Companion App** (`:wear` — Compose for Wear OS, live set logging with progressive overload targets, synced & standalone rest timers, haptics, live heart rate, and wrist controls)
 - **Self-Hosted Backend** (`backend/` — FastAPI + PostgreSQL + Docker Compose for VPS or Proxmox)
 
 ---
 
-## Features
+## What's Inside v2.0
 
-1. **876+ Searchable Exercises (`free-exercise-db` + custom GIF/video upload)**
-   - Search by name, primary/secondary muscle group, equipment, and category
-   - Animated form demonstration viewer (supports uploaded `.gif`/`.mp4` or smoothly loops start/peak form frames)
-   - Front & back **Muscle Anatomy Diagram** highlighting primary (red) and secondary (amber) muscles
-   - Step-by-step form instructions
-2. **Smart Goal & Split Plan Generator**
-   - Goals: **Muscle Building (Hypertrophy)**, **Strength**, **Fat Loss**, **Athletic**
-   - Splits: **Bro Split**, **Push/Pull/Legs (PPL)**, **Upper/Lower**, **Full Body**, or **Auto Optimal**
-   - Pick exact training days (`MON`–`SUN`, 2–6 days/week) and equipment (`Full Gym`, `Dumbbells Only`, `Bodyweight`)
-3. **Active Workout Logger & Rest Timer**
-   - Set types (`Normal`, `Warmup`, `Dropset`, `Failure`), weight, reps, automatic **PR detection** (Epley 1RM)
-   - Automatic countdown **Rest Timer** after every completed set (`-15s`, `+15s`, `Skip`, custom presets)
-   - Persistent foreground notification + **sound & vibration alerts** when rest finishes
-4. **Wear OS Companion App**
-   - Live workout sync over Google Play Services Wear Data Layer
-   - Adjust weight/reps & complete sets directly from your wrist
-   - Synced circular Rest Timer with **watch haptic alert** when rest is up
-   - Live Heart Rate streaming from watch sensor to phone & saved in workout summary
+### 1. Smart Progressive Overload Engine
+- **Remembers every previous workout** and displays exact `PREV` set values (`80×10`) right next to every set.
+- **Double-Progression + RPE-Aware Targets**: Automatically pre-fills your next recommended weight & rep target when you start a workout:
+  - Hit the top of the rep range on all sets → bumps load (`+2.5 kg` / `+5 lb` on barbell & compounds, `+2 kg` / `+2.5 lb` on isolation) and resets to bottom of rep range.
+  - Mid-range → pushes `+1 rep` at the same weight.
+  - High RPE (`≥ 9.5`) or below floor → consolidates form.
+  - **Stall / Deload Detection**: 3+ flat sessions automatically trigger a `-10%` deload suggestion.
+- **1-Tap Warm-Up Ramp Generator** (`50%×8`, `70%×5`, `85%×2`).
+
+### 2. Daily Home Coach Dashboard ("Today" Tab)
+- **Weekly Consistency Ring & Streak Tracker** (`MON`–`SUN` progress strip + weekly goal bar).
+- **Today's Recommended Session** with live progressive overload target previews.
+- **Daily Motivation Quote Card** (30+ curated discipline quotes with tap-to-shuffle).
+- **Daily Readiness & Bodyweight Check-In** (Energy, Sleep, Morning Weight).
+- **Live Muscle Recovery Heatmap** (Front & Back body showing Fresh, Recovering 24–48h, and Fatigued <24h muscles).
+
+### 3. Daily Gym Motivation Notifications
+- Configurable daily notification time (`06:30`, `07:30`, `12:00`, `17:30`, `19:00` or custom hour) with `BOOT_COMPLETED` persistence.
+- Context-aware nudges tailored to whether today is a scheduled training day, active recovery day, or comeback day (plus a **Test Now** button in Settings).
+
+### 4. Community & Proven Workout Programs Library (14 Programs)
+Bundled offline & syncable from your self-hosted server:
+- **Reddit r/Fitness Metallicadpa PPL (6-Day)**
+- **Classic 5-Day Bodybuilder Bro Split**
+- **PHUL — Power Hypertrophy Upper Lower (4-Day)**
+- **Arnold Classic Split (6-Day)**
+- **PPLUL 5-Day Hybrid**
+- **StrongLifts 5×5 (3-Day)**
+- **GZCLP 4-Day Tiered Progression**
+- **Wendler 5/3/1 Boring But Big (4-Day)**
+- **Upper / Lower Hypertrophy GBR (4-Day)**
+- **Dumbbell-Only PPL Home Gym (6-Day)**
+- **r/bodyweightfitness Recommended Routine (3-Day Calisthenics)**
+- **Lean Cut & Conditioning (4-Day)**
+- **r/Fitness Basic Beginner Barbell (3-Day)**
+- **Busy Pro 3-Day Full Body Hypertrophy**
+- Plus **Custom Plan Builder**, **Routine Editor** (add/remove exercises), and **JSON Plan Import/Export**.
+
+### 5. Pro Workout Logger Tools
+- Visual **Barbell Plate Calculator** (draws color-coded Olympic plates per side in `kg` or `lb`).
+- **Mid-Workout Smart Exercise Swap** (instant same-muscle alternatives if a machine is taken).
+- **Superset Linking** (`A1/A2` color-coded pairs with smart transition timer).
+- **RPE Tracking** (`@7`–`@10`), **Persistent Exercise Notes**, **Keep Screen Awake**, and **Post-Workout Celebration Recap + Share**.
+
+### 6. Deep Analytics, Body Tracker & Milestones
+- **Per-Exercise Estimated 1RM (Epley) Line Charts**.
+- **Weekly Working Sets per Muscle** vs optimal 10–20 set hypertrophy zone.
+- **Bodyweight & Measurements Tracker** (Weight trend chart with dashed Goal Weight line, Body Fat %, Chest, Waist, Arms, Thighs).
+- **Unlockable Achievement Badges**, **Workout Detail + Repeat Workout**, and **CSV Data Export**.
+
+### 7. Upgraded Wear OS Companion App
+- Live **Prev & Overload Target** right on your wrist.
+- **Workout Stats, Next Exercise & Finish Workout** controls from the watch.
+- Synced Rest Timer (`-15s`, `+15s`, `Skip`) with triple-pulse haptic buzz + **Standalone 60s/90s/120s Quick Rest Timers** when training phone-free.
 
 ---
 
-## 1. Self-Hosting on VPS or Proxmox
-
-### Option A: VPS (Ubuntu/Debian) or Proxmox VM/LXC with Docker
+## Deploying Backend Updates (VPS / Proxmox)
 ```bash
-cd ironpulse
-# Optional: customize secrets in .env
-cp .env.example .env  # or export POSTGRES_PASSWORD and JWT_SECRET
+git pull origin main
 docker compose up -d --build
 ```
-The API will be available at `http://<YOUR_SERVER_IP>:8000` (interactive Swagger docs at `/docs`, health check at `/health`).
-All 876 exercises are automatically seeded on first startup.
+Check health: `curl http://localhost:8000/health` → `{"status":"ok","version":"2.0.0","exercises_count":876,"programs_count":14}`.
 
-### Uploading Custom Exercise GIFs / Videos
-```bash
-curl -X POST "http://<YOUR_SERVER_IP>:8000/api/v1/exercises/<EXERCISE_ID>/media" \
-  -H "Authorization: Bearer <YOUR_JWT_TOKEN>" \
-  -F "file=@bench_press.gif"
-```
-
----
-
-## 2. Installing the Android & Wear OS APKs
-
-After building with `cd android && gradle :mobile:assembleDebug :wear:assembleDebug`:
-- **Phone APK**: `android/mobile/build/outputs/apk/debug/mobile-debug.apk`
-- **Wear OS APK**: `android/wear/build/outputs/apk/debug/wear-debug.apk`
-
-### Install on Android Phone
-Transfer `mobile-debug.apk` to your phone and tap to install (enable *Install unknown apps*), or via ADB:
-```bash
-adb install android/mobile/build/outputs/apk/debug/mobile-debug.apk
-```
-
-### Install on Wear OS Watch (Wi-Fi ADB Debugging)
-1. On your watch: **Settings → System → About → Build number** (tap 7 times)
-2. **Settings → Developer options → Enable ADB debugging & Wireless debugging**
-3. From your PC:
-```bash
-adb connect <WATCH_IP>:<PORT>
-adb install android/wear/build/outputs/apk/debug/wear-debug.apk
-```
-> Both APKs share the same `applicationId` (`com.ironpulse.app`) and debug signing key so Wear OS Data Layer sync works immediately!
+## Installing the APKs
+Download both APKs from [GitHub Releases](https://github.com/kashifameen/ironpulse/releases):
+- **Phone**: `IronPulse-Android-Phone.apk`
+- **Wear OS Watch**: `IronPulse-WearOS-Watch.apk` (`adb connect <WATCH_IP>:<PORT> && adb install -r IronPulse-WearOS-Watch.apk`)

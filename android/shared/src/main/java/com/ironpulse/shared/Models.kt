@@ -10,6 +10,8 @@ object WearProtocol {
     const val MSG_COMPLETE_SET = "/ironpulse/cmd/complete_set"
     const val MSG_ADJUST_REST = "/ironpulse/cmd/adjust_rest"
     const val MSG_SKIP_REST = "/ironpulse/cmd/skip_rest"
+    const val MSG_NEXT_EXERCISE = "/ironpulse/cmd/next_exercise"
+    const val MSG_FINISH_WORKOUT = "/ironpulse/cmd/finish_workout"
     const val MSG_HEART_RATE = "/ironpulse/telemetry/heart_rate"
     const val MSG_PING = "/ironpulse/ping"
 }
@@ -28,6 +30,7 @@ data class Exercise(
     val instructions: List<String> = emptyList(),
     val images: List<String> = emptyList(),
     val customMediaUrl: String? = null,
+    val isCustom: Boolean = false,
 ) {
     fun resolvedImageUrls(baseUrl: String = DEFAULT_IMAGE_BASE): List<String> =
         images.map { img ->
@@ -62,6 +65,7 @@ data class RoutineExercise(
     val targetReps: String = "8-12",
     val restSeconds: Int = 90,
     val notes: String = "",
+    val supersetGroup: String? = null,
 )
 
 @Serializable
@@ -82,6 +86,25 @@ data class WorkoutPlan(
     val daysPerWeek: Int,
     val trainingDays: List<String>,
     val routines: List<WorkoutRoutine> = emptyList(),
+    val source: String = "Custom",
+    val progressionNote: String = "",
+)
+
+@Serializable
+data class CommunityProgram(
+    val id: String,
+    val name: String,
+    val author: String = "Community",
+    val source: String = "Community",
+    val goal: String = "muscle_building",
+    val splitType: String = "custom",
+    val difficulty: String = "Intermediate",
+    val equipment: String = "Full Gym",
+    val daysPerWeek: Int = 4,
+    val trainingDays: List<String> = emptyList(),
+    val description: String = "",
+    val progressionNote: String = "",
+    val routines: List<WorkoutRoutine> = emptyList(),
 )
 
 @Serializable
@@ -95,6 +118,8 @@ data class LoggedSet(
     val restSeconds: Int = 90,
     val isPr: Boolean = false,
     val completed: Boolean = false,
+    val previousWeight: Double? = null,
+    val previousReps: Int? = null,
 )
 
 @Serializable
@@ -102,8 +127,11 @@ data class ActiveExerciseLog(
     val exerciseId: String,
     val exerciseName: String,
     val primaryMuscles: List<String> = emptyList(),
+    val equipment: String? = null,
+    val targetReps: String = "8-12",
     val restSeconds: Int = 90,
     val notes: String = "",
+    val supersetGroup: String? = null,
     val sets: List<LoggedSet> = emptyList(),
 )
 
@@ -119,7 +147,47 @@ data class CompletedWorkout(
     val completedSets: Int,
     val prCount: Int,
     val avgHeartRate: Int? = null,
+    val notes: String = "",
     val exercises: List<ActiveExerciseLog> = emptyList(),
+)
+
+@Serializable
+data class BodyMeasurement(
+    val id: String,
+    val dateEpochMs: Long,
+    val bodyWeight: Double? = null,
+    val bodyFatPct: Double? = null,
+    val chestCm: Double? = null,
+    val waistCm: Double? = null,
+    val armsCm: Double? = null,
+    val thighsCm: Double? = null,
+    val notes: String = "",
+)
+
+@Serializable
+data class DailyCheckIn(
+    val dateKey: String, // YYYY-MM-DD
+    val energy: Int = 4, // 1..5
+    val sleep: Int = 4,  // 1..5
+    val soreness: Int = 2, // 1..5 (1=fresh, 5=very sore)
+    val bodyWeight: Double? = null,
+)
+
+@Serializable
+data class OverloadRecommendation(
+    val exerciseId: String,
+    val hasHistory: Boolean,
+    val lastWeight: Double? = null,
+    val lastReps: Int? = null,
+    val lastSetSummary: String = "First time",
+    val recommendedWeight: Double = 20.0,
+    val recommendedReps: Int = 10,
+    val targetRepRange: String = "8-12",
+    val badge: String = "Baseline",
+    val reason: String = "Choose a challenging weight where the last 2 reps feel tough.",
+    val isDeload: Boolean = false,
+    val bestEstimated1Rm: Double = 0.0,
+    val sessionsCount: Int = 0,
 )
 
 @Serializable
@@ -128,10 +196,13 @@ data class WearWorkoutSnapshot(
     val workoutName: String = "",
     val elapsedSeconds: Int = 0,
     val currentExerciseName: String = "",
+    val nextExerciseName: String = "",
     val currentSetNumber: Int = 1,
     val totalSetsForExercise: Int = 3,
     val targetWeight: Double = 0.0,
     val targetReps: Int = 10,
+    val prevHint: String = "",
+    val overloadBadge: String = "",
     val weightUnit: String = "kg",
     val restRemainingSeconds: Int = 0,
     val restTotalSeconds: Int = 0,
@@ -156,4 +227,14 @@ data class AppSettings(
     val defaultRestSeconds: Int = 90,
     val soundAlertsEnabled: Boolean = true,
     val vibrationAlertsEnabled: Boolean = true,
+    val dailyMotivationEnabled: Boolean = true,
+    val motivationHour: Int = 7,
+    val motivationMinute: Int = 30,
+    val keepScreenAwake: Boolean = true,
+    val autoSyncEnabled: Boolean = true,
+    val weeklyWorkoutGoal: Int = 4,
+    val barWeightKg: Double = 20.0,
+    val goalBodyWeight: Double? = null,
+    val favoriteExerciseIds: List<String> = emptyList(),
+    val exerciseNotes: Map<String, String> = emptyMap(),
 )

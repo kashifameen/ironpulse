@@ -21,6 +21,8 @@ class WearSyncBridge(
     private val onCompleteSetFromWatch: (Double, Int) -> Unit,
     private val onAdjustRestFromWatch: (Int) -> Unit,
     private val onSkipRestFromWatch: () -> Unit,
+    private val onNextExerciseFromWatch: () -> Unit,
+    private val onFinishWorkoutFromWatch: () -> Unit,
     private val onHeartRateFromWatch: (Int) -> Unit,
 ) : MessageClient.OnMessageReceivedListener {
 
@@ -69,9 +71,9 @@ class WearSyncBridge(
             WearProtocol.MSG_ADJUST_REST -> {
                 text.toIntOrNull()?.let { onAdjustRestFromWatch(it) }
             }
-            WearProtocol.MSG_SKIP_REST -> {
-                onSkipRestFromWatch()
-            }
+            WearProtocol.MSG_SKIP_REST -> onSkipRestFromWatch()
+            WearProtocol.MSG_NEXT_EXERCISE -> onNextExerciseFromWatch()
+            WearProtocol.MSG_FINISH_WORKOUT -> onFinishWorkoutFromWatch()
             WearProtocol.MSG_HEART_RATE -> {
                 text.toIntOrNull()?.let { onHeartRateFromWatch(it) }
             }

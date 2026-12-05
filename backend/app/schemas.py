@@ -1,5 +1,5 @@
 import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -69,14 +69,35 @@ class RoutineOut(BaseModel):
     exercises: List[RoutineExerciseItem] = []
 
 
+class CommunityProgramIn(BaseModel):
+    id: Optional[str] = None
+    name: str
+    author: str = "Community"
+    source: str = "User Submitted"
+    goal: str = "muscle_building"
+    splitType: str = "custom"
+    difficulty: str = "Intermediate"
+    equipment: str = "Full Gym"
+    daysPerWeek: int = 4
+    trainingDays: List[str] = ["MON", "TUE", "THU", "FRI"]
+    description: str = ""
+    progressionNote: str = ""
+    routines: List[Dict[str, Any]] = []
+
+
+class CommunityProgramOut(CommunityProgramIn):
+    id: str
+    is_official: bool = True
+
+
 class PlanGenerateRequest(BaseModel):
     name: Optional[str] = None
-    goal: str = "muscle_building"  # muscle_building, strength, fat_loss, athletic
-    split_type: str = "bro_split"  # bro_split, ppl, upper_lower, full_body, auto
+    goal: str = "muscle_building"
+    split_type: str = "bro_split"
     days_per_week: int = Field(default=5, ge=2, le=6)
     training_days: List[str] = ["MON", "TUE", "WED", "THU", "FRI"]
-    experience_level: str = "intermediate"  # beginner, intermediate, expert
-    equipment_profile: str = "full_gym"  # full_gym, dumbbells_only, bodyweight
+    experience_level: str = "intermediate"
+    equipment_profile: str = "full_gym"
 
 
 class WorkoutPlanOut(BaseModel):
@@ -129,12 +150,46 @@ class WorkoutSessionOut(BaseModel):
     sets: List[WorkoutSetIn] = []
 
 
+class BodyMeasurementIn(BaseModel):
+    id: Optional[str] = None
+    measured_at: Optional[datetime.datetime] = None
+    body_weight: Optional[float] = None
+    body_fat_pct: Optional[float] = None
+    chest_cm: Optional[float] = None
+    waist_cm: Optional[float] = None
+    arms_cm: Optional[float] = None
+    thighs_cm: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class BodyMeasurementOut(BodyMeasurementIn):
+    id: str
+    measured_at: datetime.datetime
+
+
+class ProgressionOut(BaseModel):
+    exercise_id: str
+    sessions_logged: int
+    last_weight: Optional[float] = None
+    last_reps: Optional[int] = None
+    best_e1rm: float = 0.0
+    recommended_weight: Optional[float] = None
+    recommended_reps: int = 10
+    badge: str = "First Time"
+    reason: str = "Start with a comfortable working weight and log your reps."
+    is_deload_suggested: bool = False
+    e1rm_history: List[Dict[str, Any]] = []
+
+
 class SyncPayload(BaseModel):
     sessions: List[WorkoutSessionIn] = []
     plans: List[WorkoutPlanOut] = []
+    measurements: List[BodyMeasurementIn] = []
 
 
 class SyncResponse(BaseModel):
     synced_sessions: int
+    synced_measurements: int = 0
     sessions: List[WorkoutSessionOut]
     plans: List[WorkoutPlanOut]
+    measurements: List[BodyMeasurementOut] = []

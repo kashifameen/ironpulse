@@ -19,6 +19,10 @@ def gen_uuid() -> str:
     return str(uuid.uuid4())
 
 
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -28,7 +32,7 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     weight_unit = Column(String, default="kg")  # kg or lb
     default_rest_seconds = Column(Integer, default=90)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class Exercise(Base):
@@ -44,10 +48,30 @@ class Exercise(Base):
     primary_muscles = Column(JSON, default=list)
     secondary_muscles = Column(JSON, default=list)
     instructions = Column(JSON, default=list)
-    images = Column(JSON, default=list)  # Relative paths or full URLs
-    custom_media_url = Column(String, nullable=True)  # Uploaded GIF or MP4
+    images = Column(JSON, default=list)
+    custom_media_url = Column(String, nullable=True)
     is_custom = Column(Boolean, default=False)
     user_id = Column(String, ForeignKey("users.id"), nullable=True)
+
+
+class CommunityProgram(Base):
+    __tablename__ = "community_programs"
+
+    id = Column(String, primary_key=True)
+    name = Column(String, index=True, nullable=False)
+    author = Column(String, nullable=False, default="Community")
+    source = Column(String, nullable=False, default="IronPulse")
+    goal = Column(String, index=True, nullable=False)
+    split_type = Column(String, nullable=False)
+    difficulty = Column(String, nullable=False, default="Intermediate")
+    equipment = Column(String, nullable=False, default="Full Gym")
+    days_per_week = Column(Integer, nullable=False)
+    training_days = Column(JSON, default=list)
+    description = Column(Text, default="")
+    progression_note = Column(Text, default="")
+    routines_json = Column(JSON, default=list)
+    is_official = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=utc_now)
 
 
 class WorkoutPlan(Base):
@@ -56,12 +80,12 @@ class WorkoutPlan(Base):
     id = Column(String, primary_key=True, default=gen_uuid)
     user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
     name = Column(String, nullable=False)
-    goal = Column(String, nullable=False)  # muscle_building, strength, fat_loss, athletic
-    split_type = Column(String, nullable=False)  # bro_split, ppl, upper_lower, full_body, custom
+    goal = Column(String, nullable=False)
+    split_type = Column(String, nullable=False)
     days_per_week = Column(Integer, nullable=False)
-    training_days = Column(JSON, default=list)  # e.g. ["MON", "TUE", "THU", "FRI"]
+    training_days = Column(JSON, default=list)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     routines = relationship("Routine", back_populates="plan", cascade="all, delete-orphan")
 
@@ -73,11 +97,10 @@ class Routine(Base):
     plan_id = Column(String, ForeignKey("workout_plans.id"), nullable=True)
     user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
     name = Column(String, nullable=False)
-    day_of_week = Column(String, nullable=True)  # MON..SUN
+    day_of_week = Column(String, nullable=True)
     target_muscles = Column(JSON, default=list)
     order_index = Column(Integer, default=0)
     exercises_json = Column(JSON, default=list)
-    # Each entry: {exercise_id, exercise_name, target_sets, target_reps, rest_seconds, notes}
 
     plan = relationship("WorkoutPlan", back_populates="routines")
 
@@ -107,7 +130,7 @@ class WorkoutSet(Base):
     exercise_id = Column(String, ForeignKey("exercises.id"), index=True, nullable=False)
     exercise_name = Column(String, nullable=False)
     set_number = Column(Integer, nullable=False)
-    set_type = Column(String, default="normal")  # normal, warmup, dropset, failure
+    set_type = Column(String, default="normal")
     weight = Column(Float, default=0.0)
     reps = Column(Integer, default=0)
     rpe = Column(Float, nullable=True)
@@ -116,3 +139,18 @@ class WorkoutSet(Base):
     completed = Column(Boolean, default=True)
 
     session = relationship("WorkoutSession", back_populates="sets")
+
+
+class BodyMeasurement(Base):
+    __tablename__ = "body_measurements"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
+    measured_at = Column(DateTime, default=utc_now, index=True)
+    body_weight = Column(Float, nullable=True)
+    body_fat_pct = Column(Float, nullable=True)
+    chest_cm = Column(Float, nullable=True)
+    waist_cm = Column(Float, nullable=True)
+    arms_cm = Column(Float, nullable=True)
+    thighs_cm = Column(Float, nullable=True)
+    notes = Column(Text, nullable=True)

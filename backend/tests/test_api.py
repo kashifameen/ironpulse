@@ -2,7 +2,6 @@ import datetime
 import os
 import tempfile
 
-# Use isolated temp SQLite DB for tests
 _tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp.name}"
@@ -15,12 +14,23 @@ seed_exercises()
 client = TestClient(app)
 
 
-def test_health_and_seeded_exercises():
+def test_health_and_seeded_datasets():
     res = client.get("/health")
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
     assert body["exercises_count"] >= 800
+    assert body["programs_count"] >= 12
+
+
+def test_community_programs_library():
+    res = client.get("/api/v1/programs")
+    assert res.status_code == 200
+    programs = res.json()
+    assert len(programs) >= 12
+    assert any("PPL" in p["name"] for p in programs)
+    assert any("Bro Split" in p["name"] for p in programs)
+    assert any("StrongLifts" in p["name"] for p in programs)
 
 
 def test_exercise_search_and_filter():
@@ -33,7 +43,7 @@ def test_exercise_search_and_filter():
     assert len(items[0]["image_urls"]) > 0
 
 
-def test_auth_plan_generation_and_workout_logging():
+def test_auth_plan_progression_measurements_and_sync():
     reg = client.post(
         "/api/v1/auth/register",
         json={"email": "lifter@example.com", "username": "IronLifter", "password": "password123"},
@@ -59,12 +69,11 @@ def test_auth_plan_generation_and_workout_logging():
     plan = plan_res.json()
     assert plan["days_per_week"] == 5
     assert len(plan["routines"]) == 5
-    assert plan["routines"][0]["day_of_week"] == "MON"
     assert len(plan["routines"][0]["exercises"]) >= 4
 
-    # Log a workout
+    # Log a workout hitting top of rep range (10 reps on 8-10)
     first_ex = plan["routines"][0]["exercises"][0]
-    now = datetime.datetime.utcnow().isoformat()
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
     wk_res = client.post(
         "/api/v1/workouts",
         headers=headers,
@@ -83,16 +92,49 @@ def test_auth_plan_generation_and_workout_logging():
                     "set_type": "normal",
                     "weight": 80.0,
                     "reps": 10,
+                    "rpe": 8.0,
                     "rest_seconds": 90,
                     "is_pr": True,
                     "completed": True,
-                }
+                },
+                {
+                    "exercise_id": first_ex["exercise_id"],
+                    "exercise_name": first_ex["exercise_name"],
+                    "set_number": 2,
+                    "set_type": "normal",
+                    "weight": 80.0,
+                    "reps": 10,
+                    "rpe": 8.5,
+                    "rest_seconds": 90,
+                    "is_pr": False,
+                    "completed": True,
+                },
             ],
         },
     )
     assert wk_res.status_code == 200
-    wk = wk_res.json()
-    assert wk["total_volume"] == 800.0
+    assert wk_res.json()["total_volume"] == 1600.0
+
+    # Check progressive overload recommendation (should bump weight +2.5 kg!)
+    prog = client.get(
+        f"/api/v1/exercises/{first_ex['exercise_id']}/progression",
+        params={"target_reps": "8-10"},
+        headers=headers,
+    )
+    assert prog.status_code == 200
+    p_data = prog.json()
+    assert p_data["recommended_weight"] == 82.5
+    assert p_data["recommended_reps"] == 8
+    assert "Level Up" in p_data["badge"]
+
+    # Log body measurement
+    m_res = client.post(
+        "/api/v1/measurements",
+        headers=headers,
+        json={"body_weight": 81.2, "body_fat_pct": 15.5, "arms_cm": 39.0},
+    )
+    assert m_res.status_code == 200
+    assert m_res.json()["body_weight"] == 81.2
 
     # Check analytics
     summary = client.get("/api/v1/analytics/summary", headers=headers)

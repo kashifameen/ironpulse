@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY backend/app /app/app
 COPY backend/scripts /app/scripts
 COPY data/exercises.json /app/data/exercises.json
+COPY data/community_programs.json /app/data/community_programs.json
 
 RUN mkdir -p /app/media
 

@@ -9,13 +9,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -29,11 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.theme.BgDark
+import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.SurfaceDark
@@ -41,7 +51,10 @@ import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 
 @Composable
-fun SettingsScreen(vm: IronPulseViewModel) {
+fun SettingsScreen(
+    vm: IronPulseViewModel,
+    onClose: (() -> Unit)? = null,
+) {
     val settings by vm.settings.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
     val syncMessage by vm.syncMessage.collectAsState()
@@ -50,6 +63,9 @@ fun SettingsScreen(vm: IronPulseViewModel) {
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var password by remember { mutableStateOf("") }
+    var goalWeightText by remember(settings.goalBodyWeight) {
+        mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
+    }
 
     Column(
         modifier = Modifier
@@ -59,7 +75,92 @@ fun SettingsScreen(vm: IronPulseViewModel) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Settings & Sync", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Settings & Sync", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            if (onClose != null) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary)
+                }
+            }
+        }
+
+        // Daily Motivation Notification Scheduler
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Daily Gym Motivation Reminder", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Smart daily notification tailored to today's split & your streak",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = settings.dailyMotivationEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(dailyMotivationEnabled = on) } },
+                    )
+                }
+
+                if (settings.dailyMotivationEnabled) {
+                    val formattedTime = "%02d:%02d".format(settings.motivationHour, settings.motivationMinute)
+                    Text("Reminder Time: $formattedTime", color = CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "06:30" to (6 to 30),
+                            "07:30" to (7 to 30),
+                            "12:00" to (12 to 0),
+                            "17:30" to (17 to 30),
+                            "19:00" to (19 to 0),
+                        ).forEach { (label, hm) ->
+                            FilterChip(
+                                selected = settings.motivationHour == hm.first && settings.motivationMinute == hm.second,
+                                onClick = {
+                                    vm.updateSettings { it.copy(motivationHour = hm.first, motivationMinute = hm.second) }
+                                },
+                                label = { Text(label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val nextH = (settings.motivationHour + 23) % 24
+                                vm.updateSettings { it.copy(motivationHour = nextH) }
+                            },
+                        ) { Text("-1 Hr") }
+                        OutlinedButton(
+                            onClick = {
+                                val nextH = (settings.motivationHour + 1) % 24
+                                vm.updateSettings { it.copy(motivationHour = nextH) }
+                            },
+                        ) { Text("+1 Hr") }
+                        OutlinedButton(
+                            onClick = { vm.sendTestMotivationNow() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Test Now", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
 
         // Wear OS Companion Status
         Card(
@@ -76,7 +177,7 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     Text("Wear OS Companion", color = TextPrimary, fontWeight = FontWeight.Bold)
                     Text(
                         text = connectedWatch?.let { "Connected: $it" }
-                            ?: "No paired watch detected (install wear APK on watch)",
+                            ?: "No paired watch detected (install IronPulse Watch APK)",
                         color = if (connectedWatch != null) EmeraldPr else TextMuted,
                         fontSize = 12.sp,
                     )
@@ -87,14 +188,14 @@ fun SettingsScreen(vm: IronPulseViewModel) {
             }
         }
 
-        // Units & Rest Alerts
+        // Workout & Goal Preferences
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Workout Preferences", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text("Workout & Goal Preferences", color = TextPrimary, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.weightUnit == "kg",
@@ -108,6 +209,17 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     )
                 }
 
+                Text("Weekly Workout Goal (${settings.weeklyWorkoutGoal} days/week)", color = TextMuted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(2, 3, 4, 5, 6).forEach { d ->
+                        FilterChip(
+                            selected = settings.weeklyWorkoutGoal == d,
+                            onClick = { vm.updateSettings { it.copy(weeklyWorkoutGoal = d) } },
+                            label = { Text("${d}d") },
+                        )
+                    }
+                }
+
                 Text("Default Rest Timer", color = TextMuted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(60, 90, 120, 180).forEach { sec ->
@@ -119,22 +231,33 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     }
                 }
 
-                Row(
+                OutlinedTextField(
+                    value = goalWeightText,
+                    onValueChange = { txt ->
+                        goalWeightText = txt
+                        vm.updateSettings { it.copy(goalBodyWeight = txt.toDoubleOrNull()) }
+                    },
+                    label = { Text("Goal Bodyweight (${settings.weightUnit}, drawn on chart)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Keep Screen Awake in Workout", color = TextPrimary)
+                    Switch(
+                        checked = settings.keepScreenAwake,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(keepScreenAwake = on) } },
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Rest-Up Sound Alert", color = TextPrimary)
                     Switch(
                         checked = settings.soundAlertsEnabled,
                         onCheckedChange = { on -> vm.updateSettings { it.copy(soundAlertsEnabled = on) } },
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Rest-Up Vibration Alert", color = TextPrimary)
                     Switch(
                         checked = settings.vibrationAlertsEnabled,
@@ -178,6 +301,13 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Auto-Sync After Workouts", color = TextPrimary)
+                    Switch(
+                        checked = settings.autoSyncEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(autoSyncEnabled = on) } },
+                    )
+                }
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
@@ -188,7 +318,7 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username (for register)") },
+                    label = { Text("Username (shown on Home greeting)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -200,10 +330,7 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { vm.authenticateServer(email, password, username, isRegister = true) },
                         modifier = Modifier.weight(1f),
@@ -218,13 +345,13 @@ fun SettingsScreen(vm: IronPulseViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("Sync Workouts to Server Now", fontWeight = FontWeight.Bold)
+                    Text("Sync Workouts & Body Metrics Now", fontWeight = FontWeight.Bold)
                 }
                 syncMessage?.let {
                     Text(it, color = ElectricBlue, fontSize = 12.sp)
                 }
             }
         }
-        Spacer(Modifier.height(80.dp))
+        Spacer(Modifier.height(40.dp))
     }
 }

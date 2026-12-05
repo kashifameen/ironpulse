@@ -1,0 +1,532 @@
+package com.ironpulse.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.MotivationLibrary
+import com.ironpulse.app.data.ProgressiveOverloadEngine
+import com.ironpulse.app.ui.components.MuscleRecoveryHeatmap
+import com.ironpulse.app.ui.theme.AmberSecondary
+import com.ironpulse.app.ui.theme.BgDark
+import com.ironpulse.app.ui.theme.BorderSubtle
+import com.ironpulse.app.ui.theme.CoralPrimary
+import com.ironpulse.app.ui.theme.CyanAccent
+import com.ironpulse.app.ui.theme.ElectricBlue
+import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.SurfaceDark
+import com.ironpulse.app.ui.theme.SurfaceElevated
+import com.ironpulse.app.ui.theme.TextMuted
+import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.shared.WorkoutRoutine
+import java.time.LocalTime
+
+@Composable
+fun HomeScreen(
+    vm: IronPulseViewModel,
+    onStartRoutine: (WorkoutRoutine) -> Unit,
+    onResumeActiveWorkout: () -> Unit,
+    onStartQuickWorkout: () -> Unit,
+    onOpenDiscoverPrograms: () -> Unit,
+) {
+    val activePlan by vm.activePlan.collectAsState()
+    val workout by vm.workout.collectAsState()
+    val history by vm.history.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val checkIns by vm.checkIns.collectAsState()
+
+    val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
+    val recoveryMap = remember(history) { vm.muscleRecoveryMap() }
+    val todayKey = remember { ProgressiveOverloadEngine.dayKeyOf() }
+    val todayRoutine = remember(activePlan, history) { vm.todayRoutine() }
+    val nextRoutine = remember(activePlan, history) { vm.nextSuggestedRoutine() }
+    val existingCheckIn = remember(checkIns) { vm.todayCheckIn() }
+
+    var quoteOffset by remember { mutableIntStateOf(0) }
+    val (quote, quoteTag) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset) }
+
+    var showCheckInForm by remember { mutableStateOf(false) }
+    var energy by remember(existingCheckIn) { mutableIntStateOf(existingCheckIn?.energy ?: 4) }
+    var sleep by remember(existingCheckIn) { mutableIntStateOf(existingCheckIn?.sleep ?: 4) }
+    var soreness by remember(existingCheckIn) { mutableIntStateOf(existingCheckIn?.soreness ?: 2) }
+    var weightInput by remember(existingCheckIn) {
+        mutableStateOf(existingCheckIn?.bodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
+    }
+
+    val greeting = remember {
+        val hr = LocalTime.now().hour
+        when {
+            hr < 12 -> "Good morning"
+            hr < 17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+
+    val allDays = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    val scheduledDays = activePlan?.trainingDays?.toSet().orEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Greeting + Streak Pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = if (settings.username.isNotBlank()) "$greeting, ${settings.username}" else "$greeting, Athlete",
+                    color = TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = activePlan?.name ?: "Build your training habit",
+                    color = TextMuted,
+                    fontSize = 13.sp,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .background(AmberSecondary.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                    .border(1.dp, AmberSecondary.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("${streaks.weekStreak}w", color = AmberSecondary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+            }
+        }
+
+        // Active Workout Resume Banner
+        if (workout.isActive) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onResumeActiveWorkout() },
+                colors = CardDefaults.cardColors(containerColor = EmeraldPr.copy(alpha = 0.18f)),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, EmeraldPr, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("WORKOUT IN PROGRESS", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(workout.workoutName, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${formatClock(workout.elapsedSeconds)} • ${workout.completedSetsCount} sets logged",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Button(
+                        onClick = onResumeActiveWorkout,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                    ) {
+                        Text("Resume", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Weekly Consistency Strip + Goal Progress
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("This Week's Consistency", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "${streaks.currentWeekCount} / ${streaks.weeklyGoal} workouts",
+                        color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else ElectricBlue,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    )
+                }
+
+                LinearProgressIndicator(
+                    progress = { (streaks.currentWeekCount.toFloat() / streaks.weeklyGoal.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(7.dp),
+                    color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else ElectricBlue,
+                    trackColor = SurfaceElevated,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    allDays.forEach { day ->
+                        val done = day in streaks.completedDayKeysThisWeek
+                        val isToday = day == todayKey
+                        val isScheduled = day in scheduledDays
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(
+                                        when {
+                                            done -> EmeraldPr
+                                            isToday -> ElectricBlue.copy(alpha = 0.25f)
+                                            isScheduled -> SurfaceElevated
+                                            else -> BgDark
+                                        },
+                                        CircleShape,
+                                    )
+                                    .border(
+                                        width = if (isToday) 2.dp else 1.dp,
+                                        color = when {
+                                            done -> EmeraldPr
+                                            isToday -> ElectricBlue
+                                            isScheduled -> BorderSubtle
+                                            else -> Color.Transparent
+                                        },
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (done) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                } else {
+                                    Text(
+                                        text = day.take(1),
+                                        color = if (isToday) ElectricBlue else if (isScheduled) TextPrimary else TextMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = day,
+                                color = if (isToday) ElectricBlue else TextMuted,
+                                fontSize = 9.sp,
+                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Today's Workout / Rest Day Hero Card
+        val heroRoutine = todayRoutine ?: nextRoutine
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(listOf(Color(0xFF1D3557), Color(0xFF141B26))),
+                    RoundedCornerShape(18.dp),
+                )
+                .border(1.dp, ElectricBlue.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                .padding(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (todayRoutine != null) "TODAY'S SESSION • $todayKey" else "REST DAY • NEXT UP",
+                        color = CyanAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    if (todayRoutine == null) {
+                        Icon(Icons.Default.SelfImprovement, contentDescription = null, tint = EmeraldPr)
+                    } else {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberSecondary)
+                    }
+                }
+
+                if (heroRoutine != null) {
+                    Text(heroRoutine.name, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = "${heroRoutine.exercises.size} exercises • Est. ${heroRoutine.exercises.size * 9} min • Smart overload ready",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                    )
+
+                    // Show top 3 exercises with live Progressive Overload preview!
+                    heroRoutine.exercises.take(3).forEach { exItem ->
+                        val rec = remember(exItem.exerciseId, history, settings.weightUnit) {
+                            vm.recommendationFor(exItem.exerciseId, exItem.targetReps)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(BgDark.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = exItem.exerciseName,
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (rec.hasHistory) {
+                                    "Target ${ProgressiveOverloadEngine.formatWeight(rec.recommendedWeight)}${settings.weightUnit}×${rec.recommendedReps}"
+                                } else {
+                                    "${exItem.targetSets}×${exItem.targetReps}"
+                                },
+                                color = if (rec.isDeload) AmberSecondary else EmeraldPr,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { onStartRoutine(heroRoutine) },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (todayRoutine != null) "Start Today's Workout" else "Train Early",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onStartQuickWorkout,
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Quick")
+                        }
+                    }
+                } else {
+                    Text("No active plan yet", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Button(onClick = onOpenDiscoverPrograms, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Explore, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Explore Proven Programs")
+                    }
+                }
+            }
+        }
+
+        // Daily Motivation Quote Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "DAILY FUEL • ${quoteTag.uppercase()}",
+                        color = PurpleAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "\"$quote\"",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontStyle = FontStyle.Italic,
+                        lineHeight = 20.sp,
+                    )
+                }
+                IconButton(onClick = { quoteOffset++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = TextMuted)
+                }
+            }
+        }
+
+        // Coach Insight Card
+        val insightText = remember(history, streaks, existingCheckIn) {
+            val recentPrs = history.take(3).sumOf { it.prCount }
+            when {
+                existingCheckIn != null && existingCheckIn.energy <= 2 ->
+                    "Low energy logged today (${existingCheckIn.energy}/5). Keep compound form sharp and trim 1 accessory set if needed — showing up still wins!"
+                recentPrs > 0 ->
+                    "You smashed $recentPrs Personal Record${if (recentPrs > 1) "s" else ""} across your last 3 workouts! Your progressive overload is paying off."
+                (streaks.daysSinceLastWorkout ?: 0) >= 3 ->
+                    "It's been ${streaks.daysSinceLastWorkout} days since your last session. Your muscles are fully recovered — even a 30-min session restarts momentum."
+                history.isEmpty() ->
+                    "Log your first session today so IronPulse can learn your strength levels and auto-recommend weights & reps next visit."
+                else ->
+                    "Consistency is your superpower: ${streaks.currentWeekCount}/${streaks.weeklyGoal} workouts logged this week. Keep building the chain!"
+            }
+        }
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("IRONPULSE COACH INSIGHT", color = ElectricBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(insightText, color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+
+        // Daily Readiness & Bodyweight Check-In
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Daily Readiness Check-In", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            text = if (existingCheckIn != null) {
+                                "Logged today • Energy ${existingCheckIn.energy}/5 • Sleep ${existingCheckIn.sleep}/5"
+                            } else "Track energy, sleep & morning weight",
+                            color = if (existingCheckIn != null) EmeraldPr else TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    OutlinedButton(onClick = { showCheckInForm = !showCheckInForm }) {
+                        Text(if (showCheckInForm) "Hide" else if (existingCheckIn != null) "Edit" else "Check In")
+                    }
+                }
+
+                if (showCheckInForm) {
+                    Text("Energy Level ($energy/5)", color = TextMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..5).forEach { v ->
+                            FilterChip(selected = energy == v, onClick = { energy = v }, label = { Text("$v") })
+                        }
+                    }
+                    Text("Sleep Quality ($sleep/5)", color = TextMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..5).forEach { v ->
+                            FilterChip(selected = sleep == v, onClick = { sleep = v }, label = { Text("$v") })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = weightInput,
+                        onValueChange = { weightInput = it },
+                        label = { Text("Today's Bodyweight (${settings.weightUnit}, optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            vm.saveDailyCheckIn(energy, sleep, soreness, weightInput.toDoubleOrNull())
+                            showCheckInForm = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Save Check-In", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Muscle Recovery Heatmap
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Muscle Recovery Status", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Live recovery readiness computed from your completed sessions",
+                color = TextMuted,
+                fontSize = 12.sp,
+            )
+            MuscleRecoveryHeatmap(recoveryMap = recoveryMap)
+        }
+
+        // Quick Discover Community Programs CTA
+        OutlinedButton(
+            onClick = onOpenDiscoverPrograms,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Icon(Icons.Default.Explore, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Browse 14 Proven Community Programs (PPL, PHUL, 5×5...)")
+        }
+
+        Spacer(Modifier.height(72.dp))
+    }
+}

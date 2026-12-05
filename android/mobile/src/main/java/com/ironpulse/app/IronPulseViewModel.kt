@@ -5,16 +5,28 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ironpulse.app.data.AchievementBadge
+import com.ironpulse.app.data.CommunityProgramRepository
 import com.ironpulse.app.data.ExerciseRepository
+import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.LocalStore
 import com.ironpulse.app.data.PlanGenerator
+import com.ironpulse.app.data.ProgressiveOverloadEngine
+import com.ironpulse.app.data.RecoveryState
+import com.ironpulse.app.data.StreakStats
 import com.ironpulse.app.data.WearSyncBridge
+import com.ironpulse.app.service.MotivationScheduler
 import com.ironpulse.app.service.RestTimerService
 import com.ironpulse.shared.ActiveExerciseLog
 import com.ironpulse.shared.AppSettings
+import com.ironpulse.shared.BodyMeasurement
+import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.LoggedSet
+import com.ironpulse.shared.OverloadRecommendation
+import com.ironpulse.shared.RoutineExercise
 import com.ironpulse.shared.SetType
 import com.ironpulse.shared.WearWorkoutSnapshot
 import com.ironpulse.shared.WorkoutPlan
@@ -26,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.UUID
 
 data class ActiveWorkoutState(
@@ -35,6 +48,7 @@ data class ActiveWorkoutState(
     val startedAtEpochMs: Long = 0L,
     val elapsedSeconds: Int = 0,
     val exercises: List<ActiveExerciseLog> = emptyList(),
+    val focusedExerciseIndex: Int = 0,
     val restRemainingSeconds: Int = 0,
     val restTotalSeconds: Int = 0,
     val restFinishedTrigger: Long = 0L,
@@ -54,23 +68,27 @@ data class ActiveWorkoutState(
 class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = ExerciseRepository(app)
+    private val programRepo = CommunityProgramRepository(app)
     private val store = LocalStore(app)
 
-    val allExercises: List<Exercise> = repo.loadAll()
-    val muscleGroups: List<String> = repo.allMuscleGroups()
-    val equipmentList: List<String> = repo.allEquipment()
-    val categories: List<String> = repo.allCategories()
+    private val bundledExercises: List<Exercise> = repo.loadBundled()
+    private val _customExercises = MutableStateFlow(store.loadCustomExercises())
+
+    private val _allExercises = MutableStateFlow(
+        (bundledExercises + _customExercises.value).sortedBy { it.name }
+    )
+    val allExercises: StateFlow<List<Exercise>> = _allExercises.asStateFlow()
+
+    private val _communityPrograms = MutableStateFlow(programRepo.loadBundled())
+    val communityPrograms: StateFlow<List<CommunityProgram>> = _communityPrograms.asStateFlow()
 
     private val _settings = MutableStateFlow(store.loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private val _activePlan = MutableStateFlow(
-        store.loadActivePlan() ?: PlanGenerator.generate(
-            allExercises = allExercises,
-            goal = "muscle_building",
-            splitType = "bro_split",
-            trainingDays = listOf("MON", "TUE", "WED", "THU", "FRI"),
-            equipmentProfile = "full_gym",
+        store.loadActivePlan() ?: programRepo.adoptProgram(
+            programRepo.loadBundled().firstOrNull { it.id == "classic_bro_split_5day" }
+                ?: programRepo.loadBundled().first()
         ).also { store.saveActivePlan(it) }
     )
     val activePlan: StateFlow<WorkoutPlan?> = _activePlan.asStateFlow()
@@ -78,8 +96,17 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _history = MutableStateFlow(store.loadHistory())
     val history: StateFlow<List<CompletedWorkout>> = _history.asStateFlow()
 
+    private val _measurements = MutableStateFlow(store.loadMeasurements())
+    val measurements: StateFlow<List<BodyMeasurement>> = _measurements.asStateFlow()
+
+    private val _checkIns = MutableStateFlow(store.loadCheckIns())
+    val checkIns: StateFlow<List<DailyCheckIn>> = _checkIns.asStateFlow()
+
     private val _workout = MutableStateFlow(ActiveWorkoutState())
     val workout: StateFlow<ActiveWorkoutState> = _workout.asStateFlow()
+
+    private val _lastFinishedSummary = MutableStateFlow<CompletedWorkout?>(null)
+    val lastFinishedSummary: StateFlow<CompletedWorkout?> = _lastFinishedSummary.asStateFlow()
 
     private val _connectedWatch = MutableStateFlow<String?>(null)
     val connectedWatch: StateFlow<String?> = _connectedWatch.asStateFlow()
@@ -96,6 +123,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         onCompleteSetFromWatch = { weight, reps -> completeNextPendingSet(weight, reps) },
         onAdjustRestFromWatch = { delta -> adjustRestTimer(delta) },
         onSkipRestFromWatch = { skipRestTimer() },
+        onNextExerciseFromWatch = { focusNextExercise() },
+        onFinishWorkoutFromWatch = { finishAndSaveWorkout() },
         onHeartRateFromWatch = { bpm ->
             _workout.update {
                 if (!it.isActive) it
@@ -107,7 +136,17 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     init {
         wearBridge.startListening()
         refreshConnectedWatch()
+        val s = _settings.value
+        if (s.dailyMotivationEnabled) {
+            MotivationScheduler.schedule(app, s.motivationHour, s.motivationMinute)
+        }
     }
+
+    fun exerciseByIdMap(): Map<String, Exercise> = _allExercises.value.associateBy { it.id }
+
+    fun muscleGroups(): List<String> = repo.allMuscleGroups(_allExercises.value)
+    fun equipmentList(): List<String> = repo.allEquipment(_allExercises.value)
+    fun categories(): List<String> = repo.allCategories(_allExercises.value)
 
     fun refreshConnectedWatch() {
         viewModelScope.launch {
@@ -120,7 +159,146 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         muscle: String?,
         equipment: String?,
         category: String?,
-    ): List<Exercise> = repo.search(query, muscle, equipment, category)
+        onlyFavorites: Boolean = false,
+    ): List<Exercise> = repo.search(
+        allExercises = _allExercises.value,
+        query = query,
+        muscle = muscle,
+        equipment = equipment,
+        category = category,
+        onlyFavorites = onlyFavorites,
+        favoriteIds = _settings.value.favoriteExerciseIds.toSet(),
+    )
+
+    fun alternativesFor(exerciseId: String): List<Exercise> {
+        val ex = exerciseByIdMap()[exerciseId]
+        return repo.alternativesFor(ex, _allExercises.value)
+    }
+
+    fun toggleFavoriteExercise(exerciseId: String) {
+        updateSettings { s ->
+            val current = s.favoriteExerciseIds.toMutableList()
+            if (exerciseId in current) current.remove(exerciseId) else current.add(exerciseId)
+            s.copy(favoriteExerciseIds = current)
+        }
+    }
+
+    fun createCustomExercise(
+        name: String,
+        primaryMuscle: String,
+        equipment: String,
+        instructions: String,
+    ): Exercise {
+        val custom = Exercise(
+            id = "custom_${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            category = "strength",
+            level = "intermediate",
+            mechanic = "compound",
+            equipment = equipment.lowercase(),
+            primaryMuscles = listOf(primaryMuscle.lowercase()),
+            instructions = instructions.lines().map { it.trim() }.filter { it.isNotEmpty() },
+            isCustom = true,
+        )
+        val nextCustom = listOf(custom) + _customExercises.value
+        _customExercises.value = nextCustom
+        store.saveCustomExercises(nextCustom)
+        _allExercises.value = (bundledExercises + nextCustom).sortedBy { it.name }
+        return custom
+    }
+
+    fun recommendationFor(exerciseId: String, targetReps: String = "8-12"): OverloadRecommendation {
+        val ex = exerciseByIdMap()[exerciseId]
+        return ProgressiveOverloadEngine.recommend(
+            exerciseId = exerciseId,
+            exercise = ex,
+            targetRepRange = targetReps,
+            history = _history.value,
+            weightUnit = _settings.value.weightUnit,
+        )
+    }
+
+    fun exerciseHistoryPoints(exerciseId: String): List<ExerciseSessionPoint> =
+        ProgressiveOverloadEngine.exerciseHistoryPoints(exerciseId, _history.value)
+
+    fun muscleRecoveryMap(): Map<String, RecoveryState> =
+        ProgressiveOverloadEngine.muscleRecoveryMap(_history.value, exerciseByIdMap())
+
+    fun weeklyMuscleSets(): Map<String, Int> =
+        ProgressiveOverloadEngine.weeklyWorkingSetsByMuscle(_history.value, exerciseByIdMap())
+
+    fun streakStats(): StreakStats =
+        ProgressiveOverloadEngine.calculateStreaks(_history.value, _settings.value.weeklyWorkoutGoal)
+
+    fun achievementBadges(): List<AchievementBadge> =
+        ProgressiveOverloadEngine.evaluateBadges(
+            _history.value,
+            _measurements.value,
+            _settings.value.weeklyWorkoutGoal,
+        )
+
+    fun todayRoutine(): WorkoutRoutine? {
+        val plan = _activePlan.value ?: return null
+        val todayKey = ProgressiveOverloadEngine.dayKeyOf()
+        return plan.routines.firstOrNull { it.dayOfWeek.equals(todayKey, ignoreCase = true) }
+    }
+
+    fun nextSuggestedRoutine(): WorkoutRoutine? {
+        val plan = _activePlan.value ?: return null
+        if (plan.routines.isEmpty()) return null
+        todayRoutine()?.let { return it }
+        val lastRoutineId = _history.value.firstOrNull()?.routineId
+        val lastIdx = plan.routines.indexOfFirst { it.id == lastRoutineId }
+        return if (lastIdx >= 0) {
+            plan.routines[(lastIdx + 1) % plan.routines.size]
+        } else {
+            plan.routines.first()
+        }
+    }
+
+    fun todayCheckIn(): DailyCheckIn? {
+        val key = LocalDate.now().toString()
+        return _checkIns.value.firstOrNull { it.dateKey == key }
+    }
+
+    fun saveDailyCheckIn(energy: Int, sleep: Int, soreness: Int, bodyWeight: Double?) {
+        val key = LocalDate.now().toString()
+        val entry = DailyCheckIn(key, energy, sleep, soreness, bodyWeight)
+        val updated = listOf(entry) + _checkIns.value.filterNot { it.dateKey == key }
+        _checkIns.value = updated
+        store.saveCheckIns(updated)
+        if (bodyWeight != null && bodyWeight > 0.0) {
+            logMeasurement(bodyWeight = bodyWeight, notes = "Daily check-in")
+        }
+    }
+
+    fun logMeasurement(
+        bodyWeight: Double? = null,
+        bodyFatPct: Double? = null,
+        chestCm: Double? = null,
+        waistCm: Double? = null,
+        armsCm: Double? = null,
+        thighsCm: Double? = null,
+        notes: String = "",
+    ) {
+        val entry = BodyMeasurement(
+            id = UUID.randomUUID().toString(),
+            dateEpochMs = System.currentTimeMillis(),
+            bodyWeight = bodyWeight,
+            bodyFatPct = bodyFatPct,
+            chestCm = chestCm,
+            waistCm = waistCm,
+            armsCm = armsCm,
+            thighsCm = thighsCm,
+            notes = notes,
+        )
+        val updated = listOf(entry) + _measurements.value
+        _measurements.value = updated
+        store.saveMeasurements(updated)
+        if (_settings.value.autoSyncEnabled && _settings.value.authToken.isNotBlank()) {
+            syncNow(silent = true)
+        }
+    }
 
     fun generateAndSavePlan(
         goal: String,
@@ -130,7 +308,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         experienceLevel: String = "intermediate",
     ) {
         val plan = PlanGenerator.generate(
-            allExercises = allExercises,
+            allExercises = _allExercises.value,
             goal = goal,
             splitType = splitType,
             trainingDays = trainingDays,
@@ -139,32 +317,129 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         store.saveActivePlan(plan)
         _activePlan.value = plan
+        updateSettings { it.copy(weeklyWorkoutGoal = plan.daysPerWeek) }
     }
 
+    fun adoptCommunityProgram(program: CommunityProgram, customDays: List<String>? = null) {
+        val plan = programRepo.adoptProgram(program, customDays)
+        store.saveActivePlan(plan)
+        _activePlan.value = plan
+        updateSettings { it.copy(weeklyWorkoutGoal = plan.daysPerWeek) }
+    }
+
+    fun refreshRemotePrograms() {
+        viewModelScope.launch {
+            val res = store.fetchRemotePrograms(_settings.value.serverUrl)
+            res.onSuccess { remote ->
+                if (remote.isNotEmpty()) {
+                    val bundled = programRepo.loadBundled()
+                    val merged = (remote + bundled).distinctBy { it.id }
+                    _communityPrograms.value = merged
+                    _syncMessage.value = "Loaded ${remote.size} community plans from your server."
+                }
+            }.onFailure { err ->
+                _syncMessage.value = "Using offline library (${err.message})"
+            }
+        }
+    }
+
+    fun exportActivePlanJson(): String? = _activePlan.value?.let { programRepo.exportPlanJson(it) }
+
+    fun importPlanJson(rawJson: String): Result<WorkoutPlan> {
+        val res = programRepo.importPlanJson(rawJson)
+        res.onSuccess { plan ->
+            store.saveActivePlan(plan)
+            _activePlan.value = plan
+        }
+        return res
+    }
+
+    fun addExerciseToRoutine(routineId: String, exercise: Exercise) {
+        val plan = _activePlan.value ?: return
+        val updated = plan.copy(
+            routines = plan.routines.map { r ->
+                if (r.id != routineId) r
+                else r.copy(
+                    exercises = r.exercises + RoutineExercise(
+                        exerciseId = exercise.id,
+                        exerciseName = exercise.name,
+                        targetSets = 3,
+                        targetReps = "8-12",
+                        restSeconds = _settings.value.defaultRestSeconds,
+                    )
+                )
+            }
+        )
+        store.saveActivePlan(updated)
+        _activePlan.value = updated
+    }
+
+    fun removeExerciseFromRoutine(routineId: String, exerciseIndex: Int) {
+        val plan = _activePlan.value ?: return
+        val updated = plan.copy(
+            routines = plan.routines.map { r ->
+                if (r.id != routineId) r
+                else r.copy(exercises = r.exercises.filterIndexed { i, _ -> i != exerciseIndex })
+            }
+        )
+        store.saveActivePlan(updated)
+        _activePlan.value = updated
+    }
+
+    /** Starts a routine and auto-populates EVERY set with previous history + smart progressive overload targets! */
     fun startWorkoutFromRoutine(routine: WorkoutRoutine) {
-        val exerciseMap = allExercises.associateBy { it.id }
+        val exMap = exerciseByIdMap()
+        val notesMap = _settings.value.exerciseNotes
         val logs = routine.exercises.map { item ->
-            val ex = exerciseMap[item.exerciseId]
-            val defaultReps = item.targetReps.substringBefore("-").toIntOrNull() ?: 10
+            val ex = exMap[item.exerciseId]
+            val rec = recommendationFor(item.exerciseId, item.targetReps)
+            val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(item.exerciseId, _history.value)
             val sets = (1..item.targetSets).map { idx ->
+                val prev = prevSets.getOrNull(idx - 1) ?: prevSets.lastOrNull()
                 LoggedSet(
                     id = UUID.randomUUID().toString(),
                     setNumber = idx,
-                    weight = 20.0,
-                    reps = defaultReps,
+                    weight = rec.recommendedWeight,
+                    reps = rec.recommendedReps,
                     restSeconds = item.restSeconds,
+                    previousWeight = prev?.weight,
+                    previousReps = prev?.reps,
                 )
             }
+            val savedNote = notesMap[item.exerciseId].orEmpty()
             ActiveExerciseLog(
                 exerciseId = item.exerciseId,
                 exerciseName = item.exerciseName,
                 primaryMuscles = ex?.primaryMuscles.orEmpty(),
+                equipment = ex?.equipment,
+                targetReps = item.targetReps,
                 restSeconds = item.restSeconds,
-                notes = item.notes,
+                notes = savedNote.ifBlank { item.notes },
+                supersetGroup = item.supersetGroup,
                 sets = sets,
             )
         }
         startWorkoutSession(routine.id, routine.name, logs)
+    }
+
+    fun repeatCompletedWorkout(completed: CompletedWorkout) {
+        val fakeRoutine = WorkoutRoutine(
+            id = completed.routineId ?: UUID.randomUUID().toString(),
+            name = completed.name,
+            dayOfWeek = ProgressiveOverloadEngine.dayKeyOf(),
+            exercises = completed.exercises.map { ex ->
+                RoutineExercise(
+                    exerciseId = ex.exerciseId,
+                    exerciseName = ex.exerciseName,
+                    targetSets = ex.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3),
+                    targetReps = ex.targetReps,
+                    restSeconds = ex.restSeconds,
+                    notes = ex.notes,
+                    supersetGroup = ex.supersetGroup,
+                )
+            },
+        )
+        startWorkoutFromRoutine(fakeRoutine)
     }
 
     fun startEmptyWorkout(name: String = "Quick Workout") {
@@ -182,6 +457,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             workoutName = name,
             startedAtEpochMs = System.currentTimeMillis(),
             exercises = exercises,
+            focusedExerciseIndex = 0,
         )
         startElapsedClock()
         pushWearSnapshot()
@@ -189,19 +465,142 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addExerciseToActiveWorkout(exercise: Exercise) {
         val rest = _settings.value.defaultRestSeconds
+        val rec = recommendationFor(exercise.id, "8-12")
+        val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(exercise.id, _history.value)
+        val savedNote = _settings.value.exerciseNotes[exercise.id].orEmpty()
+        val sets = (1..3).map { idx ->
+            val prev = prevSets.getOrNull(idx - 1) ?: prevSets.lastOrNull()
+            LoggedSet(
+                id = UUID.randomUUID().toString(),
+                setNumber = idx,
+                weight = rec.recommendedWeight,
+                reps = rec.recommendedReps,
+                restSeconds = rest,
+                previousWeight = prev?.weight,
+                previousReps = prev?.reps,
+            )
+        }
         val newLog = ActiveExerciseLog(
             exerciseId = exercise.id,
             exerciseName = exercise.name,
             primaryMuscles = exercise.primaryMuscles,
+            equipment = exercise.equipment,
+            targetReps = "8-12",
             restSeconds = rest,
-            sets = listOf(
-                LoggedSet(UUID.randomUUID().toString(), 1, weight = 20.0, reps = 10, restSeconds = rest),
-                LoggedSet(UUID.randomUUID().toString(), 2, weight = 20.0, reps = 10, restSeconds = rest),
-                LoggedSet(UUID.randomUUID().toString(), 3, weight = 20.0, reps = 10, restSeconds = rest),
-            ),
+            notes = savedNote,
+            sets = sets,
         )
         _workout.update { it.copy(exercises = it.exercises + newLog) }
         pushWearSnapshot()
+    }
+
+    fun swapExerciseInWorkout(exerciseIndex: Int, replacement: Exercise) {
+        val cur = _workout.value.exercises.getOrNull(exerciseIndex) ?: return
+        val rec = recommendationFor(replacement.id, cur.targetReps)
+        val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(replacement.id, _history.value)
+        val workingCount = cur.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3)
+        val newSets = (1..workingCount).map { idx ->
+            val prev = prevSets.getOrNull(idx - 1) ?: prevSets.lastOrNull()
+            LoggedSet(
+                id = UUID.randomUUID().toString(),
+                setNumber = idx,
+                weight = rec.recommendedWeight,
+                reps = rec.recommendedReps,
+                restSeconds = cur.restSeconds,
+                previousWeight = prev?.weight,
+                previousReps = prev?.reps,
+            )
+        }
+        val replaced = ActiveExerciseLog(
+            exerciseId = replacement.id,
+            exerciseName = replacement.name,
+            primaryMuscles = replacement.primaryMuscles,
+            equipment = replacement.equipment,
+            targetReps = cur.targetReps,
+            restSeconds = cur.restSeconds,
+            notes = _settings.value.exerciseNotes[replacement.id].orEmpty(),
+            supersetGroup = cur.supersetGroup,
+            sets = newSets,
+        )
+        _workout.update { state ->
+            state.copy(exercises = state.exercises.mapIndexed { idx, ex -> if (idx == exerciseIndex) replaced else ex })
+        }
+        pushWearSnapshot()
+    }
+
+    fun removeExerciseFromWorkout(exerciseIndex: Int) {
+        _workout.update { state ->
+            state.copy(exercises = state.exercises.filterIndexed { i, _ -> i != exerciseIndex })
+        }
+        pushWearSnapshot()
+    }
+
+    fun saveExerciseNote(exerciseIndex: Int, note: String) {
+        val ex = _workout.value.exercises.getOrNull(exerciseIndex) ?: return
+        _workout.update { state ->
+            state.copy(
+                exercises = state.exercises.mapIndexed { idx, item ->
+                    if (idx == exerciseIndex) item.copy(notes = note) else item
+                }
+            )
+        }
+        updateSettings { s ->
+            s.copy(exerciseNotes = s.exerciseNotes + (ex.exerciseId to note))
+        }
+    }
+
+    fun applyRecommendationToExercise(exerciseIndex: Int, rec: OverloadRecommendation) {
+        _workout.update { state ->
+            state.copy(
+                exercises = state.exercises.mapIndexed { idx, ex ->
+                    if (idx != exerciseIndex) ex
+                    else ex.copy(
+                        sets = ex.sets.map { s ->
+                            if (!s.completed && s.setType != SetType.WARMUP) {
+                                s.copy(weight = rec.recommendedWeight, reps = rec.recommendedReps)
+                            } else s
+                        }
+                    )
+                }
+            )
+        }
+        pushWearSnapshot()
+    }
+
+    fun addWarmupRamp(exerciseIndex: Int) {
+        _workout.update { state ->
+            val updated = state.exercises.mapIndexed { idx, ex ->
+                if (idx != exerciseIndex) ex
+                else {
+                    val workingWeight = ex.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight ?: 40.0
+                    val bar = if (_settings.value.weightUnit == "lb") 45.0 else _settings.value.barWeightKg
+                    val warmups = ProgressiveOverloadEngine.generateWarmupSets(workingWeight, bar)
+                    val combined = (warmups + ex.sets).mapIndexed { i, s -> s.copy(setNumber = i + 1) }
+                    ex.copy(sets = combined)
+                }
+            }
+            state.copy(exercises = updated)
+        }
+        pushWearSnapshot()
+    }
+
+    fun toggleSupersetWithNext(exerciseIndex: Int) {
+        _workout.update { state ->
+            val list = state.exercises.toMutableList()
+            if (exerciseIndex < 0 || exerciseIndex >= list.lastIndex) return@update state
+            val a = list[exerciseIndex]
+            val b = list[exerciseIndex + 1]
+            if (a.supersetGroup != null && a.supersetGroup == b.supersetGroup) {
+                list[exerciseIndex] = a.copy(supersetGroup = null)
+                list[exerciseIndex + 1] = b.copy(supersetGroup = null)
+            } else {
+                val usedGroups = list.mapNotNull { it.supersetGroup }.toSet()
+                val nextLetter = ('A'..'Z').first { it.toString() !in usedGroups }.toString()
+                list[exerciseIndex] = a.copy(supersetGroup = nextLetter)
+                list[exerciseIndex + 1] = b.copy(supersetGroup = nextLetter)
+            }
+            state.copy(exercises = list)
+        }
     }
 
     fun addSet(exerciseIndex: Int) {
@@ -218,8 +617,25 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                             weight = last?.weight ?: 20.0,
                             reps = last?.reps ?: 10,
                             restSeconds = ex.restSeconds,
+                            previousWeight = last?.previousWeight,
+                            previousReps = last?.previousReps,
                         )
                     )
+                }
+            }
+            state.copy(exercises = updated)
+        }
+        pushWearSnapshot()
+    }
+
+    fun removeSet(exerciseIndex: Int, setIndex: Int) {
+        _workout.update { state ->
+            val updated = state.exercises.mapIndexed { idx, ex ->
+                if (idx != exerciseIndex) ex
+                else {
+                    val remaining = ex.sets.filterIndexed { i, _ -> i != setIndex }
+                        .mapIndexed { i, s -> s.copy(setNumber = i + 1) }
+                    ex.copy(sets = remaining)
                 }
             }
             state.copy(exercises = updated)
@@ -233,6 +649,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         weight: Double? = null,
         reps: Int? = null,
         setType: SetType? = null,
+        rpe: Double? = null,
+        clearRpe: Boolean = false,
     ) {
         _workout.update { state ->
             val updated = state.exercises.mapIndexed { eIdx, ex ->
@@ -244,6 +662,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                             weight = weight ?: s.weight,
                             reps = reps ?: s.reps,
                             setType = setType ?: s.setType,
+                            rpe = if (clearRpe) null else (rpe ?: s.rpe),
                         )
                     }
                 )
@@ -253,12 +672,31 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         pushWearSnapshot()
     }
 
+    fun cycleSetRpe(exerciseIndex: Int, setIndex: Int) {
+        val current = _workout.value.exercises.getOrNull(exerciseIndex)?.sets?.getOrNull(setIndex)?.rpe
+        val steps = listOf(7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0)
+        if (current == null) {
+            updateSet(exerciseIndex, setIndex, rpe = 8.0)
+        } else {
+            val idx = steps.indexOfFirst { it == current }
+            if (idx == -1 || idx == steps.lastIndex) {
+                updateSet(exerciseIndex, setIndex, clearRpe = true)
+            } else {
+                updateSet(exerciseIndex, setIndex, rpe = steps[idx + 1])
+            }
+        }
+    }
+
     fun toggleSetCompleted(exerciseIndex: Int, setIndex: Int) {
         val best1RmMap = store.best1RmByExercise(_history.value)
         var triggerRestSeconds: Int? = null
         var nextExerciseName = ""
 
         _workout.update { state ->
+            val curEx = state.exercises.getOrNull(exerciseIndex)
+            val nextEx = state.exercises.getOrNull(exerciseIndex + 1)
+            val isFirstOfSuperset = curEx?.supersetGroup != null && curEx.supersetGroup == nextEx?.supersetGroup
+
             val updated = state.exercises.mapIndexed { eIdx, ex ->
                 if (eIdx != exerciseIndex) ex
                 else ex.copy(
@@ -266,19 +704,22 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                         if (sIdx != setIndex) s
                         else {
                             val nowCompleted = !s.completed
-                            val est1Rm = if (s.weight > 0 && s.reps > 0) s.weight * (1.0 + s.reps / 30.0) else 0.0
+                            val est1Rm = ProgressiveOverloadEngine.estimate1Rm(s.weight, s.reps)
                             val prevBest = best1RmMap[ex.exerciseId] ?: 0.0
                             val isPr = nowCompleted && s.setType != SetType.WARMUP && est1Rm > 0 && est1Rm > prevBest
                             if (nowCompleted) {
-                                triggerRestSeconds = ex.restSeconds
-                                nextExerciseName = ex.exerciseName
+                                // In a superset, transition quickly to partner exercise; rest full duration after partner!
+                                triggerRestSeconds = if (isFirstOfSuperset) 15 else ex.restSeconds
+                                nextExerciseName = if (isFirstOfSuperset && nextEx != null) {
+                                    "Superset → ${nextEx.exerciseName}"
+                                } else ex.exerciseName
                             }
                             s.copy(completed = nowCompleted, isPr = isPr)
                         }
                     }
                 )
             }
-            state.copy(exercises = updated)
+            state.copy(exercises = updated, focusedExerciseIndex = exerciseIndex)
         }
 
         triggerRestSeconds?.let { startRestTimer(it, nextExerciseName) }
@@ -288,7 +729,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private fun completeNextPendingSet(weightFromWatch: Double, repsFromWatch: Int) {
         val state = _workout.value
         if (!state.isActive) return
-        for (eIdx in state.exercises.indices) {
+        val startIdx = state.focusedExerciseIndex.coerceIn(0, (state.exercises.size - 1).coerceAtLeast(0))
+        val order = (startIdx until state.exercises.size) + (0 until startIdx)
+        for (eIdx in order) {
             val sIdx = state.exercises[eIdx].sets.indexOfFirst { !it.completed }
             if (sIdx >= 0) {
                 updateSet(eIdx, sIdx, weight = weightFromWatch, reps = repsFromWatch)
@@ -296,6 +739,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         }
+    }
+
+    private fun focusNextExercise() {
+        _workout.update { state ->
+            if (state.exercises.isEmpty()) state
+            else state.copy(focusedExerciseIndex = (state.focusedExerciseIndex + 1) % state.exercises.size)
+        }
+        pushWearSnapshot()
     }
 
     fun startRestTimer(seconds: Int, exerciseName: String = "") {
@@ -365,8 +816,17 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val newHistory = listOf(completed) + _history.value
         store.saveHistory(newHistory)
         _history.value = newHistory
+        _lastFinishedSummary.value = completed
         _workout.value = ActiveWorkoutState()
         pushWearSnapshot()
+
+        if (_settings.value.autoSyncEnabled && _settings.value.authToken.isNotBlank()) {
+            syncNow(silent = true)
+        }
+    }
+
+    fun dismissFinishedSummary() {
+        _lastFinishedSummary.value = null
     }
 
     fun discardWorkout() {
@@ -377,10 +837,42 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         pushWearSnapshot()
     }
 
+    fun buildWorkoutShareText(wk: CompletedWorkout): String {
+        val unit = _settings.value.weightUnit
+        val sb = StringBuilder()
+        sb.appendLine("💪 ${wk.name} — IronPulse")
+        sb.appendLine("⏱ ${wk.durationSeconds / 60} min • 🏋️ ${wk.totalVolume.toInt()} $unit • ✅ ${wk.completedSets} sets" +
+            if (wk.prCount > 0) " • 🏆 ${wk.prCount} PRs!" else "")
+        wk.avgHeartRate?.let { sb.appendLine("❤️ Avg HR: $it bpm") }
+        sb.appendLine()
+        for (ex in wk.exercises) {
+            val done = ex.sets.filter { it.completed }
+            if (done.isEmpty()) continue
+            val setsStr = done.joinToString(", ") {
+                "${ProgressiveOverloadEngine.formatWeight(it.weight)}$unit×${it.reps}" + if (it.isPr) "★" else ""
+            }
+            sb.appendLine("• ${ex.exerciseName}: $setsStr")
+        }
+        return sb.toString().trim()
+    }
+
+    fun exportHistoryCsv(): String =
+        store.exportHistoryCsv(_history.value, _settings.value.weightUnit)
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(_settings.value)
         store.saveSettings(updated)
         _settings.value = updated
+        val ctx = getApplication<Application>()
+        if (updated.dailyMotivationEnabled) {
+            MotivationScheduler.schedule(ctx, updated.motivationHour, updated.motivationMinute)
+        } else {
+            MotivationScheduler.cancel(ctx)
+        }
+    }
+
+    fun sendTestMotivationNow() {
+        MotivationScheduler.sendTestNow(getApplication())
     }
 
     fun authenticateServer(email: String, password: String, username: String, isRegister: Boolean) {
@@ -404,14 +896,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun syncNow() {
+    fun syncNow(silent: Boolean = false) {
         viewModelScope.launch {
-            _syncMessage.value = "Syncing with self-hosted server..."
-            val res = store.syncWorkoutsToServer(_settings.value, _history.value)
-            res.onSuccess { count ->
-                _syncMessage.value = "Synced $count workouts to your server."
+            if (!silent) _syncMessage.value = "Syncing workouts & body metrics..."
+            val res = store.syncAllToServer(_settings.value, _history.value, _measurements.value)
+            res.onSuccess { (wCount, mCount) ->
+                _syncMessage.value = "Synced $wCount workouts & $mCount body logs to server."
             }.onFailure { err ->
-                _syncMessage.value = "Sync failed: ${err.message}"
+                if (!silent) _syncMessage.value = "Sync failed: ${err.message}"
             }
         }
     }
@@ -428,9 +920,21 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun pushWearSnapshot() {
         val cur = _workout.value
-        val activeEx = cur.exercises.firstOrNull { ex -> ex.sets.any { !it.completed } }
+        val focused = cur.exercises.getOrNull(cur.focusedExerciseIndex)
+            ?.takeIf { ex -> ex.sets.any { !it.completed } }
+        val activeEx = focused
+            ?: cur.exercises.firstOrNull { ex -> ex.sets.any { !it.completed } }
             ?: cur.exercises.lastOrNull()
+        val activeIdx = if (activeEx != null) cur.exercises.indexOf(activeEx) else -1
+        val nextEx = cur.exercises.getOrNull(activeIdx + 1)
         val activeSet = activeEx?.sets?.firstOrNull { !it.completed } ?: activeEx?.sets?.lastOrNull()
+
+        val pw = activeSet?.previousWeight
+        val pr = activeSet?.previousReps
+        val prevHint = if (pw != null && pr != null) {
+            "Prev: ${ProgressiveOverloadEngine.formatWeight(pw)}×$pr"
+        } else ""
+        val recBadge = activeEx?.let { recommendationFor(it.exerciseId, it.targetReps).badge }.orEmpty()
 
         wearBridge.pushSnapshot(
             WearWorkoutSnapshot(
@@ -438,10 +942,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 workoutName = cur.workoutName,
                 elapsedSeconds = cur.elapsedSeconds,
                 currentExerciseName = activeEx?.exerciseName ?: "Add an exercise",
+                nextExerciseName = nextEx?.exerciseName ?: "",
                 currentSetNumber = activeSet?.setNumber ?: 1,
                 totalSetsForExercise = activeEx?.sets?.size ?: 0,
                 targetWeight = activeSet?.weight ?: 0.0,
                 targetReps = activeSet?.reps ?: 10,
+                prevHint = prevHint,
+                overloadBadge = recBadge,
                 weightUnit = _settings.value.weightUnit,
                 restRemainingSeconds = cur.restRemainingSeconds,
                 restTotalSeconds = cur.restTotalSeconds,

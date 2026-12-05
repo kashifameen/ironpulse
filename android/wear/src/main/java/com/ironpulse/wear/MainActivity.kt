@@ -11,10 +11,12 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +28,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +64,7 @@ import com.ironpulse.shared.WearCompleteSetCommand
 import com.ironpulse.shared.WearProtocol
 import com.ironpulse.shared.WearWorkoutSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -91,6 +97,12 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
             val snap by snapshotFlow.collectAsState()
             val hr by heartRateFlow.collectAsState()
 
+            DisposableEffect(snap.isActive) {
+                if (snap.isActive) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            }
+
             MaterialTheme {
                 WearWorkoutApp(
                     snapshot = snap,
@@ -108,6 +120,15 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
                     onSkipRest = {
                         sendToPhone(WearProtocol.MSG_SKIP_REST, "1")
                     },
+                    onNextExercise = {
+                        sendToPhone(WearProtocol.MSG_NEXT_EXERCISE, "1")
+                        vibrateShort()
+                    },
+                    onFinishWorkout = {
+                        sendToPhone(WearProtocol.MSG_FINISH_WORKOUT, "1")
+                        vibrateRestDone()
+                    },
+                    onStandaloneRestDone = { vibrateRestDone() },
                 )
             }
         }
@@ -178,13 +199,8 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
         }
     }
 
-    private fun vibrateShort() {
-        vibratePattern(longArrayOf(0, 80))
-    }
-
-    private fun vibrateRestDone() {
-        vibratePattern(longArrayOf(0, 300, 120, 300, 120, 450))
-    }
+    private fun vibrateShort() = vibratePattern(longArrayOf(0, 70))
+    private fun vibrateRestDone() = vibratePattern(longArrayOf(0, 300, 120, 300, 120, 450))
 
     private fun vibratePattern(pattern: LongArray) {
         runCatching {
@@ -207,39 +223,105 @@ private fun WearWorkoutApp(
     onCompleteSet: (Double, Int) -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
+    onNextExercise: () -> Unit,
+    onFinishWorkout: () -> Unit,
+    onStandaloneRestDone: () -> Unit,
 ) {
-    val bg = Color(0xFF0E1117)
+    val bg = Color(0xFF0B0F17)
     val blue = Color(0xFF3B82F6)
+    val cyan = Color(0xFF06B6D4)
     val green = Color(0xFF10B981)
+    val amber = Color(0xFFF59E0B)
     val coral = Color(0xFFEF4444)
+
+    // Standalone quick rest timer when phone isn't in an active workout
+    var soloRestRem by remember { mutableIntStateOf(0) }
+    var soloRestTotal by remember { mutableIntStateOf(0) }
+    var showStatsView by remember { mutableStateOf(false) }
+
+    LaunchedEffect(soloRestRem) {
+        if (soloRestRem > 0) {
+            delay(1000)
+            val next = soloRestRem - 1
+            soloRestRem = next
+            if (next == 0) onStandaloneRestDone()
+        }
+    }
 
     Scaffold(
         timeText = { TimeText() },
         modifier = Modifier.fillMaxSize().background(bg),
     ) {
-        if (!snapshot.isActive) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(18.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("IronPulse", color = blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Start a workout on your phone to sync live sets, rest timer & HR.",
-                    color = Color.LightGray,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
+        // Standalone watch rest countdown
+        if (!snapshot.isActive && soloRestRem > 0) {
+            val progress = if (soloRestTotal > 0) soloRestRem.toFloat() / soloRestTotal else 0f
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    progress = progress,
+                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    indicatorColor = cyan,
+                    trackColor = Color(0xFF1E293B),
+                    strokeWidth = 6.dp,
                 )
-                heartRate?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text("♥ $it bpm", color = coral, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("SOLO REST", color = cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "%d:%02d".format(soloRestRem / 60, soloRestRem % 60),
+                        color = Color.White,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { soloRestRem += 15; soloRestTotal = maxOf(soloRestTotal, soloRestRem) },
+                            modifier = Modifier.size(40.dp),
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                        ) { Text("+15", fontSize = 10.sp) }
+                        Button(
+                            onClick = { soloRestRem = 0 },
+                            modifier = Modifier.size(40.dp),
+                            colors = ButtonDefaults.primaryButtonColors(backgroundColor = coral),
+                        ) { Text("Stop", fontSize = 10.sp) }
+                    }
                 }
             }
             return@Scaffold
         }
 
-        // Rest Timer Screen when resting
+        // Idle + Standalone Quick Rest Launcher
+        if (!snapshot.isActive) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("IRONPULSE", color = blue, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    heartRate?.let {
+                        Text("♥ $it bpm", color = coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(
+                    "Start a workout on phone to sync live sets, or use Quick Rest:",
+                    color = Color.LightGray,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(60, 90, 120).forEach { sec ->
+                        Button(
+                            onClick = { soloRestRem = sec; soloRestTotal = sec },
+                            modifier = Modifier.size(42.dp),
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                        ) { Text("${sec}s", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+            return@Scaffold
+        }
+
+        // Synced Rest Timer Screen
         if (snapshot.restRemainingSeconds > 0) {
             val progress = if (snapshot.restTotalSeconds > 0) {
                 snapshot.restRemainingSeconds.toFloat() / snapshot.restTotalSeconds.toFloat()
@@ -252,55 +334,119 @@ private fun WearWorkoutApp(
                     progress = progress,
                     modifier = Modifier.fillMaxSize().padding(6.dp),
                     indicatorColor = blue,
-                    trackColor = Color(0xFF21262D),
+                    trackColor = Color(0xFF1E293B),
                     strokeWidth = 6.dp,
                 )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(18.dp),
                 ) {
-                    Text("REST", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("REST", color = cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "%d:%02d".format(mins, secs),
                         color = Color.White,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
+                    Text(
+                        snapshot.currentExerciseName,
+                        color = Color.LightGray,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { onAdjustRest(-15) },
+                            modifier = Modifier.size(38.dp),
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                        ) { Text("-15", fontSize = 10.sp) }
                         Button(
                             onClick = { onAdjustRest(15) },
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(38.dp),
                             colors = ButtonDefaults.secondaryButtonColors(),
-                        ) { Text("+15", fontSize = 11.sp) }
+                        ) { Text("+15", fontSize = 10.sp) }
                         Button(
                             onClick = onSkipRest,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(38.dp),
                             colors = ButtonDefaults.primaryButtonColors(backgroundColor = blue),
-                        ) { Text("Skip", fontSize = 11.sp) }
+                        ) { Text("Skip", fontSize = 10.sp) }
                     }
                 }
             }
             return@Scaffold
         }
 
-        // Live Set Logging Screen
-        var weight by remember(snapshot.currentExerciseName, snapshot.currentSetNumber) {
+        // Workout Stats & Controls View (tap header to toggle!)
+        if (showStatsView) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    snapshot.workoutName,
+                    color = blue,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val m = snapshot.elapsedSeconds / 60
+                    val s = snapshot.elapsedSeconds % 60
+                    Text("%d:%02d • %d sets".format(m, s, snapshot.completedSetsCount), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${snapshot.totalVolume.toInt()} ${snapshot.weightUnit}" + (heartRate?.let { " • ♥ $it" } ?: ""), color = cyan, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { showStatsView = false },
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier.height(34.dp),
+                    ) { Text("Back", fontSize = 11.sp) }
+                    Button(
+                        onClick = {
+                            onNextExercise()
+                            showStatsView = false
+                        },
+                        colors = ButtonDefaults.primaryButtonColors(backgroundColor = blue),
+                        modifier = Modifier.height(34.dp),
+                    ) { Text("Next Ex", fontSize = 11.sp) }
+                }
+                Chip(
+                    onClick = {
+                        onFinishWorkout()
+                        showStatsView = false
+                    },
+                    label = { Text("Finish Workout", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+                    colors = ChipDefaults.primaryChipColors(backgroundColor = coral),
+                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                )
+            }
+            return@Scaffold
+        }
+
+        // Live Set Logging Screen with Prev & Overload Target Hint
+        var weight by remember(snapshot.currentExerciseName, snapshot.currentSetNumber, snapshot.targetWeight) {
             mutableDoubleStateOf(snapshot.targetWeight)
         }
-        var reps by remember(snapshot.currentExerciseName, snapshot.currentSetNumber) {
+        var reps by remember(snapshot.currentExerciseName, snapshot.currentSetNumber, snapshot.targetReps) {
             mutableIntStateOf(snapshot.targetReps)
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 22.dp),
+                .padding(horizontal = 12.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.clickable { showStatsView = true },
+            ) {
                 Text(
                     text = snapshot.currentExerciseName,
                     color = blue,
@@ -311,20 +457,34 @@ private fun WearWorkoutApp(
                 )
                 Text(
                     text = "Set ${snapshot.currentSetNumber}/${snapshot.totalSetsForExercise}" +
-                        (heartRate?.let { " • ♥ $it" } ?: ""),
+                        (heartRate?.let { " • ♥ $it" } ?: "") + " ▸",
                     color = Color.LightGray,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                 )
+                val hintLine = listOfNotNull(
+                    snapshot.prevHint.takeIf { it.isNotBlank() },
+                    snapshot.overloadBadge.takeIf { it.isNotBlank() },
+                ).joinToString(" • ")
+                if (hintLine.isNotBlank()) {
+                    Text(
+                        text = hintLine,
+                        color = amber,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            // Weight & Reps quick steppers
+            // Weight & Reps steppers
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val wDisp = if (weight % 1.0 == 0.0) weight.toInt().toString() else "%.1f".format(weight)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${weight.toInt()} ${snapshot.weightUnit}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("$wDisp ${snapshot.weightUnit}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Button(
                             onClick = { weight = (weight - 2.5).coerceAtLeast(0.0) },
@@ -339,7 +499,7 @@ private fun WearWorkoutApp(
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$reps reps", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("$reps reps", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Button(
                             onClick = { reps = (reps - 1).coerceAtLeast(1) },
@@ -362,12 +522,13 @@ private fun WearWorkoutApp(
                         "Complete Set",
                         color = Color.Black,
                         fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center,
                     )
                 },
                 colors = ChipDefaults.primaryChipColors(backgroundColor = green),
-                modifier = Modifier.fillMaxWidth().height(40.dp),
+                modifier = Modifier.fillMaxWidth().height(36.dp),
             )
         }
     }
