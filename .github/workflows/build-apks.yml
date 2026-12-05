@@ -1,0 +1,39 @@
+name: Build Android & Wear OS APKs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.8"
+
+      - name: Build Mobile & Wear OS Debug APKs
+        working-directory: android
+        run: gradle :mobile:assembleDebug :wear:assembleDebug --no-daemon
+
+      - name: Upload Android Phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IronPulse-Android-Phone-APK
+          path: android/mobile/build/outputs/apk/debug/mobile-debug.apk
+
+      - name: Upload Wear OS Watch APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IronPulse-WearOS-Watch-APK
+          path: android/wear/build/outputs/apk/debug/wear-debug.apk
