@@ -1,0 +1,159 @@
+package com.ironpulse.shared
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+object WearProtocol {
+    const val PATH_WORKOUT_SNAPSHOT = "/ironpulse/workout_snapshot"
+    const val KEY_PAYLOAD = "payload"
+
+    const val MSG_COMPLETE_SET = "/ironpulse/cmd/complete_set"
+    const val MSG_ADJUST_REST = "/ironpulse/cmd/adjust_rest"
+    const val MSG_SKIP_REST = "/ironpulse/cmd/skip_rest"
+    const val MSG_HEART_RATE = "/ironpulse/telemetry/heart_rate"
+    const val MSG_PING = "/ironpulse/ping"
+}
+
+@Serializable
+data class Exercise(
+    val id: String,
+    val name: String,
+    val category: String = "strength",
+    val force: String? = null,
+    val level: String? = null,
+    val mechanic: String? = null,
+    val equipment: String? = null,
+    @SerialName("primaryMuscles") val primaryMuscles: List<String> = emptyList(),
+    @SerialName("secondaryMuscles") val secondaryMuscles: List<String> = emptyList(),
+    val instructions: List<String> = emptyList(),
+    val images: List<String> = emptyList(),
+    val customMediaUrl: String? = null,
+) {
+    fun resolvedImageUrls(baseUrl: String = DEFAULT_IMAGE_BASE): List<String> =
+        images.map { img ->
+            if (img.startsWith("http://") || img.startsWith("https://")) img
+            else "${baseUrl.trimEnd('/')}/$img"
+        }
+
+    companion object {
+        const val DEFAULT_IMAGE_BASE =
+            "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises"
+    }
+}
+
+@Serializable
+enum class SetType(val shortLabel: String) {
+    NORMAL("N"),
+    WARMUP("W"),
+    DROPSET("D"),
+    FAILURE("F");
+
+    fun next(): SetType {
+        val values = entries
+        return values[(ordinal + 1) % values.size]
+    }
+}
+
+@Serializable
+data class RoutineExercise(
+    val exerciseId: String,
+    val exerciseName: String,
+    val targetSets: Int = 3,
+    val targetReps: String = "8-12",
+    val restSeconds: Int = 90,
+    val notes: String = "",
+)
+
+@Serializable
+data class WorkoutRoutine(
+    val id: String,
+    val name: String,
+    val dayOfWeek: String, // MON, TUE, WED, THU, FRI, SAT, SUN
+    val targetMuscles: List<String> = emptyList(),
+    val exercises: List<RoutineExercise> = emptyList(),
+)
+
+@Serializable
+data class WorkoutPlan(
+    val id: String,
+    val name: String,
+    val goal: String,       // muscle_building, strength, fat_loss, athletic
+    val splitType: String,  // bro_split, ppl, upper_lower, full_body, custom
+    val daysPerWeek: Int,
+    val trainingDays: List<String>,
+    val routines: List<WorkoutRoutine> = emptyList(),
+)
+
+@Serializable
+data class LoggedSet(
+    val id: String,
+    val setNumber: Int,
+    val setType: SetType = SetType.NORMAL,
+    val weight: Double = 0.0,
+    val reps: Int = 0,
+    val rpe: Double? = null,
+    val restSeconds: Int = 90,
+    val isPr: Boolean = false,
+    val completed: Boolean = false,
+)
+
+@Serializable
+data class ActiveExerciseLog(
+    val exerciseId: String,
+    val exerciseName: String,
+    val primaryMuscles: List<String> = emptyList(),
+    val restSeconds: Int = 90,
+    val notes: String = "",
+    val sets: List<LoggedSet> = emptyList(),
+)
+
+@Serializable
+data class CompletedWorkout(
+    val id: String,
+    val routineId: String? = null,
+    val name: String,
+    val startedAtEpochMs: Long,
+    val finishedAtEpochMs: Long,
+    val durationSeconds: Int,
+    val totalVolume: Double,
+    val completedSets: Int,
+    val prCount: Int,
+    val avgHeartRate: Int? = null,
+    val exercises: List<ActiveExerciseLog> = emptyList(),
+)
+
+@Serializable
+data class WearWorkoutSnapshot(
+    val isActive: Boolean = false,
+    val workoutName: String = "",
+    val elapsedSeconds: Int = 0,
+    val currentExerciseName: String = "",
+    val currentSetNumber: Int = 1,
+    val totalSetsForExercise: Int = 3,
+    val targetWeight: Double = 0.0,
+    val targetReps: Int = 10,
+    val weightUnit: String = "kg",
+    val restRemainingSeconds: Int = 0,
+    val restTotalSeconds: Int = 0,
+    val restFinishedTrigger: Long = 0L,
+    val completedSetsCount: Int = 0,
+    val totalVolume: Double = 0.0,
+)
+
+@Serializable
+data class WearCompleteSetCommand(
+    val weight: Double,
+    val reps: Int,
+)
+
+@Serializable
+data class AppSettings(
+    val serverUrl: String = "http://192.168.1.100:8000",
+    val authToken: String = "",
+    val userEmail: String = "",
+    val username: String = "",
+    val weightUnit: String = "kg",
+    val defaultRestSeconds: Int = 90,
+    val soundAlertsEnabled: Boolean = true,
+    val vibrationAlertsEnabled: Boolean = true,
+)

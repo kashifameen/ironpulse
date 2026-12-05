@@ -1,0 +1,15 @@
+# Python / Backend
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.db
+.env
+backend/media/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+*.iml
+.idea/
+.DS_Store
