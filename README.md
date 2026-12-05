@@ -66,12 +66,35 @@ Bundled offline & syncable from your self-hosted server:
 
 ---
 
+## 8. Fitbit Air via MCP & Native IronPulse MCP Server
+
+Google's **Fitbit Air** (and Aria Air / Pixel Watch) uses the **Google Health API v4** (`https://health.googleapis.com/v4`), which replaced the legacy Fitbit Web API in late 2026. IronPulse supports **bidirectional MCP (Streamable HTTP JSON-RPC 2.0)**:
+
+### A. Connect Your Fitbit Air to IronPulse via MCP
+1. On your laptop/PC (once), authorize `google-health-fitbit-mcp` with your Google Cloud OAuth Client ID & Secret (with Google Health API enabled):
+   ```bash
+   npx -y google-health-fitbit-mcp setup
+   npx -y google-health-fitbit-mcp auth
+   ```
+2. Copy `~/.google-health-mcp/tokens.json` (`chmod 600`) to your Proxmox or VPS Docker volume and enable the lightweight `fitbit-mcp` sidecar (192 MiB RAM cap):
+   ```bash
+   docker compose --profile fitbit-mcp up -d --build
+   ```
+   *(Or point IronPulse directly to any Streamable HTTP Fitbit/Google Health MCP server URL!)*
+3. In the Android app: **Settings → Fitbit Air (via MCP)** → select **Docker Sidecar** (`http://fitbit-mcp:3000/mcp`) or your MCP URL → tap **Test MCP** → **Sync Fitbit Air**.
+4. IronPulse pulls **Readiness (0–100), Sleep, HRV, Resting HR, Steps, Active Zone Minutes, SpO₂, and Bodyweight**, displays them on your **Today Dashboard** & **Wear OS watch**, auto-logs weight to your **Body Tracker**, and adapts your daily Coach Insight!
+
+### B. Connect Antigravity / Claude / Cursor to IronPulse's Own MCP Server
+IronPulse exposes a native **Streamable HTTP MCP server** at `POST https://ironpulse.kashjelly.vip/mcp` (Bearer JWT auth) with 7 tools: `ironpulse_get_today_plan`, `ironpulse_get_fitbit_air_status`, `ironpulse_sync_fitbit_air`, `ironpulse_get_recent_workouts`, `ironpulse_search_exercises`, `ironpulse_list_community_programs`, and `ironpulse_log_body_weight`.
+
+---
+
 ## Deploying Backend Updates (VPS / Proxmox)
 ```bash
 git pull origin main
 docker compose up -d --build
 ```
-Check health: `curl http://localhost:8000/health` → `{"status":"ok","version":"2.0.0","exercises_count":876,"programs_count":14}`.
+Check health: `curl http://localhost:8000/health` → `{"status":"ok","version":"2.1.0","exercises_count":876,"programs_count":14}`.
 
 ## Installing the APKs
 Download both APKs from [GitHub Releases](https://github.com/kashifameen/ironpulse/releases):

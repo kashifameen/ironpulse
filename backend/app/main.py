@@ -3,8 +3,8 @@ import os
 import shutil
 import uuid
 from pathlib import Path
-from typing import List, Optional
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from typing import Any, Dict, List, Optional
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
@@ -12,10 +12,14 @@ from sqlalchemy.orm import Session
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
 from app.config import settings
 from app.database import Base, engine, get_db
+from app.fitbit_mcp import FitbitAirMcpClient
+from app.mcp_server import handle_mcp_jsonrpc
 from app.models import (
     BodyMeasurement,
     CommunityProgram,
     Exercise,
+    FitbitAirMetric,
+    FitbitMcpConfig,
     Routine,
     User,
     WorkoutPlan,
@@ -31,6 +35,10 @@ from app.schemas import (
     CommunityProgramOut,
     ExerciseCreate,
     ExerciseOut,
+    FitbitAirMetricOut,
+    FitbitMcpConfigIn,
+    FitbitMcpConfigOut,
+    FitbitMcpTestOut,
     PlanGenerateRequest,
     ProgressionOut,
     RoutineOut,
@@ -48,7 +56,7 @@ from app.schemas import (
 Base.metadata.create_all(bind=engine)
 Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="IronPulse Workout API", version="2.0.0")
+app = FastAPI(title="IronPulse Workout API", version="2.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -644,3 +652,188 @@ def analytics_summary(user: User = Depends(get_current_user), db: Session = Depe
         "total_duration_seconds": total_duration,
         "total_prs": total_prs,
     }
+
+
+def _fitbit_metric_to_out(m: FitbitAirMetric) -> FitbitAirMetricOut:
+    return FitbitAirMetricOut(
+        id=m.id,
+        date_str=m.date_str,
+        device_name=m.device_name or "Fitbit Air",
+        steps=m.steps,
+        active_zone_minutes=m.active_zone_minutes,
+        calories_burned=m.calories_burned,
+        resting_heart_rate=m.resting_heart_rate,
+        hrv_ms=m.hrv_ms,
+        sleep_hours=m.sleep_hours,
+        sleep_score=m.sleep_score,
+        spo2_pct=m.spo2_pct,
+        weight_kg=m.weight_kg,
+        readiness_score=m.readiness_score,
+        source_label=m.source_label or "Fitbit Air (MCP)",
+        synced_at=m.synced_at,
+    )
+
+
+@app.get("/api/v1/integrations/fitbit-mcp", response_model=FitbitMcpConfigOut)
+def get_fitbit_mcp_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    cfg = db.query(FitbitMcpConfig).filter(FitbitMcpConfig.user_id == user.id).first()
+    latest = (
+        db.query(FitbitAirMetric)
+        .filter(FitbitAirMetric.user_id == user.id)
+        .order_by(FitbitAirMetric.date_str.desc(), FitbitAirMetric.synced_at.desc())
+        .first()
+    )
+    if not cfg:
+        return FitbitMcpConfigOut(
+            mcp_server_url="http://fitbit-mcp:3000/mcp",
+            latest_metric=_fitbit_metric_to_out(latest) if latest else None,
+        )
+    return FitbitMcpConfigOut(
+        mcp_server_url=cfg.mcp_server_url,
+        has_auth_token=bool(cfg.mcp_auth_token),
+        enabled=cfg.enabled,
+        paired_device_name=cfg.paired_device_name,
+        discovered_tools=cfg.discovered_tools or [],
+        last_synced_at=cfg.last_synced_at,
+        last_error=cfg.last_error,
+        latest_metric=_fitbit_metric_to_out(latest) if latest else None,
+    )
+
+
+@app.put("/api/v1/integrations/fitbit-mcp", response_model=FitbitMcpConfigOut)
+def update_fitbit_mcp_config(
+    payload: FitbitMcpConfigIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = db.query(FitbitMcpConfig).filter(FitbitMcpConfig.user_id == user.id).first()
+    if not cfg:
+        cfg = FitbitMcpConfig(user_id=user.id)
+        db.add(cfg)
+    cfg.mcp_server_url = payload.mcp_server_url.strip()
+    if payload.mcp_auth_token is not None:
+        cfg.mcp_auth_token = payload.mcp_auth_token.strip() or None
+    cfg.enabled = payload.enabled
+    db.commit()
+    return get_fitbit_mcp_config(user=user, db=db)
+
+
+@app.post("/api/v1/integrations/fitbit-mcp/test", response_model=FitbitMcpTestOut)
+def test_fitbit_mcp(
+    payload: Optional[FitbitMcpConfigIn] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = db.query(FitbitMcpConfig).filter(FitbitMcpConfig.user_id == user.id).first()
+    url = (payload.mcp_server_url if payload else None) or (cfg.mcp_server_url if cfg else "http://fitbit-mcp:3000/mcp")
+    token = (payload.mcp_auth_token if payload and payload.mcp_auth_token is not None else None)
+    if token is None and cfg:
+        token = cfg.mcp_auth_token
+    try:
+        info = FitbitAirMcpClient(url, token).test_connection()
+        if not cfg:
+            cfg = FitbitMcpConfig(user_id=user.id, mcp_server_url=url, mcp_auth_token=token, enabled=True)
+            db.add(cfg)
+        cfg.mcp_server_url = url
+        cfg.paired_device_name = info.get("paired_device")
+        cfg.discovered_tools = info.get("tools", [])
+        cfg.last_error = None
+        db.commit()
+        return FitbitMcpTestOut(**info)
+    except Exception as exc:
+        if cfg:
+            cfg.last_error = str(exc)
+            db.commit()
+        return FitbitMcpTestOut(connected=False, error=str(exc))
+
+
+@app.post("/api/v1/integrations/fitbit-mcp/sync", response_model=FitbitAirMetricOut)
+def sync_fitbit_air_via_mcp(
+    date: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = db.query(FitbitMcpConfig).filter(FitbitMcpConfig.user_id == user.id).first()
+    if not cfg or not cfg.mcp_server_url:
+        raise HTTPException(status_code=400, detail="Configure your Fitbit Air MCP server URL first.")
+    try:
+        data = FitbitAirMcpClient(cfg.mcp_server_url, cfg.mcp_auth_token).sync_daily_metrics(date)
+    except Exception as exc:
+        cfg.last_error = str(exc)
+        db.commit()
+        raise HTTPException(status_code=502, detail=f"Fitbit Air MCP sync failed: {exc}")
+
+    existing = (
+        db.query(FitbitAirMetric)
+        .filter(FitbitAirMetric.user_id == user.id, FitbitAirMetric.date_str == data["date_str"])
+        .first()
+    )
+    if existing:
+        metric = existing
+    else:
+        metric = FitbitAirMetric(user_id=user.id, date_str=data["date_str"])
+        db.add(metric)
+
+    metric.device_name = data["device_name"]
+    metric.steps = data["steps"]
+    metric.active_zone_minutes = data["active_zone_minutes"]
+    metric.calories_burned = data["calories_burned"]
+    metric.resting_heart_rate = data["resting_heart_rate"]
+    metric.hrv_ms = data["hrv_ms"]
+    metric.sleep_hours = data["sleep_hours"]
+    metric.sleep_score = data["sleep_score"]
+    metric.spo2_pct = data["spo2_pct"]
+    metric.weight_kg = data["weight_kg"]
+    metric.readiness_score = data["readiness_score"]
+    metric.synced_at = utc_now()
+    metric.raw_summary = data["raw_summary"]
+
+    # Auto-import Fitbit / Aria Air weight into Body Tracker if present
+    if data["weight_kg"] is not None:
+        auto_id = f"fitbit_weight_{user.id[:8]}_{data['date_str']}"
+        db.merge(
+            BodyMeasurement(
+                id=auto_id,
+                user_id=user.id,
+                measured_at=utc_now(),
+                body_weight=data["weight_kg"],
+                notes=f"Synced from {data['device_name']} via MCP",
+            )
+        )
+
+    cfg.paired_device_name = data["device_name"]
+    cfg.last_synced_at = utc_now()
+    cfg.last_error = None
+    db.commit()
+    db.refresh(metric)
+    return _fitbit_metric_to_out(metric)
+
+
+@app.get("/api/v1/integrations/fitbit-mcp/metrics", response_model=List[FitbitAirMetricOut])
+def list_fitbit_air_metrics(
+    limit: int = Query(default=30, le=90),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(FitbitAirMetric)
+        .filter(FitbitAirMetric.user_id == user.id)
+        .order_by(FitbitAirMetric.date_str.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_fitbit_metric_to_out(m) for m in rows]
+
+
+@app.post("/mcp")
+async def ironpulse_mcp_endpoint(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Streamable HTTP Model Context Protocol (MCP) server endpoint for IronPulse."""
+    payload: Dict[str, Any] = await request.json()
+    if payload.get("id") is None and str(payload.get("method", "")).startswith("notifications/"):
+        return Response(status_code=202)
+    return handle_mcp_jsonrpc(payload, user=user, db=db)
+

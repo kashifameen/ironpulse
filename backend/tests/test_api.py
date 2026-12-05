@@ -141,3 +141,153 @@ def test_auth_plan_progression_measurements_and_sync():
     assert summary.status_code == 200
     assert summary.json()["total_workouts"] == 1
     assert summary.json()["total_prs"] == 1
+
+
+def test_fitbit_air_mcp_client_and_native_mcp_server():
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    # Spin up a realistic mock google-health-fitbit-mcp Streamable HTTP server
+    class MockFitbitMcpHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = req.get("method")
+            rpc_id = req.get("id")
+
+            if method == "notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+
+            if method == "initialize":
+                body = {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "protocolVersion": "2025-03-26",
+                        "serverInfo": {"name": "google-health-fitbit-mcp", "version": "1.0.0"},
+                    },
+                }
+            elif method == "tools/list":
+                body = {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "tools": [
+                            {"name": "google_health_connection_status"},
+                            {"name": "google_health_list_paired_devices"},
+                            {"name": "google_health_daily_summary"},
+                        ]
+                    },
+                }
+            elif method == "tools/call":
+                tname = req["params"]["name"]
+                if tname == "google_health_list_paired_devices":
+                    content = {"devices": [{"displayName": "Fitbit Air", "type": "TRACKER"}]}
+                elif tname == "google_health_daily_summary":
+                    content = {
+                        "steps": 10420,
+                        "active_zone_minutes": 48,
+                        "total_calories": 2650,
+                        "resting_heart_rate": 56,
+                        "hrv_ms": 68.5,
+                        "sleep_hours": 7.75,
+                        "sleep_score": 86,
+                        "spo2_pct": 98.2,
+                        "weightGrams": 80800,
+                    }
+                else:
+                    content = {"connected": True, "provider": "google-health-v4"}
+                body = {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(content)}]},
+                }
+            else:
+                body = {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
+
+            encoded = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Mcp-Session-Id", "test-session-1")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+    server = HTTPServer(("127.0.0.1", 0), MockFitbitMcpHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": "fitbit@example.com", "username": "FitbitLifter", "password": "password123"},
+        )
+        assert reg.status_code == 200
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+
+        # 1. Save & Test Fitbit Air MCP connection
+        put_res = client.put(
+            "/api/v1/integrations/fitbit-mcp",
+            headers=headers,
+            json={"mcp_server_url": mcp_url, "enabled": True},
+        )
+        assert put_res.status_code == 200
+
+        test_res = client.post("/api/v1/integrations/fitbit-mcp/test", headers=headers)
+        assert test_res.status_code == 200
+        test_data = test_res.json()
+        assert test_data["connected"] is True
+        assert test_data["paired_device"] == "Fitbit Air"
+        assert test_data["tools_count"] == 3
+
+        # 2. Sync Fitbit Air daily metrics via MCP
+        sync_res = client.post("/api/v1/integrations/fitbit-mcp/sync", headers=headers)
+        assert sync_res.status_code == 200
+        m = sync_res.json()
+        assert m["device_name"] == "Fitbit Air"
+        assert m["steps"] == 10420
+        assert m["resting_heart_rate"] == 56
+        assert m["hrv_ms"] == 68.5
+        assert m["sleep_hours"] == 7.75
+        assert m["weight_kg"] == 80.8
+        assert m["readiness_score"] >= 80
+
+        # Confirm Fitbit weight auto-imported into Body Tracker!
+        bm_res = client.get("/api/v1/measurements", headers=headers)
+        assert bm_res.status_code == 200
+        assert any(abs((row["body_weight"] or 0) - 80.8) < 0.05 for row in bm_res.json())
+
+        # 3. Query IronPulse's OWN native MCP Server endpoint (/mcp)
+        init_mcp = client.post(
+            "/mcp",
+            headers=headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        )
+        assert init_mcp.status_code == 200
+        assert init_mcp.json()["result"]["serverInfo"]["name"] == "IronPulse MCP Server"
+
+        call_mcp = client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "ironpulse_get_fitbit_air_status", "arguments": {}},
+            },
+        )
+        assert call_mcp.status_code == 200
+        structured = call_mcp.json()["result"]["structuredContent"]
+        assert structured["latest_metrics"]["steps"] == 10420
+        assert structured["latest_metrics"]["device_name"] == "Fitbit Air"
+    finally:
+        server.shutdown()
+

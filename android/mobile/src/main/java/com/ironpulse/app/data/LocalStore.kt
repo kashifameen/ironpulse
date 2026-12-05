@@ -7,11 +7,18 @@ import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
+import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.WorkoutPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,6 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 class LocalStore(private val context: Context) {
@@ -237,4 +245,118 @@ class LocalStore(private val context: Context) {
             pushedWorkouts to pushedMeasurements
         }
     }
+
+    fun loadFitbitSnapshot(): FitbitAirSnapshot? {
+        val f = file("fitbit_air_latest.json")
+        if (!f.exists()) return null
+        return runCatching { json.decodeFromString<FitbitAirSnapshot>(f.readText()) }.getOrNull()
+    }
+
+    fun saveFitbitSnapshot(snapshot: FitbitAirSnapshot) {
+        file("fitbit_air_latest.json").writeText(json.encodeToString(snapshot))
+    }
+
+    /**
+     * Tests connection to your Fitbit Air MCP server.
+     * Uses your IronPulse backend (/api/v1/integrations/fitbit-mcp/test) when signed in,
+     * or connects directly via Streamable HTTP MCP JSON-RPC 2.0 when offline from backend.
+     */
+    suspend fun testFitbitMcpConnection(settings: AppSettings): Result<Pair<String, String>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val mcpUrl = settings.fitbitMcpUrl.trim()
+                if (mcpUrl.isBlank()) error("Enter your Fitbit Air MCP server URL first")
+
+                if (settings.authToken.isNotBlank()) {
+                    val cfgJson = """{"mcp_server_url":${json.encodeToString(mcpUrl)},"mcp_auth_token":${json.encodeToString(settings.fitbitMcpToken)},"enabled":true}"""
+                    val saveReq = Request.Builder()
+                        .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp")
+                        .header("Authorization", "Bearer ${settings.authToken}")
+                        .put(cfgJson.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    http.newCall(saveReq).execute().close()
+
+                    val testReq = Request.Builder()
+                        .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp/test")
+                        .header("Authorization", "Bearer ${settings.authToken}")
+                        .post(cfgJson.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    http.newCall(testReq).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) error("Backend HTTP ${resp.code}: $body")
+                        val obj = json.parseToJsonElement(body).jsonObject
+                        val ok = obj["connected"]?.jsonPrimitive?.booleanOrNull == true
+                        if (!ok) error(obj["error"]?.jsonPrimitive?.content ?: "Could not reach MCP server")
+                        val device = obj["paired_device"]?.jsonPrimitive?.content ?: "Fitbit Air"
+                        val count = obj["tools_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        val serverName = obj["server_name"]?.jsonPrimitive?.content ?: "MCP"
+                        return@runCatching device to "Connected to $serverName ($count tools) • Device: $device"
+                    }
+                } else {
+                    // Direct Streamable HTTP MCP JSON-RPC 2.0 handshake from Android
+                    val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"IronPulse-Android","version":"2.1.0"}}}"""
+                    val req = Request.Builder()
+                        .url(mcpUrl)
+                        .header("Accept", "application/json, text/event-stream")
+                        .apply {
+                            if (settings.fitbitMcpToken.isNotBlank()) {
+                                header("Authorization", "Bearer ${settings.fitbitMcpToken}")
+                            }
+                        }
+                        .post(initBody.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) error("Direct MCP HTTP ${resp.code}: $body")
+                        return@runCatching "Fitbit Air" to "Connected directly to MCP endpoint!"
+                    }
+                }
+            }
+        }
+
+    suspend fun syncFitbitAirViaMcp(settings: AppSettings): Result<FitbitAirSnapshot> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (settings.authToken.isBlank()) {
+                    error("Sign in to your IronPulse VPS/Proxmox server in Settings to sync Fitbit Air via MCP.")
+                }
+                // Ensure backend has latest MCP URL saved
+                val cfgJson = """{"mcp_server_url":${json.encodeToString(settings.fitbitMcpUrl.trim())},"mcp_auth_token":${json.encodeToString(settings.fitbitMcpToken)},"enabled":true}"""
+                val saveReq = Request.Builder()
+                    .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp")
+                    .header("Authorization", "Bearer ${settings.authToken}")
+                    .put(cfgJson.toRequestBody("application/json".toMediaType()))
+                    .build()
+                http.newCall(saveReq).execute().close()
+
+                val syncReq = Request.Builder()
+                    .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp/sync")
+                    .header("Authorization", "Bearer ${settings.authToken}")
+                    .post("{}".toRequestBody("application/json".toMediaType()))
+                    .build()
+                http.newCall(syncReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error("Sync error ${resp.code}: $body")
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val snap = FitbitAirSnapshot(
+                        dateStr = obj["date_str"]?.jsonPrimitive?.content ?: LocalDate.now().toString(),
+                        deviceName = obj["device_name"]?.jsonPrimitive?.content ?: "Fitbit Air",
+                        steps = obj["steps"]?.jsonPrimitive?.intOrNull,
+                        activeZoneMinutes = obj["active_zone_minutes"]?.jsonPrimitive?.intOrNull,
+                        caloriesBurned = obj["calories_burned"]?.jsonPrimitive?.intOrNull,
+                        restingHeartRate = obj["resting_heart_rate"]?.jsonPrimitive?.intOrNull,
+                        hrvMs = obj["hrv_ms"]?.jsonPrimitive?.doubleOrNull,
+                        sleepHours = obj["sleep_hours"]?.jsonPrimitive?.doubleOrNull,
+                        sleepScore = obj["sleep_score"]?.jsonPrimitive?.intOrNull,
+                        spo2Pct = obj["spo2_pct"]?.jsonPrimitive?.doubleOrNull,
+                        weightKg = obj["weight_kg"]?.jsonPrimitive?.doubleOrNull,
+                        readinessScore = obj["readiness_score"]?.jsonPrimitive?.intOrNull,
+                        sourceLabel = obj["source_label"]?.jsonPrimitive?.content ?: "Fitbit Air (MCP)",
+                        syncedAtEpochMs = System.currentTimeMillis(),
+                    )
+                    saveFitbitSnapshot(snap)
+                    snap
+                }
+            }
+        }
 }

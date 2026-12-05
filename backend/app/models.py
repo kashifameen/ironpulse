@@ -154,3 +154,38 @@ class BodyMeasurement(Base):
     arms_cm = Column(Float, nullable=True)
     thighs_cm = Column(Float, nullable=True)
     notes = Column(Text, nullable=True)
+
+
+class FitbitMcpConfig(Base):
+    __tablename__ = "fitbit_mcp_configs"
+
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True)
+    mcp_server_url = Column(String, default="http://fitbit-mcp:3000/mcp")
+    mcp_auth_token = Column(String, nullable=True)
+    enabled = Column(Boolean, default=False)
+    paired_device_name = Column(String, nullable=True)
+    discovered_tools = Column(JSON, default=list)
+    last_synced_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+
+
+class FitbitAirMetric(Base):
+    __tablename__ = "fitbit_air_metrics"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
+    date_str = Column(String, index=True, nullable=False)  # YYYY-MM-DD
+    device_name = Column(String, default="Fitbit Air")
+    steps = Column(Integer, nullable=True)
+    active_zone_minutes = Column(Integer, nullable=True)
+    calories_burned = Column(Integer, nullable=True)
+    resting_heart_rate = Column(Integer, nullable=True)
+    hrv_ms = Column(Float, nullable=True)
+    sleep_hours = Column(Float, nullable=True)
+    sleep_score = Column(Integer, nullable=True)
+    spo2_pct = Column(Float, nullable=True)
+    weight_kg = Column(Float, nullable=True)
+    readiness_score = Column(Integer, nullable=True)  # 0..100 computed recovery score
+    source_label = Column(String, default="Fitbit Air (MCP)")
+    synced_at = Column(DateTime, default=utc_now)
+    raw_summary = Column(JSON, default=dict)

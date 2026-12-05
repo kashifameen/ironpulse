@@ -191,6 +191,24 @@ data class OverloadRecommendation(
 )
 
 @Serializable
+data class FitbitAirSnapshot(
+    val dateStr: String = "",
+    val deviceName: String = "Fitbit Air",
+    val steps: Int? = null,
+    val activeZoneMinutes: Int? = null,
+    val caloriesBurned: Int? = null,
+    val restingHeartRate: Int? = null,
+    val hrvMs: Double? = null,
+    val sleepHours: Double? = null,
+    val sleepScore: Int? = null,
+    val spo2Pct: Double? = null,
+    val weightKg: Double? = null,
+    val readinessScore: Int? = null,
+    val sourceLabel: String = "Fitbit Air (MCP)",
+    val syncedAtEpochMs: Long = 0L,
+)
+
+@Serializable
 data class WearWorkoutSnapshot(
     val isActive: Boolean = false,
     val workoutName: String = "",
@@ -209,6 +227,8 @@ data class WearWorkoutSnapshot(
     val restFinishedTrigger: Long = 0L,
     val completedSetsCount: Int = 0,
     val totalVolume: Double = 0.0,
+    val fitbitReadinessScore: Int? = null,
+    val fitbitRestingHr: Int? = null,
 )
 
 @Serializable
@@ -237,4 +257,8 @@ data class AppSettings(
     val goalBodyWeight: Double? = null,
     val favoriteExerciseIds: List<String> = emptyList(),
     val exerciseNotes: Map<String, String> = emptyMap(),
+    val fitbitMcpEnabled: Boolean = false,
+    val fitbitMcpUrl: String = "http://fitbit-mcp:3000/mcp",
+    val fitbitMcpToken: String = "",
+    val fitbitPairedDevice: String = "Fitbit Air",
 )

@@ -193,3 +193,50 @@ class SyncResponse(BaseModel):
     sessions: List[WorkoutSessionOut]
     plans: List[WorkoutPlanOut]
     measurements: List[BodyMeasurementOut] = []
+
+
+class FitbitMcpConfigIn(BaseModel):
+    mcp_server_url: str = "http://fitbit-mcp:3000/mcp"
+    mcp_auth_token: Optional[str] = None
+    enabled: bool = True
+
+
+class FitbitAirMetricOut(BaseModel):
+    id: str
+    date_str: str
+    device_name: str
+    steps: Optional[int] = None
+    active_zone_minutes: Optional[int] = None
+    calories_burned: Optional[int] = None
+    resting_heart_rate: Optional[int] = None
+    hrv_ms: Optional[float] = None
+    sleep_hours: Optional[float] = None
+    sleep_score: Optional[int] = None
+    spo2_pct: Optional[float] = None
+    weight_kg: Optional[float] = None
+    readiness_score: Optional[int] = None
+    source_label: str = "Fitbit Air (MCP)"
+    synced_at: datetime.datetime
+
+
+class FitbitMcpConfigOut(BaseModel):
+    mcp_server_url: str
+    has_auth_token: bool = False
+    enabled: bool = False
+    paired_device_name: Optional[str] = None
+    discovered_tools: List[str] = []
+    last_synced_at: Optional[datetime.datetime] = None
+    last_error: Optional[str] = None
+    latest_metric: Optional[FitbitAirMetricOut] = None
+
+
+class FitbitMcpTestOut(BaseModel):
+    connected: bool
+    server_name: str = ""
+    server_version: str = ""
+    tools_count: int = 0
+    tools: List[str] = []
+    paired_device: Optional[str] = None
+    status_note: Optional[str] = None
+    error: Optional[str] = None
+

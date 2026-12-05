@@ -24,6 +24,7 @@ import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
+import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.LoggedSet
 import com.ironpulse.shared.OverloadRecommendation
 import com.ironpulse.shared.RoutineExercise
@@ -113,6 +114,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _syncMessage = MutableStateFlow<String?>(null)
     val syncMessage: StateFlow<String?> = _syncMessage.asStateFlow()
+
+    private val _fitbitSnapshot = MutableStateFlow(store.loadFitbitSnapshot())
+    val fitbitSnapshot: StateFlow<FitbitAirSnapshot?> = _fitbitSnapshot.asStateFlow()
+
+    private val _fitbitStatus = MutableStateFlow<String?>(null)
+    val fitbitStatus: StateFlow<String?> = _fitbitStatus.asStateFlow()
 
     private var elapsedJob: Job? = null
     private var restJob: Job? = null
@@ -908,6 +915,40 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun testFitbitMcpConnection() {
+        viewModelScope.launch {
+            _fitbitStatus.value = "Testing Fitbit Air MCP connection..."
+            val res = store.testFitbitMcpConnection(_settings.value)
+            res.onSuccess { (device, msg) ->
+                updateSettings { it.copy(fitbitMcpEnabled = true, fitbitPairedDevice = device) }
+                _fitbitStatus.value = msg
+            }.onFailure { err ->
+                _fitbitStatus.value = "MCP test failed: ${err.message}"
+            }
+        }
+    }
+
+    fun syncFitbitAirNow() {
+        viewModelScope.launch {
+            _fitbitStatus.value = "Syncing Fitbit Air via MCP..."
+            val res = store.syncFitbitAirViaMcp(_settings.value)
+            res.onSuccess { snap ->
+                _fitbitSnapshot.value = snap
+                updateSettings { it.copy(fitbitMcpEnabled = true, fitbitPairedDevice = snap.deviceName) }
+                val wt = snap.weightKg
+                if (wt != null && wt > 0.0) {
+                    val unitVal = if (_settings.value.weightUnit == "lb") wt * 2.20462 else wt
+                    logMeasurement(bodyWeight = (unitVal * 10.0).toInt() / 10.0, notes = "Synced from ${snap.deviceName} via MCP")
+                }
+                _fitbitStatus.value = "Synced ${snap.deviceName} (${snap.dateStr})" +
+                    (snap.readinessScore?.let { " • Readiness $it/100" } ?: "")
+                pushWearSnapshot()
+            }.onFailure { err ->
+                _fitbitStatus.value = "Fitbit MCP sync failed: ${err.message}"
+            }
+        }
+    }
+
     private fun startElapsedClock() {
         elapsedJob?.cancel()
         elapsedJob = viewModelScope.launch {
@@ -935,6 +976,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             "Prev: ${ProgressiveOverloadEngine.formatWeight(pw)}×$pr"
         } else ""
         val recBadge = activeEx?.let { recommendationFor(it.exerciseId, it.targetReps).badge }.orEmpty()
+        val fb = _fitbitSnapshot.value
 
         wearBridge.pushSnapshot(
             WearWorkoutSnapshot(
@@ -955,6 +997,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 restFinishedTrigger = cur.restFinishedTrigger,
                 completedSetsCount = cur.completedSetsCount,
                 totalVolume = cur.totalVolume,
+                fitbitReadinessScore = fb?.readinessScore,
+                fitbitRestingHr = fb?.restingHeartRate,
             )
         )
     }

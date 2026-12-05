@@ -27,12 +27,31 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change_this_to_a_long_random_secret_key}
       MEDIA_DIR: /app/media
       EXERCISES_JSON_PATH: /app/data/exercises.json
+      COMMUNITY_PROGRAMS_JSON_PATH: /app/data/community_programs.json
       EXERCISE_IMAGE_BASE_URL: ${EXERCISE_IMAGE_BASE_URL:-https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
       - media_data:/app/media
 
+  # Optional Fitbit Air / Google Health MCP sidecar (enable with: docker compose --profile fitbit-mcp up -d)
+  fitbit-mcp:
+    profiles: ["fitbit-mcp"]
+    build:
+      context: .
+      dockerfile: fitbit-mcp/Dockerfile
+    restart: unless-stopped
+    mem_limit: 192m
+    environment:
+      GOOGLE_HEALTH_CLIENT_ID: ${GOOGLE_HEALTH_CLIENT_ID:-}
+      GOOGLE_HEALTH_CLIENT_SECRET: ${GOOGLE_HEALTH_CLIENT_SECRET:-}
+      GOOGLE_HEALTH_TOKEN_PATH: /root/.google-health-mcp/tokens.json
+    volumes:
+      - fitbit_mcp_data:/root/.google-health-mcp
+    ports:
+      - "${FITBIT_MCP_PORT:-3005}:3000"
+
 volumes:
   pg_data:
   media_data:
+  fitbit_mcp_data:

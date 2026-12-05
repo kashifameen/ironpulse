@@ -60,11 +60,9 @@ jobs:
             release-apks/IronPulse-WearOS-Watch.apk \
             --title "IronPulse $TAG (Android Phone + Wear OS APKs)" \
             --notes "## What's New in $TAG
+          - **Fitbit Air via MCP (Google Health API v4)**: Full Streamable HTTP MCP client (\`google-health-fitbit-mcp\`, \`google-health-mcp\`) pulling Fitbit Air **Readiness (0–100), Sleep, HRV, Resting HR, Steps, Active Zone Minutes, SpO₂, and Bodyweight** right onto your Home Dashboard, Body Tracker, Coach Insights, and Wear OS watch — plus optional 192 MiB Docker Compose sidecar (\`--profile fitbit-mcp\`).
+          - **Native IronPulse MCP Server (\`POST /mcp\`)**: Connect Claude, Cursor, or Antigravity directly to your IronPulse workouts, plans, progressive overload, and Fitbit Air telemetry.
           - **Smart Progressive Overload Coach**: Tracks previous weights & reps (\`PREV\` column) and auto-recommends next session weight & rep targets (double-progression + RPE awareness + automatic stall/deload detection).
-          - **Daily Home Coach Dashboard**: Weekly streak & consistency ring, Today's Session hero card with overload previews, daily motivation quote card, readiness check-in, and Front/Back **Muscle Recovery Heatmap**.
-          - **Daily Gym Motivation Notifications**: Configurable daily reminder schedule with context-aware messages (training day, rest day, comeback nudge) and Test Now button.
-          - **14 Proven Community Workout Programs**: Built-in library including Reddit r/Fitness Metallicadpa PPL, Classic 5-Day Bro Split, PHUL, Arnold Split, PPLUL 5-Day, StrongLifts 5x5, GZCLP, Wendler 5/3/1 BBB, Upper/Lower GBR, Dumbbell-Only PPL, r/bodyweightfitness Recommended Routine, and more — plus Routine Editor & JSON Import/Export.
-          - **Pro Workout Logger**: Visual Barbell Plate Calculator, 1-tap Warm-Up Ramp generator, Mid-Workout Smart Exercise Swap, Superset linking, RPE tracking, Keep Screen Awake, and Post-Workout Celebration Recap + Share.
-          - **Progress & Body Analytics**: Per-exercise Est. 1RM Line Charts, 7-day Weekly Sets per Muscle bars, Bodyweight & Measurements Tracker with Goal Weight line, Achievement Badges, and CSV Export.
-          - **Upgraded Wear OS Companion**: Shows Prev & Overload target on wrist, Workout Stats / Next Exercise / Finish controls, synced Rest Timer with haptics, and Standalone 60s/90s/120s Quick Rest Timers.
-          - Preconfigured with your VPS HTTPS (\`https://ironpulse.kashjelly.vip\`), VPS IP, and Proxmox presets."
+          - **Daily Home Coach Dashboard & Daily Gym Motivation Notifications**: Weekly streak ring, Today's Session card, Muscle Recovery Heatmap, readiness check-in, and configurable daily motivation alerts.
+          - **14 Proven Community Workout Programs**: Reddit r/Fitness Metallicadpa PPL, Bro Split, PHUL, Arnold Split, PPLUL, StrongLifts 5x5, GZCLP, Wendler 5/3/1 BBB, Upper/Lower GBR, Dumbbell PPL, r/bodyweightfitness RR, and more.
+          - **Pro Workout Logger & Upgraded Wear OS**: Visual Barbell Plate Calculator, Warm-Up Ramp, Mid-Workout Swap, Supersets, e1RM Charts, Body Tracker, and standalone watch rest timers."

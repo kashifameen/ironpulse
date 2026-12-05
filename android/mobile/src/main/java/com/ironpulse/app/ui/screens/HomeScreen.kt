@@ -86,6 +86,8 @@ fun HomeScreen(
     val history by vm.history.collectAsState()
     val settings by vm.settings.collectAsState()
     val checkIns by vm.checkIns.collectAsState()
+    val fitbit by vm.fitbitSnapshot.collectAsState()
+    val fitbitStatus by vm.fitbitStatus.collectAsState()
 
     val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
     val recoveryMap = remember(history) { vm.muscleRecoveryMap() }
@@ -416,10 +418,97 @@ fun HomeScreen(
             }
         }
 
-        // Coach Insight Card
-        val insightText = remember(history, streaks, existingCheckIn) {
+        // Fitbit Air (via MCP) Recovery & Telemetry Card
+        val fbSnap = fitbit
+        if (fbSnap != null || settings.fitbitMcpEnabled) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${fbSnap?.deviceName ?: settings.fitbitPairedDevice} • MCP LIVE",
+                                color = CyanAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            val rScore = fbSnap?.readinessScore
+                            Text(
+                                text = if (rScore != null) "Recovery Readiness: $rScore / 100" else "Tap Sync to pull Fitbit Air metrics",
+                                color = when {
+                                    rScore == null -> TextPrimary
+                                    rScore >= 78 -> EmeraldPr
+                                    rScore >= 60 -> AmberSecondary
+                                    else -> CoralPrimary
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        OutlinedButton(onClick = { vm.syncFitbitAirNow() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sync", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (fbSnap != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val sl = fbSnap.sleepHours
+                            val hrv = fbSnap.hrvMs
+                            val rhr = fbSnap.restingHeartRate
+                            val st = fbSnap.steps
+                            FitbitMiniStat("Sleep", if (sl != null) "${"%.1f".format(sl)}h" else "—", ElectricBlue)
+                            FitbitMiniStat("HRV", if (hrv != null) "${hrv.toInt()}ms" else "—", EmeraldPr)
+                            FitbitMiniStat("RHR", if (rhr != null) "$rhr bpm" else "—", CoralPrimary)
+                            FitbitMiniStat("Steps", if (st != null) "$st" else "—", CyanAccent)
+                        }
+                        val azm = fbSnap.activeZoneMinutes
+                        val spo2 = fbSnap.spo2Pct
+                        val extras = listOfNotNull(
+                            azm?.let { "AZM: ${it}m" },
+                            spo2?.let { "SpO₂: ${"%.1f".format(it)}%" },
+                            fbSnap.caloriesBurned?.let { "$it kcal" },
+                        ).joinToString(" • ")
+                        if (extras.isNotBlank()) {
+                            Text(extras, color = TextMuted, fontSize = 11.sp)
+                        }
+                    }
+
+                    fitbitStatus?.let { msg ->
+                        Text(msg, color = CyanAccent, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        // Coach Insight Card (Fitbit Air + Training Aware!)
+        val insightText = remember(history, streaks, existingCheckIn, fitbit) {
             val recentPrs = history.take(3).sumOf { it.prCount }
+            val fbReady = fitbit?.readinessScore
+            val fbSleep = fitbit?.sleepHours
+            val fbHrv = fitbit?.hrvMs
             when {
+                fbReady != null && fbReady < 62 ->
+                    "Fitbit Air shows lower recovery ($fbReady/100" +
+                        (fbSleep?.let { ", ${"%.1f".format(it)}h sleep" } ?: "") +
+                        "). Focus on clean technique or drop 10% load today."
+                fbReady != null && fbReady >= 82 ->
+                    "Fitbit Air green-lights a big session ($fbReady/100 readiness" +
+                        (fbHrv?.let { ", HRV ${it.toInt()} ms" } ?: "") +
+                        ")! Great day to chase PRs and hit your overload targets."
                 existingCheckIn != null && existingCheckIn.energy <= 2 ->
                     "Low energy logged today (${existingCheckIn.energy}/5). Keep compound form sharp and trim 1 accessory set if needed — showing up still wins!"
                 recentPrs > 0 ->
@@ -528,5 +617,13 @@ fun HomeScreen(
         }
 
         Spacer(Modifier.height(72.dp))
+    }
+}
+
+@Composable
+private fun FitbitMiniStat(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = color, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+        Text(label, color = TextMuted, fontSize = 10.sp)
     }
 }

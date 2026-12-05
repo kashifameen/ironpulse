@@ -58,8 +58,12 @@ fun SettingsScreen(
     val settings by vm.settings.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
     val syncMessage by vm.syncMessage.collectAsState()
+    val fitbitStatus by vm.fitbitStatus.collectAsState()
+    val fitbitSnapshot by vm.fitbitSnapshot.collectAsState()
 
     var serverUrl by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
+    var fitbitMcpUrl by remember(settings.fitbitMcpUrl) { mutableStateOf(settings.fitbitMcpUrl) }
+    var fitbitMcpToken by remember(settings.fitbitMcpToken) { mutableStateOf(settings.fitbitMcpToken) }
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var password by remember { mutableStateOf("") }
@@ -185,6 +189,96 @@ fun SettingsScreen(
                 OutlinedButton(onClick = { vm.refreshConnectedWatch() }) {
                     Text("Refresh")
                 }
+            }
+        }
+
+        // Fitbit Air via MCP (Google Health Fitbit MCP)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Fitbit Air (via MCP)", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (fitbitSnapshot != null) {
+                                "Synced: ${fitbitSnapshot?.deviceName} • Readiness ${fitbitSnapshot?.readinessScore ?: "—"}/100"
+                            } else "Connect google-health-fitbit-mcp for Sleep, HRV, RHR, Steps & Weight",
+                            color = if (fitbitSnapshot != null) EmeraldPr else TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = settings.fitbitMcpEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(fitbitMcpEnabled = on) } },
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "Docker Sidecar" to "http://fitbit-mcp:3000/mcp",
+                        "VPS MCP" to "http://192.255.232.91:3005/mcp",
+                        "Proxmox MCP" to "http://192.168.1.111:3005/mcp",
+                    ).forEach { (label, url) ->
+                        FilterChip(
+                            selected = fitbitMcpUrl == url,
+                            onClick = {
+                                fitbitMcpUrl = url
+                                vm.updateSettings { it.copy(fitbitMcpUrl = url) }
+                            },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = fitbitMcpUrl,
+                    onValueChange = {
+                        fitbitMcpUrl = it
+                        vm.updateSettings { s -> s.copy(fitbitMcpUrl = it) }
+                    },
+                    label = { Text("Fitbit Air MCP Server URL (/mcp)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = fitbitMcpToken,
+                    onValueChange = {
+                        fitbitMcpToken = it
+                        vm.updateSettings { s -> s.copy(fitbitMcpToken = it) }
+                    },
+                    label = { Text("MCP Bearer Token (optional)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { vm.testFitbitMcpConnection() },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Test MCP") }
+                    Button(
+                        onClick = { vm.syncFitbitAirNow() },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Sync Fitbit Air", fontWeight = FontWeight.Bold) }
+                }
+
+                fitbitStatus?.let {
+                    Text(it, color = CyanAccent, fontSize = 12.sp)
+                }
+
+                Text(
+                    "IronPulse also exposes its own MCP server at ${settings.serverUrl.trimEnd('/')}/mcp for Claude, Cursor & Antigravity.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
             }
         }
 

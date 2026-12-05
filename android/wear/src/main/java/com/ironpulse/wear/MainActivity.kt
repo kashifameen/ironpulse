@@ -301,6 +301,16 @@ private fun WearWorkoutApp(
                     heartRate?.let {
                         Text("♥ $it bpm", color = coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
+                    val fbReady = snapshot.fitbitReadinessScore
+                    val fbRhr = snapshot.fitbitRestingHr
+                    if (fbReady != null) {
+                        Text(
+                            text = "Fitbit Ready $fbReady/100" + (fbRhr?.let { " • RHR $it" } ?: ""),
+                            color = green,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
                 Text(
                     "Start a workout on phone to sync live sets, or use Quick Rest:",
