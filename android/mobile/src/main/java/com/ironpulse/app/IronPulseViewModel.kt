@@ -7,9 +7,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ironpulse.app.data.AchievementBadge
 import com.ironpulse.app.data.CommunityProgramRepository
+import com.ironpulse.app.data.DailyMacroSummary
 import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.LocalStore
+import com.ironpulse.app.data.NutritionEngine
+import com.ironpulse.app.data.OpenFoodFactsClient
 import com.ironpulse.app.data.PlanGenerator
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.data.RecoveryState
@@ -23,11 +26,14 @@ import com.ironpulse.shared.BodyMeasurement
 import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.DailyCheckIn
+import com.ironpulse.shared.DailyMacroTargets
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.LoggedSet
+import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.OverloadRecommendation
 import com.ironpulse.shared.RoutineExercise
+import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.SetType
 import com.ironpulse.shared.WearWorkoutSnapshot
 import com.ironpulse.shared.WorkoutPlan
@@ -71,6 +77,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = ExerciseRepository(app)
     private val programRepo = CommunityProgramRepository(app)
     private val store = LocalStore(app)
+    private val foodClient = OpenFoodFactsClient()
 
     private val bundledExercises: List<Exercise> = repo.loadBundled()
     private val _customExercises = MutableStateFlow(store.loadCustomExercises())
@@ -102,6 +109,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _checkIns = MutableStateFlow(store.loadCheckIns())
     val checkIns: StateFlow<List<DailyCheckIn>> = _checkIns.asStateFlow()
+
+    private val _nutritionLogs = MutableStateFlow(store.loadNutritionLogs())
+    val nutritionLogs: StateFlow<List<NutritionLogEntry>> = _nutritionLogs.asStateFlow()
+
+    private val _recentFoods = MutableStateFlow(store.loadRecentFoods())
+    val recentFoods: StateFlow<List<ScannedFoodProduct>> = _recentFoods.asStateFlow()
 
     private val _workout = MutableStateFlow(ActiveWorkoutState())
     val workout: StateFlow<ActiveWorkoutState> = _workout.asStateFlow()
@@ -200,6 +213,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun completeOnboarding(
         name: String,
         age: Int?,
+        heightCm: Int? = null,
+        gender: String = "male",
         weightUnit: String,
         currentWeight: Double?,
         goalWeight: Double?,
@@ -215,6 +230,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 hasCompletedOnboarding = true,
                 username = name.ifBlank { s.username },
                 userAge = age,
+                userHeightCm = heightCm ?: s.userHeightCm,
+                userGender = gender,
                 weightUnit = weightUnit,
                 startingBodyWeight = currentWeight ?: s.startingBodyWeight,
                 goalBodyWeight = goalWeight ?: s.goalBodyWeight,
@@ -252,6 +269,154 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun resetOnboarding() {
         updateSettings { it.copy(hasCompletedOnboarding = false) }
     }
+
+    // ==================== UNIFIED NUTRITION, BARCODE & MEAL PREP ====================
+
+    fun dailyMacroTargets(): DailyMacroTargets {
+        val isTraining = _workout.value.isActive || todayRoutine() != null
+        return NutritionEngine.calculateTargets(
+            settings = _settings.value,
+            latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
+            isTrainingDay = isTraining,
+        )
+    }
+
+    fun todayDateKey(): String = LocalDate.now().toString()
+
+    fun todayNutritionEntries(): List<NutritionLogEntry> {
+        val key = todayDateKey()
+        return _nutritionLogs.value.filter { it.dateKey == key }
+    }
+
+    fun todayMacroSummary(): DailyMacroSummary =
+        NutritionEngine.summarizeDay(_nutritionLogs.value, todayDateKey())
+
+    fun todayWaterMl(): Int = _settings.value.dailyWaterMlByDate[todayDateKey()] ?: 0
+
+    fun addWaterMl(deltaMl: Int) {
+        val key = todayDateKey()
+        updateSettings { s ->
+            val nextVal = ((s.dailyWaterMlByDate[key] ?: 0) + deltaMl).coerceIn(0, 10000)
+            // Keep last 30 days of hydration keys so settings stays tiny
+            val trimmed = (s.dailyWaterMlByDate + (key to nextVal)).entries
+                .sortedByDescending { it.key }
+                .take(30)
+                .associate { it.key to it.value }
+            s.copy(dailyWaterMlByDate = trimmed)
+        }
+    }
+
+    suspend fun lookupFoodBarcode(barcode: String): Result<ScannedFoodProduct> =
+        foodClient.lookupBarcode(barcode)
+
+    suspend fun searchFoodProducts(query: String): Result<List<ScannedFoodProduct>> =
+        foodClient.searchFoods(query)
+
+    fun logScannedFood(
+        product: ScannedFoodProduct,
+        grams: Double,
+        mealSlot: String,
+        source: String = "barcode",
+    ) {
+        val scaled = NutritionEngine.scaleProductByGrams(product, grams)
+        val entry = NutritionLogEntry(
+            id = UUID.randomUUID().toString(),
+            dateKey = todayDateKey(),
+            mealSlot = mealSlot.lowercase(),
+            name = product.name,
+            brand = product.brand,
+            barcode = product.barcode.ifBlank { null },
+            servings = (grams / product.servingGrams.coerceAtLeast(1.0)),
+            servingLabel = "${grams.toInt()}g",
+            calories = scaled.calories,
+            proteinGrams = scaled.proteinGrams,
+            carbsGrams = scaled.carbsGrams,
+            fatGrams = scaled.fatGrams,
+            source = source,
+            imageUrl = product.imageUrl,
+            loggedAtEpochMs = System.currentTimeMillis(),
+        )
+        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+
+        val nextRecent = (listOf(product) + _recentFoods.value.filterNot {
+            it.barcode == product.barcode && it.name.equals(product.name, ignoreCase = true)
+        }).take(25)
+        _recentFoods.value = nextRecent
+        store.saveRecentFoods(nextRecent)
+    }
+
+    fun logQuickMacros(
+        name: String,
+        calories: Int,
+        protein: Double,
+        carbs: Double,
+        fat: Double,
+        mealSlot: String,
+    ) {
+        val entry = NutritionLogEntry(
+            id = UUID.randomUUID().toString(),
+            dateKey = todayDateKey(),
+            mealSlot = mealSlot.lowercase(),
+            name = name.trim().ifBlank { "Quick Entry" },
+            servingLabel = "1 serving",
+            calories = calories.coerceAtLeast(0),
+            proteinGrams = protein.coerceAtLeast(0.0),
+            carbsGrams = carbs.coerceAtLeast(0.0),
+            fatGrams = fat.coerceAtLeast(0.0),
+            source = "quick_add",
+            loggedAtEpochMs = System.currentTimeMillis(),
+        )
+        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+    }
+
+    fun logRecipeFromCleanCooking(
+        slot: String,
+        recipeId: String?,
+        title: String,
+        scale: Double,
+        calories: Int,
+        protein: Double,
+        carbs: Double,
+        fat: Double,
+        imageUrl: String?,
+    ) {
+        val entry = NutritionLogEntry(
+            id = UUID.randomUUID().toString(),
+            dateKey = todayDateKey(),
+            mealSlot = slot.lowercase().ifBlank { "lunch" },
+            name = title.ifBlank { "Clean Cooking Recipe" },
+            brand = "Clean Cooking (100% Halal)",
+            servings = scale,
+            servingLabel = if (scale == 1.0) "1× serving" else "${ProgressiveOverloadEngine.formatWeight(scale)}× servings",
+            calories = calories.coerceAtLeast(0),
+            proteinGrams = protein.coerceAtLeast(0.0),
+            carbsGrams = carbs.coerceAtLeast(0.0),
+            fatGrams = fat.coerceAtLeast(0.0),
+            source = "recipe",
+            recipeId = recipeId,
+            imageUrl = imageUrl,
+            loggedAtEpochMs = System.currentTimeMillis(),
+        )
+        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+    }
+
+    fun deleteNutritionEntry(entryId: String) {
+        val nextLogs = _nutritionLogs.value.filterNot { it.id == entryId }
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+    }
+
+    fun cleanCookingProfileJson(): String =
+        NutritionEngine.buildCleanCookingProfileJson(
+            settings = _settings.value,
+            latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
+        )
 
     fun toggleFavoriteExercise(exerciseId: String) {
         updateSettings { s ->

@@ -12,16 +12,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,9 +59,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ironpulse.app.ui.components.BarcodeScannerDialog
 import com.ironpulse.app.ui.screens.ExercisesScreen
 import com.ironpulse.app.ui.screens.HistoryScreen
 import com.ironpulse.app.ui.screens.HomeScreen
+import com.ironpulse.app.ui.screens.MealsScreen
 import com.ironpulse.app.ui.screens.OnboardingScreen
 import com.ironpulse.app.ui.screens.PlanScreen
 import com.ironpulse.app.ui.screens.SettingsScreen
@@ -105,7 +113,10 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var planSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var mealsSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showExercisesOverlay by rememberSaveable { mutableStateOf(false) }
+    var scannerRequest by rememberSaveable { mutableStateOf<String?>(null) } // "mode:slot"
 
     // Keep screen awake during active workouts when enabled
     val keepAwake = workout.isActive && settings.keepScreenAwake
@@ -123,9 +134,9 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
 
     val tabs = listOf(
         NavTab("Today", Icons.Default.Home),
-        NavTab("Plans", Icons.Default.CalendarMonth),
         NavTab("Workout", Icons.Default.FitnessCenter),
-        NavTab("Exercises", Icons.Default.Search),
+        NavTab("Meals", Icons.Default.Restaurant),
+        NavTab("Plans", Icons.Default.CalendarMonth),
         NavTab("Progress", Icons.Default.Insights),
     )
 
@@ -145,7 +156,7 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(EmeraldPr.copy(alpha = 0.2f))
                                     .border(1.dp, EmeraldPr, RoundedCornerShape(12.dp))
-                                    .clickable { selectedTab = 2 }
+                                    .clickable { selectedTab = 1 }
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
                                 Text("● LIVE", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
@@ -154,6 +165,12 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { scannerRequest = "0:snacks" }) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Food Barcode", tint = EmeraldPr)
+                    }
+                    IconButton(onClick = { showExercisesOverlay = true }) {
+                        Icon(Icons.Default.Search, contentDescription = "876+ Exercises", tint = TextPrimary)
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings", tint = CyanAccent)
                     }
@@ -186,35 +203,83 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                     vm = vm,
                     onStartRoutine = { routine ->
                         vm.startWorkoutFromRoutine(routine)
-                        selectedTab = 2
+                        selectedTab = 1
                     },
-                    onResumeActiveWorkout = { selectedTab = 2 },
+                    onResumeActiveWorkout = { selectedTab = 1 },
                     onStartQuickWorkout = {
                         vm.startEmptyWorkout()
-                        selectedTab = 2
+                        selectedTab = 1
                     },
                     onOpenDiscoverPrograms = {
                         planSubTab = 1
-                        selectedTab = 1
+                        selectedTab = 3
                     },
+                    onOpenMeals = { sub ->
+                        mealsSubTab = sub
+                        selectedTab = 2
+                    },
+                    onOpenBarcodeScanner = { scannerRequest = "0:snacks" },
                 )
-                1 -> PlanScreen(
+                1 -> WorkoutScreen(vm = vm)
+                2 -> MealsScreen(
+                    vm = vm,
+                    initialSubTab = mealsSubTab,
+                    onOpenScanner = { mode, slot -> scannerRequest = "$mode:$slot" },
+                )
+                3 -> PlanScreen(
                     vm = vm,
                     initialSubTab = planSubTab,
                     onStartRoutine = { routine ->
                         vm.startWorkoutFromRoutine(routine)
-                        selectedTab = 2
+                        selectedTab = 1
                     },
                 )
-                2 -> WorkoutScreen(vm = vm)
-                3 -> ExercisesScreen(vm = vm)
                 4 -> HistoryScreen(
                     vm = vm,
                     onRepeatWorkout = { wk ->
                         vm.repeatCompletedWorkout(wk)
-                        selectedTab = 2
+                        selectedTab = 1
                     },
                 )
+            }
+        }
+    }
+
+    // Instant 1-Tap Barcode Scanner & Food Logger from ANY tab
+    scannerRequest?.let { req ->
+        val parts = req.split(":")
+        val mode = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val slot = parts.getOrNull(1) ?: "snacks"
+        BarcodeScannerDialog(
+            vm = vm,
+            initialMode = mode,
+            defaultMealSlot = slot,
+            onDismiss = { scannerRequest = null },
+        )
+    }
+
+    // 1-Tap 876+ Exercise Library overlay from TopAppBar magnifying glass
+    if (showExercisesOverlay) {
+        Dialog(
+            onDismissRequest = { showExercisesOverlay = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Column(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceDark)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Exercise Library", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { showExercisesOverlay = false }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary)
+                    }
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    ExercisesScreen(vm = vm)
+                }
             }
         }
     }

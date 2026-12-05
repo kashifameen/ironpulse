@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.4.0"
+        versionCode = 7
+        versionName = "3.0.0"
     }
 
     buildTypes {
@@ -53,11 +53,22 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
-    // Coil for animated GIFs & exercise demonstration images
+    // WebKit AssetLoader for embedded Clean Cooking 1,418-recipe Halal Meal Prep engine
+    implementation("androidx.webkit:webkit:1.12.1")
+
+    // CameraX + Google ML Kit On-Device Barcode Scanner for macro tracking
+    val cameraXVersion = "1.4.1"
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    // Coil for animated GIFs, exercise demos & scanned food product photos
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
 
-    // Networking for self-hosted server sync
+    // Networking for self-hosted server sync, Mealie & Open Food Facts API
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Wear OS Data Layer API for companion phone <-> watch sync

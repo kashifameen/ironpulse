@@ -150,10 +150,17 @@ fun PlanScreen(
 
         // Segmented Sub-Tab Row
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("My Plan", "Discover (${communityPrograms.size})", "Build Custom").forEachIndexed { idx, title ->
+            listOf(
+                "My Plan",
+                "Discover (${communityPrograms.size})",
+                "Build Custom",
+                "Exercises (${allExercises.size})",
+            ).forEachIndexed { idx, title ->
                 FilterChip(
                     selected = subTab == idx,
                     onClick = { subTab = idx },
@@ -164,13 +171,18 @@ fun PlanScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            when (subTab) {
-                0 -> {
+        if (subTab == 3) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ExercisesScreen(vm = vm)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                when (subTab) {
+                    0 -> {
                     // Vibrant Plan Motivation Quote Card (tap to shuffle!)
                     Box(
                         modifier = Modifier
@@ -635,6 +647,7 @@ fun PlanScreen(
                 }
             }
             Spacer(Modifier.height(80.dp))
+        }
         }
     }
 

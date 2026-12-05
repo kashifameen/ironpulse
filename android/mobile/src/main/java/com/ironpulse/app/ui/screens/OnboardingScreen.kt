@@ -116,6 +116,8 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
 
     var name by remember { mutableStateOf(settings.username) }
     var ageText by remember { mutableStateOf(settings.userAge?.toString().orEmpty()) }
+    var heightText by remember { mutableStateOf((settings.userHeightCm ?: 176).toString()) }
+    var gender by remember { mutableStateOf(settings.userGender) }
     var weightUnit by remember { mutableStateOf(settings.weightUnit) }
     var weightText by remember {
         mutableStateOf(latestWeight?.let { ProgressiveOverloadEngine.formatWeight(it) }.orEmpty())
@@ -163,7 +165,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (step == 0) "STEP 1 OF 2 • ABOUT YOU" else "STEP 2 OF 2 • YOUR GOALS",
+                    text = if (step == 0) "STEP 1 OF 2 • ABOUT YOU" else "STEP 2 OF 2 • GOALS & FUEL",
                     color = CyanAccent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -194,16 +196,16 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = if (step == 0) "Welcome! Let's build your profile" else "What are we chasing together?",
+                    text = if (step == 0) "Welcome! Let's build your profile" else "Training + Halal Meal Prep, Unified",
                     color = Color.White,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
                     text = if (step == 0) {
-                        "Tell IronPulse your name, age & weight so we can personalize your workouts, progressive overload targets & body tracker."
+                        "Tell IronPulse your name, age, height & weight so we can tailor both your workouts AND your daily Halal calorie & protein targets."
                     } else {
-                        "Pick your primary fitness goal and weekly schedule — IronPulse will tailor your plan & daily coaching."
+                        "Pick your primary fitness goal and weekly schedule — IronPulse automatically builds your workout plan & daily macro targets."
                     },
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 13.sp,
@@ -213,7 +215,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
         }
 
         if (step == 0) {
-            // STEP 1: Name, Age, Weight Unit, Current & Goal Weight
+            // STEP 1: Name, Age, Height, Gender, Weight Unit, Current & Goal Weight
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -233,29 +235,34 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                OutlinedTextField(
-                    value = ageText,
-                    onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
-                    label = { Text("Age (years)") },
-                    placeholder = { Text("e.g. 28") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
+                        label = { Text("Age (yrs)") },
+                        placeholder = { Text("28") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = { txt -> heightText = txt.filter { it.isDigit() }.take(3) },
+                        label = { Text("Height (cm)") },
+                        placeholder = { Text("176") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
 
-                Text("Preferred Weight Unit", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = weightUnit == "kg",
-                        onClick = { weightUnit = "kg" },
-                        label = { Text("Kilograms (kg)", fontWeight = FontWeight.SemiBold) },
-                    )
-                    FilterChip(
-                        selected = weightUnit == "lb",
-                        onClick = { weightUnit = "lb" },
-                        label = { Text("Pounds (lb)", fontWeight = FontWeight.SemiBold) },
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = gender == "male", onClick = { gender = "male" }, label = { Text("Male") })
+                    FilterChip(selected = gender == "female", onClick = { gender = "female" }, label = { Text("Female") })
+                    FilterChip(selected = weightUnit == "kg", onClick = { weightUnit = "kg" }, label = { Text("kg") })
+                    FilterChip(selected = weightUnit == "lb", onClick = { weightUnit = "lb" }, label = { Text("lb") })
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -420,6 +427,40 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                 }
             }
 
+            // Live Calculated Daily Macro Fuel Preview (synced to Clean Cooking & Macro Tracker!)
+            val previewTargets = remember(weightText, heightText, ageText, gender, weightUnit, selectedGoal, daysPerWeek) {
+                com.ironpulse.app.data.NutritionEngine.calculateTargets(
+                    settings = settings.copy(
+                        userAge = ageText.toIntOrNull() ?: 28,
+                        userHeightCm = heightText.toIntOrNull() ?: 176,
+                        userGender = gender,
+                        startingBodyWeight = weightText.toDoubleOrNull() ?: 80.0,
+                        weightUnit = weightUnit,
+                        fitnessGoal = selectedGoal,
+                        weeklyWorkoutGoal = daysPerWeek,
+                    ),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(EmeraldPr.copy(alpha = 0.14f))
+                    .border(1.dp, EmeraldPr.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("🍳 YOUR DAILY NUTRITION TARGET (${previewTargets.goalLabel.uppercase()})", color = EmeraldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "${previewTargets.targetCalories} kcal • ${previewTargets.targetProteinGrams}g Protein • ${previewTargets.targetCarbsGrams}g Carbs • ${previewTargets.targetFatGrams}g Fat",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("Auto-synced with Clean Cooking's 1,418 Halal recipes & Barcode Scanner", color = TextMuted, fontSize = 11.sp)
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -438,6 +479,8 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                         vm.completeOnboarding(
                             name = name.trim(),
                             age = ageText.toIntOrNull()?.takeIf { it in 10..110 },
+                            heightCm = heightText.toIntOrNull()?.takeIf { it in 120..230 },
+                            gender = gender,
                             weightUnit = weightUnit,
                             currentWeight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 },
                             goalWeight = goalWeightText.toDoubleOrNull()?.takeIf { it > 0.0 },

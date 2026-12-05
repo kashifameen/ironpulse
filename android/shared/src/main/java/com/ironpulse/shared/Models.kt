@@ -238,12 +238,69 @@ data class WearCompleteSetCommand(
 )
 
 @Serializable
+data class NutritionLogEntry(
+    val id: String,
+    val dateKey: String, // YYYY-MM-DD
+    val mealSlot: String = "snacks", // breakfast, lunch, dinner, snacks
+    val name: String,
+    val brand: String = "",
+    val barcode: String? = null,
+    val servings: Double = 1.0,
+    val servingLabel: String = "1 serving",
+    val calories: Int = 0,
+    val proteinGrams: Double = 0.0,
+    val carbsGrams: Double = 0.0,
+    val fatGrams: Double = 0.0,
+    val source: String = "manual", // barcode, recipe, search, quick_add, manual
+    val recipeId: String? = null,
+    val imageUrl: String? = null,
+    val loggedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class ScannedFoodProduct(
+    val barcode: String,
+    val name: String,
+    val brand: String = "",
+    val imageUrl: String? = null,
+    val servingSizeLabel: String = "100g",
+    val servingGrams: Double = 100.0,
+    val caloriesPer100g: Double = 0.0,
+    val proteinPer100g: Double = 0.0,
+    val carbsPer100g: Double = 0.0,
+    val fatPer100g: Double = 0.0,
+    val nutriScore: String? = null,
+    val halalBadge: String? = null,
+    val halalWarning: String? = null,
+)
+
+@Serializable
+data class DailyMacroTargets(
+    val bmr: Int,
+    val tdee: Int,
+    val targetCalories: Int,
+    val targetProteinGrams: Int,
+    val targetCarbsGrams: Int,
+    val targetFatGrams: Int,
+    val waterTargetMl: Int,
+    val goalLabel: String,
+    val isTrainingDayBoost: Boolean = false,
+)
+
+@Serializable
 data class AppSettings(
     val hasCompletedOnboarding: Boolean = false,
     val userAge: Int? = null,
+    val userHeightCm: Int? = null,
+    val userGender: String = "male", // male, female
+    val activityLevel: Double = 1.55,
     val startingBodyWeight: Double? = null,
     val fitnessGoal: String = "muscle_building",
     val experienceLevel: String = "intermediate",
+    val customCalorieTarget: Int? = null,
+    val customProteinTarget: Int? = null,
+    val waterGoalMl: Int = 3000,
+    val dailyWaterMlByDate: Map<String, Int> = emptyMap(),
     val serverUrl: String = "https://ironpulse.kashjelly.vip",
     val authToken: String = "",
     val userEmail: String = "",

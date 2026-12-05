@@ -72,6 +72,7 @@ fun SettingsScreen(
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var ageText by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
+    var heightText by remember(settings.userHeightCm) { mutableStateOf(settings.userHeightCm?.toString().orEmpty()) }
     var password by remember { mutableStateOf("") }
     var goalWeightText by remember(settings.goalBodyWeight) {
         mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
@@ -98,7 +99,7 @@ fun SettingsScreen(
             }
         }
 
-        // Athlete Profile Card (Name, Age, Goal, Experience & Re-run Setup)
+        // Athlete Profile Card (Name, Age, Height, Goal & Re-run Setup)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
@@ -107,18 +108,18 @@ fun SettingsScreen(
                 .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Athlete Profile", color = CyanAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("Athlete Profile & Macro Baseline", color = CyanAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = {
+                        username = it
+                        vm.updateSettings { s -> s.copy(username = it) }
+                    },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = {
-                            username = it
-                            vm.updateSettings { s -> s.copy(username = it) }
-                        },
-                        label = { Text("Name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.4f),
-                    )
                     OutlinedTextField(
                         value = ageText,
                         onValueChange = { txt ->
@@ -129,7 +130,19 @@ fun SettingsScreen(
                         label = { Text("Age") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(0.7f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { it.isDigit() }.take(3)
+                            heightText = clean
+                            vm.updateSettings { s -> s.copy(userHeightCm = clean.toIntOrNull()) }
+                        },
+                        label = { Text("Height (cm)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 

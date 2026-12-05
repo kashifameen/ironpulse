@@ -8,6 +8,8 @@ import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.FitbitAirSnapshot
+import com.ironpulse.shared.NutritionLogEntry
+import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.WorkoutPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,6 +109,28 @@ class LocalStore(private val context: Context) {
 
     fun saveCheckIns(checkIns: List<DailyCheckIn>) {
         file("daily_checkins.json").writeText(json.encodeToString(checkIns))
+    }
+
+    fun loadNutritionLogs(): List<NutritionLogEntry> {
+        val f = file("nutrition_logs.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<NutritionLogEntry>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveNutritionLogs(entries: List<NutritionLogEntry>) {
+        file("nutrition_logs.json").writeText(json.encodeToString(entries))
+    }
+
+    fun loadRecentFoods(): List<ScannedFoodProduct> {
+        val f = file("recent_foods.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveRecentFoods(items: List<ScannedFoodProduct>) {
+        file("recent_foods.json").writeText(json.encodeToString(items))
     }
 
     fun best1RmByExercise(history: List<CompletedWorkout>): Map<String, Double> {

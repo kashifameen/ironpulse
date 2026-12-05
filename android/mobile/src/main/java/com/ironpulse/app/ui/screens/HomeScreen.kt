@@ -25,7 +25,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +74,7 @@ import com.ironpulse.app.ui.theme.HeroBlueGradient
 import com.ironpulse.app.ui.theme.MagentaAccent
 import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.QuotePurpleGradient
+import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TealBright
@@ -89,6 +92,8 @@ fun HomeScreen(
     onResumeActiveWorkout: () -> Unit,
     onStartQuickWorkout: () -> Unit,
     onOpenDiscoverPrograms: () -> Unit,
+    onOpenMeals: (Int) -> Unit = {},
+    onOpenBarcodeScanner: () -> Unit = {},
 ) {
     val activePlan by vm.activePlan.collectAsState()
     val workout by vm.workout.collectAsState()
@@ -97,7 +102,13 @@ fun HomeScreen(
     val checkIns by vm.checkIns.collectAsState()
     val fitbit by vm.fitbitSnapshot.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
+    val nutritionLogs by vm.nutritionLogs.collectAsState()
+    val measurements by vm.measurements.collectAsState()
     var inspectExercise by remember { mutableStateOf<Exercise?>(null) }
+
+    val macroTargets = remember(settings, measurements, workout.isActive, activePlan) { vm.dailyMacroTargets() }
+    val todayMacros = remember(nutritionLogs) { vm.todayMacroSummary() }
+    val todayWater = remember(settings.dailyWaterMlByDate) { vm.todayWaterMl() }
 
     val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
     val recoveryMap = remember(history) { vm.muscleRecoveryMap() }
@@ -416,6 +427,103 @@ fun HomeScreen(
                         Icon(Icons.Default.Explore, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("Explore Proven Programs")
+                    }
+                }
+            }
+        }
+
+        // Daily Nutrition & Halal Meal Prep Fuel Card
+        val calPct = (todayMacros.calories.toFloat() / macroTargets.targetCalories.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        val proPct = (todayMacros.proteinGrams.toFloat() / macroTargets.targetProteinGrams.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, SunsetOrange.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                .clickable { onOpenMeals(0) },
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(SunsetOrange),
+                )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DAILY FUEL • ${macroTargets.goalLabel.uppercase()}",
+                                color = SunsetOrange,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = "${todayMacros.calories} / ${macroTargets.targetCalories} kcal",
+                                color = TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        Text(
+                            text = "💧 ${todayWater}ml",
+                            color = CyanAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Calories", color = TextMuted, fontSize = 10.sp)
+                            LinearProgressIndicator(
+                                progress = { calPct },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = SunsetOrange,
+                                trackColor = SurfaceElevated,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                "Protein ${todayMacros.proteinGrams.toInt()}g / ${macroTargets.targetProteinGrams}g",
+                                color = EmeraldPr,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            LinearProgressIndicator(
+                                progress = { proPct },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = EmeraldPr,
+                                trackColor = SurfaceElevated,
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenBarcodeScanner,
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Scan Barcode", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenMeals(1) },
+                            modifier = Modifier.weight(1.1f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.Restaurant, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("1,418 Recipes", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
