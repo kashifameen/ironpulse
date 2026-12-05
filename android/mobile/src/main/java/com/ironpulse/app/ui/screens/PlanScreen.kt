@@ -2,6 +2,7 @@ package com.ironpulse.app.ui.screens
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,8 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,11 +29,13 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -53,24 +54,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.MotivationLibrary
+import com.ironpulse.app.ui.components.SwapExerciseDialog
 import com.ironpulse.app.ui.theme.AmberSecondary
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CoralPrimary
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.GoldPr
+import com.ironpulse.app.ui.theme.HeroBlueGradient
+import com.ironpulse.app.ui.theme.MagentaAccent
 import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.QuotePurpleGradient
+import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.app.ui.theme.goalAccentColor
+import com.ironpulse.app.ui.theme.muscleAccentColor
 import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.WorkoutRoutine
@@ -81,6 +94,13 @@ private data class PlanSwapTarget(
     val exerciseId: String,
     val exerciseName: String,
 )
+
+private sealed class PlanInspectMode {
+    abstract val exercise: Exercise
+    data class ReadOnly(override val exercise: Exercise) : PlanInspectMode()
+    data class RoutineItem(override val exercise: Exercise, val target: PlanSwapTarget) : PlanInspectMode()
+    data class SwapCandidate(override val exercise: Exercise, val target: PlanSwapTarget) : PlanInspectMode()
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,18 +114,18 @@ fun PlanScreen(
     val communityPrograms by vm.communityPrograms.collectAsState()
     val settings by vm.settings.collectAsState()
     val allExercises by vm.allExercises.collectAsState()
-    val exerciseById = remember(allExercises) { allExercises.associateBy { it.id } }
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0=My Plan, 1=Discover, 2=Custom Builder
     var editingRoutineId by remember { mutableStateOf<String?>(null) }
     var addingExerciseForRoutineId by remember { mutableStateOf<String?>(null) }
-    var inspectExercise by remember { mutableStateOf<Pair<Exercise, PlanSwapTarget?>?>(null) }
+    var inspectMode by remember { mutableStateOf<PlanInspectMode?>(null) }
     var swapTarget by remember { mutableStateOf<PlanSwapTarget?>(null) }
-    var browseAllSwapTarget by remember { mutableStateOf<PlanSwapTarget?>(null) }
     var previewProgram by remember { mutableStateOf<CommunityProgram?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var importStatus by remember { mutableStateOf<String?>(null) }
+    var quoteOffset by remember { mutableIntStateOf(0) }
+    val (planQuote, planQuoteAuthor) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset + 3) }
 
     // Discover filters
     var discoverFilter by remember { mutableStateOf("all") }
@@ -151,28 +171,67 @@ fun PlanScreen(
         ) {
             when (subTab) {
                 0 -> {
+                    // Vibrant Plan Motivation Quote Card (tap to shuffle!)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(QuotePurpleGradient)
+                            .border(1.dp, MagentaAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .clickable { quoteOffset++ }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("⚡ TRAINING MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "\"$planQuote\"",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 18.sp,
+                                )
+                                Text("— $planQuoteAuthor", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                            }
+                            Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
                     // MY ACTIVE PLAN
                     activePlan?.let { plan ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(HeroBlueGradient)
+                                .border(1.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                .padding(14.dp),
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(plan.name, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("ACTIVE TRAINING PLAN", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(plan.name, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
                                     "Source: ${plan.source} • ${plan.daysPerWeek} days/week (${plan.trainingDays.joinToString(", ")})",
-                                    color = CyanAccent,
+                                    color = Color.White.copy(alpha = 0.85f),
                                     fontSize = 12.sp,
                                 )
                                 if (plan.progressionNote.isNotBlank()) {
                                     Text(
                                         "Progression: ${plan.progressionNote}",
-                                        color = TextMuted,
+                                        color = Color.White.copy(alpha = 0.72f),
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp,
                                     )
                                 }
+                                Spacer(Modifier.height(2.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
                                         val json = vm.exportActivePlanJson() ?: return@OutlinedButton
@@ -183,14 +242,14 @@ fun PlanScreen(
                                         }
                                         context.startActivity(Intent.createChooser(share, "Share Plan JSON"))
                                     }) {
-                                        Icon(Icons.Default.Share, contentDescription = null)
+                                        Icon(Icons.Default.Share, contentDescription = null, tint = Color.White)
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Export", fontSize = 12.sp)
+                                        Text("Export", fontSize = 12.sp, color = Color.White)
                                     }
                                     OutlinedButton(onClick = { showImportDialog = true }) {
-                                        Icon(Icons.Default.Upload, contentDescription = null)
+                                        Icon(Icons.Default.Upload, contentDescription = null, tint = Color.White)
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Import JSON", fontSize = 12.sp)
+                                        Text("Import JSON", fontSize = 12.sp, color = Color.White)
                                     }
                                 }
                             }
@@ -200,115 +259,152 @@ fun PlanScreen(
 
                         plan.routines.forEach { routine ->
                             val isEditing = editingRoutineId == routine.id
+                            val firstExMuscle = routine.exercises.firstOrNull()?.let {
+                                vm.resolveExercise(it.exerciseId, it.exerciseName).primaryMuscles.firstOrNull()
+                            }
+                            val routineAccent = muscleAccentColor(routine.targetMuscles.firstOrNull() ?: firstExMuscle)
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 12.dp),
+                                    .padding(bottom = 12.dp)
+                                    .border(1.dp, routineAccent.copy(alpha = 0.4f), RoundedCornerShape(16.dp)),
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(routine.dayOfWeek, color = ElectricBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            Text(routine.name, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            TextButton(onClick = {
-                                                editingRoutineId = if (isEditing) null else routine.id
-                                            }) {
-                                                Text(if (isEditing) "Done" else "Edit", fontSize = 12.sp)
-                                            }
-                                            Button(
-                                                onClick = { onStartRoutine(routine) },
-                                                shape = RoundedCornerShape(10.dp),
-                                            ) {
-                                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                                Text("Start")
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        "Tap any exercise to view form & muscle guide, or tap ⇄ to swap",
-                                        color = TextMuted,
-                                        fontSize = 11.sp,
+                                Column {
+                                    // Vibrant top accent bar per routine day
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .background(routineAccent),
                                     )
-                                    Spacer(Modifier.height(4.dp))
-                                    routine.exercises.forEachIndexed { idx, item ->
-                                        val target = PlanSwapTarget(routine.id, idx, item.exerciseId, item.exerciseName)
+                                    Column(modifier = Modifier.padding(14.dp)) {
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 3.dp)
-                                                .background(SurfaceElevated, RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    val exObj = exerciseById[item.exerciseId] ?: Exercise(
-                                                        id = item.exerciseId,
-                                                        name = item.exerciseName,
-                                                    )
-                                                    inspectExercise = exObj to target
-                                                }
-                                                .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = item.exerciseName,
-                                                    color = TextPrimary,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                )
-                                                Text(
-                                                    text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s rest",
-                                                    color = EmeraldPr,
-                                                    fontSize = 11.sp,
-                                                )
+                                                Text(routine.dayOfWeek, color = routineAccent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                                Text(routine.name, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                IconButton(
-                                                    onClick = { swapTarget = target },
-                                                    modifier = Modifier.size(34.dp),
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.SwapHoriz,
-                                                        contentDescription = "Swap exercise",
-                                                        tint = CyanAccent,
-                                                        modifier = Modifier.size(19.dp),
-                                                    )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                TextButton(onClick = {
+                                                    editingRoutineId = if (isEditing) null else routine.id
+                                                }) {
+                                                    Text(if (isEditing) "Done" else "Edit", fontSize = 12.sp, color = CyanAccent)
                                                 }
-                                                if (isEditing) {
+                                                Button(
+                                                    onClick = { onStartRoutine(routine) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ) {
+                                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black)
+                                                    Text("Start", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Tap any exercise or ⓘ for How-To form guide • Tap ⇄ to swap",
+                                            color = TextMuted,
+                                            fontSize = 11.sp,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        routine.exercises.forEachIndexed { idx, item ->
+                                            val target = PlanSwapTarget(routine.id, idx, item.exerciseId, item.exerciseName)
+                                            val resolvedEx = remember(item.exerciseId, item.exerciseName, allExercises) {
+                                                vm.resolveExercise(item.exerciseId, item.exerciseName)
+                                            }
+                                            val itemAccent = muscleAccentColor(resolvedEx.primaryMuscles.firstOrNull())
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 3.dp)
+                                                    .background(SurfaceElevated, RoundedCornerShape(10.dp))
+                                                    .border(1.dp, itemAccent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target)
+                                                    }
+                                                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.exerciseName,
+                                                        color = TextPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        val mLabel = resolvedEx.primaryMuscles.firstOrNull()?.replaceFirstChar { it.uppercase() }
+                                                        if (mLabel != null) {
+                                                            Text(mLabel, color = itemAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                            Text("•", color = TextMuted, fontSize = 10.sp)
+                                                        }
+                                                        Text(
+                                                            text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s rest",
+                                                            color = EmeraldPr,
+                                                            fontSize = 11.sp,
+                                                        )
+                                                    }
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
                                                     IconButton(
-                                                        onClick = { vm.removeExerciseFromRoutine(routine.id, idx) },
+                                                        onClick = { inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target) },
+                                                        modifier = Modifier.size(32.dp),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Info,
+                                                            contentDescription = "How to do",
+                                                            tint = CyanAccent,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { swapTarget = target },
                                                         modifier = Modifier.size(34.dp),
                                                     ) {
                                                         Icon(
-                                                            Icons.Default.Delete,
-                                                            contentDescription = "Remove",
-                                                            tint = CoralPrimary,
-                                                            modifier = Modifier.size(18.dp),
+                                                            Icons.Default.SwapHoriz,
+                                                            contentDescription = "Swap exercise",
+                                                            tint = SunsetOrange,
+                                                            modifier = Modifier.size(19.dp),
                                                         )
+                                                    }
+                                                    if (isEditing) {
+                                                        IconButton(
+                                                            onClick = { vm.removeExerciseFromRoutine(routine.id, idx) },
+                                                            modifier = Modifier.size(34.dp),
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.Delete,
+                                                                contentDescription = "Remove",
+                                                                tint = CoralPrimary,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    if (isEditing) {
-                                        Spacer(Modifier.height(6.dp))
-                                        OutlinedButton(
-                                            onClick = { addingExerciseForRoutineId = routine.id },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Icon(Icons.Default.Add, contentDescription = null)
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Add Exercise to ${routine.name}")
+                                        if (isEditing) {
+                                            Spacer(Modifier.height(6.dp))
+                                            OutlinedButton(
+                                                onClick = { addingExerciseForRoutineId = routine.id },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Icon(Icons.Default.Add, contentDescription = null)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Add Exercise to ${routine.name}")
+                                            }
                                         }
                                     }
                                 }
@@ -331,9 +427,9 @@ fun PlanScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         TextButton(onClick = { vm.refreshRemotePrograms() }) {
-                            Icon(Icons.Default.CloudDownload, contentDescription = null)
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = CyanAccent)
                             Spacer(Modifier.width(4.dp))
-                            Text("Sync Server")
+                            Text("Sync Server", color = CyanAccent)
                         }
                     }
 
@@ -372,46 +468,63 @@ fun PlanScreen(
                     }
 
                     filteredPrograms.forEach { prog ->
+                        val goalAccent = goalAccentColor(prog.goal)
                         Card(
                             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp)
+                                .border(1.dp, goalAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                                 .clickable { previewProgram = prog },
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        prog.source.uppercase(),
-                                        color = PurpleAccent,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        "${prog.daysPerWeek} days/wk • ${prog.difficulty}",
-                                        color = EmeraldPr,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Text(prog.name, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text("By ${prog.author} • ${prog.equipment}", color = CyanAccent, fontSize = 12.sp)
-                                Text(prog.description, color = TextMuted, fontSize = 13.sp, lineHeight = 18.sp)
-                                Spacer(Modifier.height(2.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                ) {
-                                    Button(
-                                        onClick = { previewProgram = prog },
-                                        shape = RoundedCornerShape(10.dp),
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .background(goalAccent),
+                                )
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("Preview & Adopt")
+                                        Box(
+                                            modifier = Modifier
+                                                .background(goalAccent.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                prog.source.uppercase(),
+                                                color = goalAccent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                            )
+                                        }
+                                        Text(
+                                            "${prog.daysPerWeek} days/wk • ${prog.difficulty}",
+                                            color = EmeraldPr,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Text(prog.name, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text("By ${prog.author} • ${prog.equipment}", color = CyanAccent, fontSize = 12.sp)
+                                    Text(prog.description, color = TextMuted, fontSize = 13.sp, lineHeight = 18.sp)
+                                    Spacer(Modifier.height(2.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        Button(
+                                            onClick = { previewProgram = prog },
+                                            colors = ButtonDefaults.buttonColors(containerColor = goalAccent),
+                                            shape = RoundedCornerShape(10.dp),
+                                        ) {
+                                            Text("Preview & Adopt", color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
@@ -614,11 +727,8 @@ fun PlanScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            val exObj = exerciseById[ex.exerciseId] ?: Exercise(
-                                                id = ex.exerciseId,
-                                                name = ex.exerciseName,
-                                            )
-                                            inspectExercise = exObj to null
+                                            val exObj = vm.resolveExercise(ex.exerciseId, ex.exerciseName)
+                                            inspectMode = PlanInspectMode.ReadOnly(exObj)
                                         }
                                         .padding(vertical = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -638,10 +748,11 @@ fun PlanScreen(
                         previewProgram = null
                         subTab = 0
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("Adopt Program as My Active Plan", fontWeight = FontWeight.Bold)
+                    Text("Adopt Program as My Active Plan", color = Color.Black, fontWeight = FontWeight.ExtraBold)
                 }
                 Spacer(Modifier.height(24.dp))
             }
@@ -664,89 +775,27 @@ fun PlanScreen(
         }
     }
 
-    // Smart Swap Exercise Dialog (same-muscle recommendations + Browse All 876+ Exercises)
+    // Rock-Solid Full-Screen Swap Exercise Dialog!
     swapTarget?.let { target ->
-        val alternatives = remember(target.exerciseId, allExercises) { vm.alternativesFor(target.exerciseId) }
-        AlertDialog(
-            onDismissRequest = { swapTarget = null },
-            title = {
-                Column {
-                    Text("Swap Exercise", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(target.exerciseName, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                }
+        val alternatives = remember(target.exerciseId, target.exerciseName, allExercises) {
+            vm.alternativesFor(target.exerciseId, target.exerciseName)
+        }
+        SwapExerciseDialog(
+            currentExerciseName = target.exerciseName,
+            alternatives = alternatives,
+            allExercises = allExercises,
+            onInspect = { alt -> inspectMode = PlanInspectMode.SwapCandidate(alt, target) },
+            onSelectSwap = { replacement ->
+                vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, replacement)
+                swapTarget = null
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Same-muscle alternatives (tap to swap, ⓘ for form):", color = TextMuted, fontSize = 12.sp)
-                    LazyColumn(
-                        modifier = Modifier.height(300.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(alternatives, key = { it.id }) { alt ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(SurfaceElevated, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, alt)
-                                        swapTarget = null
-                                    }
-                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(alt.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text(
-                                        "${alt.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight"} • ${alt.primaryMuscles.joinToString(", ")}",
-                                        color = TextMuted,
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { inspectExercise = alt to null },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(Icons.Default.Info, contentDescription = "How to do", tint = ElectricBlue, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            browseAllSwapTarget = target
-                            swapTarget = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Browse All ${allExercises.size} Exercises")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { swapTarget = null }) { Text("Cancel") }
-            },
+            onDismiss = { swapTarget = null },
         )
     }
 
-    // Full Library Picker when user chooses "Browse All Exercises" for a swap
-    browseAllSwapTarget?.let { target ->
-        Dialog(
-            onDismissRequest = { browseAllSwapTarget = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            ExercisesScreen(
-                vm = vm,
-                onAddToWorkout = { ex ->
-                    vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, ex)
-                    browseAllSwapTarget = null
-                },
-            )
-        }
-    }
-
     // Exercise Detail / How-To-Perform Dialog (with optional 1-tap Swap button)
-    inspectExercise?.let { (ex, targetForSwap) ->
+    inspectMode?.let { mode ->
+        val ex = mode.exercise
         ExerciseDetailDialog(
             exercise = ex,
             recommendation = vm.recommendationFor(ex.id),
@@ -754,13 +803,27 @@ fun PlanScreen(
             serverUrl = settings.serverUrl,
             isFavorite = ex.id in settings.favoriteExerciseIds,
             onToggleFavorite = { vm.toggleFavoriteExercise(ex.id) },
-            canAddToActiveWorkout = targetForSwap != null,
-            actionButtonLabel = "Swap This Exercise",
-            onAddToWorkout = {
-                inspectExercise = null
-                if (targetForSwap != null) swapTarget = targetForSwap
+            canAddToActiveWorkout = mode !is PlanInspectMode.ReadOnly,
+            actionButtonLabel = when (mode) {
+                is PlanInspectMode.RoutineItem -> "Swap This Exercise"
+                is PlanInspectMode.SwapCandidate -> "Swap to This Exercise"
+                is PlanInspectMode.ReadOnly -> ""
             },
-            onDismiss = { inspectExercise = null },
+            onAddToWorkout = {
+                when (mode) {
+                    is PlanInspectMode.RoutineItem -> {
+                        inspectMode = null
+                        swapTarget = mode.target
+                    }
+                    is PlanInspectMode.SwapCandidate -> {
+                        vm.swapExerciseInRoutine(mode.target.routineId, mode.target.exerciseIndex, mode.exercise)
+                        inspectMode = null
+                        swapTarget = null
+                    }
+                    is PlanInspectMode.ReadOnly -> Unit
+                }
+            },
+            onDismiss = { inspectMode = null },
         )
     }
 

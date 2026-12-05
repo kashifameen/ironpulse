@@ -657,10 +657,11 @@ private fun StatCard(label: String, value: String, accent: Color, modifier: Modi
     Column(
         modifier = modifier
             .background(SurfaceElevated, RoundedCornerShape(12.dp))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .padding(10.dp),
     ) {
-        Text(label, color = TextMuted, fontSize = 10.sp)
+        Text(label.uppercase(), color = accent.copy(alpha = 0.85f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(3.dp))
-        Text(value, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
     }
 }

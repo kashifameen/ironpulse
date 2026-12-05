@@ -187,15 +187,16 @@ fun ExercisesScreen(
         ) {
             items(results.take(200), key = { it.id }) { ex ->
                 val isFav = ex.id in settings.favoriteExerciseIds
+                val accent = com.ironpulse.app.ui.theme.muscleAccentColor(ex.primaryMuscles.firstOrNull())
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { detailExercise = ex },
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -204,18 +205,25 @@ fun ExercisesScreen(
                                 text = ex.name + if (ex.isCustom) " (Custom)" else "",
                                 color = TextPrimary,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                             )
-                            Spacer(Modifier.height(3.dp))
-                            val muscles = ex.primaryMuscles.joinToString(", ") {
-                                it.replaceFirstChar { c -> c.uppercase() }
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val firstMuscle = ex.primaryMuscles.firstOrNull()?.replaceFirstChar { it.uppercase() } ?: "General"
+                                Box(
+                                    modifier = Modifier
+                                        .background(accent.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                ) {
+                                    Text(firstMuscle, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                val eqLabel = ex.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight"
+                                Text(
+                                    text = "$eqLabel • ${ex.category.replaceFirstChar { it.uppercase() }}",
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                )
                             }
-                            val eqLabel = ex.equipment?.replaceFirstChar { it.uppercase() } ?: "Bodyweight"
-                            Text(
-                                text = "$muscles • $eqLabel • ${ex.category.replaceFirstChar { it.uppercase() }}",
-                                color = TextMuted,
-                                fontSize = 12.sp,
-                            )
                         }
                         IconButton(onClick = { vm.toggleFavoriteExercise(ex.id) }) {
                             Icon(
@@ -309,6 +317,7 @@ fun ExerciseDetailDialog(
                 }
             }
 
+            val muscleAccent = com.ironpulse.app.ui.theme.muscleAccentColor(exercise.primaryMuscles.firstOrNull())
             Spacer(Modifier.height(10.dp))
             ExerciseMediaPlayer(exercise = exercise, serverUrl = serverUrl)
 
@@ -317,20 +326,20 @@ fun ExerciseDetailDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                InfoPill("Equipment", exercise.equipment ?: "Body Only")
-                InfoPill("Level", exercise.level ?: "All")
-                InfoPill("Mechanic", exercise.mechanic ?: "General")
+                InfoPill("Muscle", exercise.primaryMuscles.firstOrNull() ?: "Full Body", muscleAccent)
+                InfoPill("Equipment", exercise.equipment ?: "Body Only", com.ironpulse.app.ui.theme.CyanAccent)
+                InfoPill("Level", exercise.level ?: "All", com.ironpulse.app.ui.theme.PurpleAccent)
             }
 
             // Personal Strength Stats & Next Target
             Spacer(Modifier.height(12.dp))
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("YOUR STRENGTH RECORD & NEXT TARGET", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("YOUR STRENGTH RECORD & NEXT TARGET", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                     if (recommendation.hasHistory) {
                         Text(
                             "Last: ${recommendation.lastSetSummary} • Best e1RM: ${ProgressiveOverloadEngine.formatWeight(recommendation.bestEstimated1Rm)} $weightUnit",
@@ -342,6 +351,7 @@ fun ExerciseDetailDialog(
                             "Next Target (${recommendation.badge}): ${ProgressiveOverloadEngine.formatWeight(recommendation.recommendedWeight)} $weightUnit × ${recommendation.recommendedReps} reps",
                             color = AmberSecondary,
                             fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     } else {
                         Text("Not logged yet — log this exercise in a workout to unlock auto-progression!", color = TextMuted, fontSize = 12.sp)
@@ -350,7 +360,7 @@ fun ExerciseDetailDialog(
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("Target Muscles", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("Target Muscles", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             MuscleDiagram(
                 primaryMuscles = exercise.primaryMuscles,
@@ -358,7 +368,7 @@ fun ExerciseDetailDialog(
             )
 
             Spacer(Modifier.height(14.dp))
-            Text("How to Perform", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("How to Perform", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             if (exercise.instructions.isEmpty()) {
                 Text("Perform with controlled form and full range of motion.", color = TextMuted, fontSize = 13.sp)
@@ -371,7 +381,7 @@ fun ExerciseDetailDialog(
                             .background(SurfaceDark, RoundedCornerShape(10.dp))
                             .padding(12.dp),
                     ) {
-                        Text("${idx + 1}. ", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("${idx + 1}. ", color = muscleAccent, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                         Text(step, color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
                     }
                 }
@@ -381,10 +391,22 @@ fun ExerciseDetailDialog(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = onAddToWorkout,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = if (actionButtonLabel.contains("Swap", ignoreCase = true)) {
+                            com.ironpulse.app.ui.theme.SunsetOrange
+                        } else {
+                            EmeraldPr
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(actionButtonLabel, fontWeight = FontWeight.Bold)
+                    Text(
+                        actionButtonLabel,
+                        color = androidx.compose.ui.graphics.Color.Black,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                    )
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -467,19 +489,19 @@ private fun CreateCustomExerciseDialog(
 }
 
 @Composable
-private fun InfoPill(label: String, value: String) {
+private fun InfoPill(label: String, value: String, accent: androidx.compose.ui.graphics.Color = ElectricBlue) {
     Box(
         modifier = Modifier
-            .background(SurfaceElevated, RoundedCornerShape(10.dp))
+            .background(accent.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Column {
-            Text(label, color = TextMuted, fontSize = 10.sp)
+            Text(label.uppercase(), color = accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
             Text(
                 value.replaceFirstChar { it.uppercase() },
                 color = TextPrimary,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }

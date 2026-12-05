@@ -47,7 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +65,19 @@ import com.ironpulse.app.ui.theme.CoralPrimary
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.FireStreakGradient
+import com.ironpulse.app.ui.theme.FitbitGradient
+import com.ironpulse.app.ui.theme.GoldPr
+import com.ironpulse.app.ui.theme.HeroBlueGradient
+import com.ironpulse.app.ui.theme.MagentaAccent
 import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.QuotePurpleGradient
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
+import com.ironpulse.app.ui.theme.TealBright
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.app.ui.theme.muscleAccentColor
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.WorkoutRoutine
 import java.time.LocalTime
@@ -89,8 +97,6 @@ fun HomeScreen(
     val checkIns by vm.checkIns.collectAsState()
     val fitbit by vm.fitbitSnapshot.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
-    val allExercises by vm.allExercises.collectAsState()
-    val exerciseById = remember(allExercises) { allExercises.associateBy { it.id } }
     var inspectExercise by remember { mutableStateOf<Exercise?>(null) }
 
     val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
@@ -152,14 +158,13 @@ fun HomeScreen(
             }
             Row(
                 modifier = Modifier
-                    .background(AmberSecondary.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
-                    .border(1.dp, AmberSecondary.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .background(FireStreakGradient, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("${streaks.weekStreak}w", color = AmberSecondary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                Text("${streaks.weekStreak}w", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
             }
         }
 
@@ -203,7 +208,9 @@ fun HomeScreen(
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -214,7 +221,7 @@ fun HomeScreen(
                     Text("This Week's Consistency", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(
                         "${streaks.currentWeekCount} / ${streaks.weeklyGoal} workouts",
-                        color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else ElectricBlue,
+                        color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else CyanAccent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                     )
@@ -222,8 +229,8 @@ fun HomeScreen(
 
                 LinearProgressIndicator(
                     progress = { (streaks.currentWeekCount.toFloat() / streaks.weeklyGoal.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(7.dp),
-                    color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else ElectricBlue,
+                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                    color = if (streaks.currentWeekCount >= streaks.weeklyGoal) EmeraldPr else CyanAccent,
                     trackColor = SurfaceElevated,
                 )
 
@@ -242,7 +249,7 @@ fun HomeScreen(
                                     .background(
                                         when {
                                             done -> EmeraldPr
-                                            isToday -> ElectricBlue.copy(alpha = 0.25f)
+                                            isToday -> CyanAccent.copy(alpha = 0.25f)
                                             isScheduled -> SurfaceElevated
                                             else -> BgDark
                                         },
@@ -252,7 +259,7 @@ fun HomeScreen(
                                         width = if (isToday) 2.dp else 1.dp,
                                         color = when {
                                             done -> EmeraldPr
-                                            isToday -> ElectricBlue
+                                            isToday -> CyanAccent
                                             isScheduled -> BorderSubtle
                                             else -> Color.Transparent
                                         },
@@ -265,7 +272,7 @@ fun HomeScreen(
                                 } else {
                                     Text(
                                         text = day.take(1),
-                                        color = if (isToday) ElectricBlue else if (isScheduled) TextPrimary else TextMuted,
+                                        color = if (isToday) CyanAccent else if (isScheduled) TextPrimary else TextMuted,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -274,7 +281,7 @@ fun HomeScreen(
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = day,
-                                color = if (isToday) ElectricBlue else TextMuted,
+                                color = if (isToday) CyanAccent else TextMuted,
                                 fontSize = 9.sp,
                                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
                             )
@@ -289,11 +296,9 @@ fun HomeScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(listOf(Color(0xFF1D3557), Color(0xFF141B26))),
-                    RoundedCornerShape(18.dp),
-                )
-                .border(1.dp, ElectricBlue.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(HeroBlueGradient)
+                .border(1.dp, CyanAccent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
                 .padding(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -311,15 +316,15 @@ fun HomeScreen(
                     if (todayRoutine == null) {
                         Icon(Icons.Default.SelfImprovement, contentDescription = null, tint = EmeraldPr)
                     } else {
-                        Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberSecondary)
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldPr)
                     }
                 }
 
                 if (heroRoutine != null) {
-                    Text(heroRoutine.name, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(heroRoutine.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        text = "${heroRoutine.exercises.size} exercises • Est. ${heroRoutine.exercises.size * 9} min • Smart overload ready",
-                        color = TextMuted,
+                        text = "${heroRoutine.exercises.size} exercises • Est. ${heroRoutine.exercises.size * 9} min • Tap any exercise for form guide",
+                        color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                     )
 
@@ -328,26 +333,37 @@ fun HomeScreen(
                         val rec = remember(exItem.exerciseId, history, settings.weightUnit) {
                             vm.recommendationFor(exItem.exerciseId, exItem.targetReps)
                         }
+                        val resolved = remember(exItem.exerciseId, exItem.exerciseName) {
+                            vm.resolveExercise(exItem.exerciseId, exItem.exerciseName)
+                        }
+                        val accent = muscleAccentColor(resolved.primaryMuscles.firstOrNull())
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(BgDark.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    inspectExercise = exerciseById[exItem.exerciseId] ?: Exercise(
-                                        id = exItem.exerciseId,
-                                        name = exItem.exerciseName,
-                                    )
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .background(BgDark.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .clickable { inspectExercise = resolved }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = exItem.exerciseName,
-                                color = TextPrimary,
-                                fontSize = 13.sp,
+                            Row(
                                 modifier = Modifier.weight(1f),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(accent, CircleShape),
+                                )
+                                Text(
+                                    text = exItem.exerciseName,
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                             Text(
                                 text = if (rec.hasHistory) {
                                     "Target ${ProgressiveOverloadEngine.formatWeight(rec.recommendedWeight)}${settings.weightUnit}×${rec.recommendedReps}"
@@ -367,14 +383,16 @@ fun HomeScreen(
                     ) {
                         Button(
                             onClick = { onStartRoutine(heroRoutine) },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                             modifier = Modifier.weight(1f).height(48.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black)
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 if (todayRoutine != null) "Start Today's Workout" else "Train Early",
-                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
                             )
                         }
                         OutlinedButton(
@@ -382,7 +400,7 @@ fun HomeScreen(
                             modifier = Modifier.height(48.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Quick")
+                            Text("Quick", color = Color.White)
                         }
                     }
                 } else {
@@ -396,34 +414,46 @@ fun HomeScreen(
             }
         }
 
-        // Daily Motivation Quote Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+        // Vibrant Daily Motivation Quote Card (tap to shuffle 45+ gym quotes!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(QuotePurpleGradient)
+                .border(1.dp, MagentaAccent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                .clickable { quoteOffset++ }
+                .padding(16.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "DAILY FUEL • ${quoteTag.uppercase()}",
-                        color = PurpleAccent,
+                        text = "⚡ DAILY GYM MOTIVATION",
+                        color = GoldPr,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "\"$quote\"",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontStyle = FontStyle.Italic,
+                        lineHeight = 21.sp,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "\"$quote\"",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 20.sp,
+                        text = "— $quoteTag",
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 IconButton(onClick = { quoteOffset++ }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = TextMuted)
+                    Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr)
                 }
             }
         }
@@ -433,72 +463,80 @@ fun HomeScreen(
         if (fbSnap != null || settings.fitbitMcpEnabled) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                    .border(1.dp, TealBright.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${fbSnap?.deviceName ?: settings.fitbitPairedDevice} • MCP LIVE",
-                                color = CyanAccent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            val rScore = fbSnap?.readinessScore
-                            Text(
-                                text = if (rScore != null) "Recovery Readiness: $rScore / 100" else "Tap Sync to pull Fitbit Air metrics",
-                                color = when {
-                                    rScore == null -> TextPrimary
-                                    rScore >= 78 -> EmeraldPr
-                                    rScore >= 60 -> AmberSecondary
-                                    else -> CoralPrimary
-                                },
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        OutlinedButton(onClick = { vm.syncFitbitAirNow() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sync", fontSize = 12.sp)
-                        }
-                    }
-
-                    if (fbSnap != null) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(FitbitGradient),
+                    )
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val sl = fbSnap.sleepHours
-                            val hrv = fbSnap.hrvMs
-                            val rhr = fbSnap.restingHeartRate
-                            val st = fbSnap.steps
-                            FitbitMiniStat("Sleep", if (sl != null) "${"%.1f".format(sl)}h" else "—", ElectricBlue)
-                            FitbitMiniStat("HRV", if (hrv != null) "${hrv.toInt()}ms" else "—", EmeraldPr)
-                            FitbitMiniStat("RHR", if (rhr != null) "$rhr bpm" else "—", CoralPrimary)
-                            FitbitMiniStat("Steps", if (st != null) "$st" else "—", CyanAccent)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${fbSnap?.deviceName ?: settings.fitbitPairedDevice} • MCP LIVE",
+                                    color = TealBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                val rScore = fbSnap?.readinessScore
+                                Text(
+                                    text = if (rScore != null) "Recovery Readiness: $rScore / 100" else "Tap Sync to pull Fitbit Air metrics",
+                                    color = when {
+                                        rScore == null -> TextPrimary
+                                        rScore >= 78 -> EmeraldPr
+                                        rScore >= 60 -> AmberSecondary
+                                        else -> CoralPrimary
+                                    },
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            OutlinedButton(onClick = { vm.syncFitbitAirNow() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sync", fontSize = 12.sp)
+                            }
                         }
-                        val azm = fbSnap.activeZoneMinutes
-                        val spo2 = fbSnap.spo2Pct
-                        val extras = listOfNotNull(
-                            azm?.let { "AZM: ${it}m" },
-                            spo2?.let { "SpO₂: ${"%.1f".format(it)}%" },
-                            fbSnap.caloriesBurned?.let { "$it kcal" },
-                        ).joinToString(" • ")
-                        if (extras.isNotBlank()) {
-                            Text(extras, color = TextMuted, fontSize = 11.sp)
-                        }
-                    }
 
-                    fitbitStatus?.let { msg ->
-                        Text(msg, color = CyanAccent, fontSize = 11.sp)
+                        if (fbSnap != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                val sl = fbSnap.sleepHours
+                                val hrv = fbSnap.hrvMs
+                                val rhr = fbSnap.restingHeartRate
+                                val st = fbSnap.steps
+                                FitbitMiniStat("Sleep", if (sl != null) "${"%.1f".format(sl)}h" else "—", ElectricBlue)
+                                FitbitMiniStat("HRV", if (hrv != null) "${hrv.toInt()}ms" else "—", EmeraldPr)
+                                FitbitMiniStat("RHR", if (rhr != null) "$rhr bpm" else "—", CoralPrimary)
+                                FitbitMiniStat("Steps", if (st != null) "$st" else "—", CyanAccent)
+                            }
+                            val azm = fbSnap.activeZoneMinutes
+                            val spo2 = fbSnap.spo2Pct
+                            val extras = listOfNotNull(
+                                azm?.let { "AZM: ${it}m" },
+                                spo2?.let { "SpO₂: ${"%.1f".format(it)}%" },
+                                fbSnap.caloriesBurned?.let { "$it kcal" },
+                            ).joinToString(" • ")
+                            if (extras.isNotBlank()) {
+                                Text(extras, color = TextMuted, fontSize = 11.sp)
+                            }
+                        }
+
+                        fitbitStatus?.let { msg ->
+                            Text(msg, color = CyanAccent, fontSize = 11.sp)
+                        }
                     }
                 }
             }
@@ -534,10 +572,12 @@ fun HomeScreen(
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, PurpleAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("IRONPULSE COACH INSIGHT", color = ElectricBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("IRONPULSE COACH INSIGHT", color = PurpleAccent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(4.dp))
                 Text(insightText, color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp)
             }

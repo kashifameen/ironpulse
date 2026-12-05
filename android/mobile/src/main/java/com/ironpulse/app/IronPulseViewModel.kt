@@ -177,9 +177,24 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         favoriteIds = _settings.value.favoriteExerciseIds.toSet(),
     )
 
-    fun alternativesFor(exerciseId: String): List<Exercise> {
-        val ex = exerciseByIdMap()[exerciseId]
-        return repo.alternativesFor(ex, _allExercises.value)
+    fun resolveExercise(exerciseId: String, exerciseName: String = ""): Exercise {
+        val all = _allExercises.value
+        all.firstOrNull { it.id == exerciseId }?.let { return it }
+        if (exerciseName.isNotBlank()) {
+            all.firstOrNull { it.name.equals(exerciseName, ignoreCase = true) }?.let { return it }
+            all.firstOrNull { it.name.contains(exerciseName, ignoreCase = true) }?.let { return it }
+        }
+        return Exercise(
+            id = exerciseId,
+            name = exerciseName.ifBlank { exerciseId.replace("_", " ") },
+        )
+    }
+
+    fun alternativesFor(exerciseId: String, exerciseName: String = ""): List<Exercise> {
+        val all = _allExercises.value
+        val ex = all.firstOrNull { it.id == exerciseId }
+            ?: if (exerciseName.isNotBlank()) all.firstOrNull { it.name.equals(exerciseName, ignoreCase = true) } else null
+        return repo.alternativesFor(ex, all, limit = 40)
     }
 
     fun toggleFavoriteExercise(exerciseId: String) {
