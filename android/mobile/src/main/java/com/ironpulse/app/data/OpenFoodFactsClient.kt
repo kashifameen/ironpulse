@@ -8,6 +8,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -124,6 +125,11 @@ class OpenFoodFactsClient {
             coroutineScope {
                 val offDeferred = async { runCatching { searchOpenFoodFacts(q) }.getOrDefault(emptyList()) }
                 val usdaDeferred = async { runCatching { searchUsdaFoods(q, settings.usdaApiKey.trim()) }.getOrDefault(emptyList()) }
+                val fsDeferred = async {
+                    if (settings.useServerBarcodeProxy && settings.serverUrl.isNotBlank()) {
+                        runCatching { searchFatSecretViaProxy(q, settings) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
                 val nixDeferred = async {
                     if (settings.nutritionixAppId.isNotBlank() && settings.nutritionixAppKey.isNotBlank()) {
                         runCatching { searchNutritionixFoods(q, settings.nutritionixAppId.trim(), settings.nutritionixAppKey.trim()) }
@@ -139,6 +145,7 @@ class OpenFoodFactsClient {
 
                 val combined = buildList {
                     addAll(vaultMatches)
+                    addAll(fsDeferred.await())
                     addAll(offDeferred.await())
                     addAll(usdaDeferred.await())
                     addAll(nixDeferred.await())
@@ -154,7 +161,7 @@ class OpenFoodFactsClient {
                         "nm:${prod.name.lowercase().trim()}|${prod.brand.lowercase().trim()}"
                     }
                     seen.add(key)
-                }.take(40)
+                }.take(45)
             }
         }
     }
@@ -174,11 +181,14 @@ class OpenFoodFactsClient {
         val usdaOk = lookupUsdaBarcode(listOf(usSample, "0$usSample"), settings.usdaApiKey.trim()) != null
         lines.add("${if (usdaOk) "✓" else "⚠"} USDA FoodData Central ($usdaKeyLabel)")
 
-        if (settings.fatSecretClientId.isNotBlank() && settings.fatSecretClientSecret.isNotBlank()) {
-            val fsOk = lookupFatSecretBarcode(sampleBarcode, settings) != null
-            lines.add("${if (fsOk) "✓" else "✗"} FatSecret Platform (${settings.fatSecretRegion})")
-        } else {
-            lines.add("○ FatSecret — add Client ID & Secret for 1.9M UK/global foods")
+        val fsStatus = checkFatSecretProxyStatus(settings)
+        when {
+            fsStatus != null -> lines.add(fsStatus)
+            settings.fatSecretClientId.isNotBlank() && settings.fatSecretClientSecret.isNotBlank() -> {
+                val fsOk = lookupFatSecretBarcode(sampleBarcode, settings) != null
+                lines.add("${if (fsOk) "✓" else "✗"} FatSecret Platform (${settings.fatSecretRegion})")
+            }
+            else -> lines.add("○ FatSecret — add Client ID & Secret (or configure on VPS) for 1.9M UK/global foods")
         }
 
         if (settings.nutritionixAppId.isNotBlank() && settings.nutritionixAppKey.isNotBlank()) {
@@ -470,6 +480,46 @@ class OpenFoodFactsClient {
             if (found != null) return found
         }
         return null
+    }
+
+    private fun searchFatSecretViaProxy(query: String, settings: AppSettings): List<ScannedFoodProduct> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "${settings.serverUrl.trimEnd('/')}/api/v1/nutrition/fatsecret/search?q=$encoded&limit=6"
+        val builder = Request.Builder().url(url).get()
+        if (settings.fatSecretClientId.isNotBlank()) builder.header("X-FatSecret-Client-Id", settings.fatSecretClientId.trim())
+        if (settings.fatSecretClientSecret.isNotBlank()) builder.header("X-FatSecret-Client-Secret", settings.fatSecretClientSecret.trim())
+        return http.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+            val arr = root["items"]?.jsonArray ?: return@use emptyList()
+            arr.mapNotNull { el ->
+                runCatching { parseFatSecretFoodResponse("", el.jsonObject) }.getOrNull()
+            }
+        }
+    }
+
+    private fun checkFatSecretProxyStatus(settings: AppSettings): String? {
+        if (!settings.useServerBarcodeProxy || settings.serverUrl.isBlank()) return null
+        return runCatching {
+            val url = "${settings.serverUrl.trimEnd('/')}/api/v1/nutrition/fatsecret/status"
+            val builder = Request.Builder().url(url).get()
+            if (settings.fatSecretClientId.isNotBlank()) builder.header("X-FatSecret-Client-Id", settings.fatSecretClientId.trim())
+            if (settings.fatSecretClientSecret.isNotBlank()) builder.header("X-FatSecret-Client-Secret", settings.fatSecretClientSecret.trim())
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val configured = obj["configured"]?.jsonPrimitive?.booleanOrNull == true
+                val connected = obj["connected"]?.jsonPrimitive?.booleanOrNull == true
+                val barcodeScope = obj["barcode_scope"]?.jsonPrimitive?.booleanOrNull == true
+                val scope = obj["granted_scope"]?.jsonPrimitive?.content.orEmpty()
+                when {
+                    connected && barcodeScope -> "✓ FatSecret VPS Proxy (Direct Barcode + 1.9M Search • $scope)"
+                    connected -> "✓ FatSecret VPS Proxy (1.9M Search + UPC Bridge • scope: $scope)"
+                    configured -> "✗ FatSecret VPS Proxy — credentials configured but OAuth2 failed"
+                    else -> null
+                }
+            }
+        }.getOrNull()
     }
 
     private fun fetchFatSecretOAuthToken(clientId: String, clientSecret: String): String? {

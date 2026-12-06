@@ -29,6 +29,8 @@ services:
       EXERCISES_JSON_PATH: /app/data/exercises.json
       COMMUNITY_PROGRAMS_JSON_PATH: /app/data/community_programs.json
       EXERCISE_IMAGE_BASE_URL: ${EXERCISE_IMAGE_BASE_URL:-https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises}
+      FATSECRET_CLIENT_ID: ${FATSECRET_CLIENT_ID:-}
+      FATSECRET_CLIENT_SECRET: ${FATSECRET_CLIENT_SECRET:-}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

@@ -825,13 +825,41 @@ def list_fitbit_air_metrics(
     return [_fitbit_metric_to_out(m) for m in rows]
 
 
+@app.get("/api/v1/nutrition/fatsecret/status")
+async def fatsecret_proxy_status(request: Request):
+    """Returns FatSecret OAuth2 proxy connectivity & active scopes without exposing secrets."""
+    from app.barcode_proxy import get_fatsecret_status
+
+    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
+    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    return await get_fatsecret_status(client_id, client_secret)
+
+
+@app.get("/api/v1/nutrition/fatsecret/search")
+async def proxy_fatsecret_search(
+    request: Request,
+    q: str = Query(..., min_length=2),
+    limit: int = Query(default=6, le=12),
+):
+    """Static-IP VPS proxy for FatSecret 1.9M-food database search with full food/v4 servings."""
+    from app.barcode_proxy import search_fatsecret_foods
+
+    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
+    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
+
+    items = await search_fatsecret_foods(q, client_id=client_id, client_secret=client_secret, max_results=limit)
+    return {"items": items}
+
+
 @app.get("/api/v1/nutrition/fatsecret/barcode/{barcode}")
 async def proxy_fatsecret_barcode(
     barcode: str,
     request: Request,
     region: str = Query(default="GB"),
 ):
-    """Static-IP VPS proxy for FatSecret Platform OAuth2 barcode lookup (1.9M+ UK/Global foods)."""
+    """Static-IP VPS proxy for FatSecret Platform OAuth2 barcode lookup (direct + basic-scope UPC bridge)."""
     from app.barcode_proxy import lookup_fatsecret_barcode
 
     client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
