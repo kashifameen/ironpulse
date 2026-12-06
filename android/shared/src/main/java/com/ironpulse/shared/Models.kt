@@ -297,9 +297,15 @@ data class ScannedFoodProduct(
     val fatPer100g: Double = 0.0,
     val fiberPer100g: Double = 0.0,
     val sugarPer100g: Double = 0.0,
+    val saturatedFatPer100g: Double = 0.0,
+    val sodiumMgPer100g: Double = 0.0,
     val nutriScore: String? = null,
+    val novaGroup: Int? = null,
+    val ingredientsText: String = "",
     val halalBadge: String? = null,
     val halalWarning: String? = null,
+    val sourceDatabase: String = "Open Food Facts",
+    val needsMacros: Boolean = false,
 )
 
 @Serializable
@@ -352,4 +358,17 @@ data class AppSettings(
     val fitbitMcpUrl: String = "http://fitbit-mcp:3000/mcp",
     val fitbitMcpToken: String = "",
     val fitbitPairedDevice: String = "Fitbit Air",
+    // Multi-Database Barcode & Food API Keys (all optional — Open Food Facts, USDA Demo & UPCitemdb work out of the box!)
+    val usdaApiKey: String = "",
+    val nutritionixAppId: String = "",
+    val nutritionixAppKey: String = "",
+    val edamamAppId: String = "",
+    val edamamAppKey: String = "",
+    val fatSecretClientId: String = "",
+    val fatSecretClientSecret: String = "",
+    val fatSecretRegion: String = "GB",
+    val upcItemDbApiKey: String = "",
+    val barcodeBeepEnabled: Boolean = true,
+    val barcodeVibrateEnabled: Boolean = true,
+    val useServerBarcodeProxy: Boolean = true,
 )

@@ -825,6 +825,26 @@ def list_fitbit_air_metrics(
     return [_fitbit_metric_to_out(m) for m in rows]
 
 
+@app.get("/api/v1/nutrition/fatsecret/barcode/{barcode}")
+async def proxy_fatsecret_barcode(
+    barcode: str,
+    request: Request,
+    region: str = Query(default="GB"),
+):
+    """Static-IP VPS proxy for FatSecret Platform OAuth2 barcode lookup (1.9M+ UK/Global foods)."""
+    from app.barcode_proxy import lookup_fatsecret_barcode
+
+    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
+    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
+
+    result = await lookup_fatsecret_barcode(barcode, region=region, client_id=client_id, client_secret=client_secret)
+    if not result:
+        raise HTTPException(status_code=404, detail="Barcode not found in FatSecret")
+    return result
+
+
 @app.post("/mcp")
 async def ironpulse_mcp_endpoint(
     request: Request,

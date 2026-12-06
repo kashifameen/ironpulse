@@ -65,10 +65,21 @@ fun SettingsScreen(
     val syncMessage by vm.syncMessage.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
     val fitbitSnapshot by vm.fitbitSnapshot.collectAsState()
+    val barcodeApiStatus by vm.barcodeApiStatus.collectAsState()
+    val vaultCount = vm.customBarcodedFoods.collectAsState().value.size
+    val cacheCount = vm.barcodeCache.collectAsState().value.size
 
     var serverUrl by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
     var fitbitMcpUrl by remember(settings.fitbitMcpUrl) { mutableStateOf(settings.fitbitMcpUrl) }
     var fitbitMcpToken by remember(settings.fitbitMcpToken) { mutableStateOf(settings.fitbitMcpToken) }
+    var usdaApiKey by remember(settings.usdaApiKey) { mutableStateOf(settings.usdaApiKey) }
+    var fatSecretClientId by remember(settings.fatSecretClientId) { mutableStateOf(settings.fatSecretClientId) }
+    var fatSecretClientSecret by remember(settings.fatSecretClientSecret) { mutableStateOf(settings.fatSecretClientSecret) }
+    var nutritionixAppId by remember(settings.nutritionixAppId) { mutableStateOf(settings.nutritionixAppId) }
+    var nutritionixAppKey by remember(settings.nutritionixAppKey) { mutableStateOf(settings.nutritionixAppKey) }
+    var edamamAppId by remember(settings.edamamAppId) { mutableStateOf(settings.edamamAppId) }
+    var edamamAppKey by remember(settings.edamamAppKey) { mutableStateOf(settings.edamamAppKey) }
+    var upcItemDbApiKey by remember(settings.upcItemDbApiKey) { mutableStateOf(settings.upcItemDbApiKey) }
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var ageText by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
@@ -170,6 +181,176 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Re-run Welcome Profile & Goal Setup", color = PurpleAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Pro Barcode Scanner & Multi-Database Food APIs Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, EmeraldPr.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Barcode Scanner & Food Databases", color = EmeraldPr, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text(
+                    "Active Offline: $vaultCount Personal Vault foods • $cacheCount Cached barcodes.\n" +
+                        "Live Free DBs: Open Food Facts (4M+), USDA FDC (Demo/Key) & UPCitemdb (100/day). Add free API keys below to unlock even more UK/US & restaurant barcodes!",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Beep Sound on Barcode Lock", color = TextPrimary, fontSize = 13.sp)
+                    Switch(
+                        checked = settings.barcodeBeepEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(barcodeBeepEnabled = on) } },
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Haptic Vibrate on Scan", color = TextPrimary, fontSize = 13.sp)
+                    Switch(
+                        checked = settings.barcodeVibrateEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(barcodeVibrateEnabled = on) } },
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Use VPS Proxy for FatSecret", color = TextPrimary, fontSize = 13.sp)
+                        Text("Routes FatSecret via ${settings.serverUrl} (static IP whitelist)", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.useServerBarcodeProxy,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(useServerBarcodeProxy = on) } },
+                    )
+                }
+
+                // 1. USDA FoodData Central (Free personal key = 1,000 req/hr!)
+                Text("1. USDA FoodData Central (fdc.nal.usda.gov — Free 1,000/hr)", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = usdaApiKey,
+                    onValueChange = {
+                        usdaApiKey = it
+                        vm.updateSettings { s -> s.copy(usdaApiKey = it) }
+                    },
+                    label = { Text("USDA FDC API Key (blank = free DEMO_KEY)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // 2. FatSecret Platform API (1.9M+ UK/Global Supermarket Barcodes!)
+                Text("2. FatSecret Platform (platform.fatsecret.com — 1.9M+ UK/Global)", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("GB" to "🇬🇧 UK (GB)", "US" to "🇺🇸 US", "CA" to "🇨🇦 CA", "AU" to "🇦🇺 AU", "FR" to "🇫🇷 EU").forEach { (code, label) ->
+                        FilterChip(
+                            selected = settings.fatSecretRegion.equals(code, ignoreCase = true),
+                            onClick = { vm.updateSettings { it.copy(fatSecretRegion = code) } },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = fatSecretClientId,
+                        onValueChange = {
+                            fatSecretClientId = it
+                            vm.updateSettings { s -> s.copy(fatSecretClientId = it) }
+                        },
+                        label = { Text("FatSecret Client ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = fatSecretClientSecret,
+                        onValueChange = {
+                            fatSecretClientSecret = it
+                            vm.updateSettings { s -> s.copy(fatSecretClientSecret = it) }
+                        },
+                        label = { Text("Client Secret") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // 3. Nutritionix API v2 (800K+ Branded & Restaurants)
+                Text("3. Nutritionix API (developer.nutritionix.com — Branded/Menus)", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = nutritionixAppId,
+                        onValueChange = {
+                            nutritionixAppId = it
+                            vm.updateSettings { s -> s.copy(nutritionixAppId = it) }
+                        },
+                        label = { Text("Nutritionix App ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = nutritionixAppKey,
+                        onValueChange = {
+                            nutritionixAppKey = it
+                            vm.updateSettings { s -> s.copy(nutritionixAppKey = it) }
+                        },
+                        label = { Text("App Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // 4. Edamam Food Database API v2 (900K+ Foods)
+                Text("4. Edamam Food Database (developer.edamam.com — 900K+ Foods)", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = edamamAppId,
+                        onValueChange = {
+                            edamamAppId = it
+                            vm.updateSettings { s -> s.copy(edamamAppId = it) }
+                        },
+                        label = { Text("Edamam App ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = edamamAppKey,
+                        onValueChange = {
+                            edamamAppKey = it
+                            vm.updateSettings { s -> s.copy(edamamAppKey = it) }
+                        },
+                        label = { Text("App Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // 5. UPCitemdb (Optional Paid Key; free 100/day works automatically)
+                OutlinedTextField(
+                    value = upcItemDbApiKey,
+                    onValueChange = {
+                        upcItemDbApiKey = it
+                        vm.updateSettings { s -> s.copy(upcItemDbApiKey = it) }
+                    },
+                    label = { Text("UPCitemdb Key (optional — 100/day free built in)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Button(
+                    onClick = { vm.testBarcodeApis() },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("Test All Connected Food APIs", fontWeight = FontWeight.Bold)
+                }
+                barcodeApiStatus?.let { status ->
+                    Text(status, color = CyanAccent, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
         }

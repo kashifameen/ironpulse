@@ -24,6 +24,8 @@ data class ScaledMacros(
     val fatGrams: Double,
     val fiberGrams: Double = 0.0,
     val sugarGrams: Double = 0.0,
+    val saturatedFatGrams: Double = 0.0,
+    val sodiumMg: Int = 0,
 )
 
 object NutritionEngine {
@@ -119,22 +121,32 @@ object NutritionEngine {
             fatGrams = ((product.fatPer100g * factor) * 10.0).roundToInt() / 10.0,
             fiberGrams = ((product.fiberPer100g * factor) * 10.0).roundToInt() / 10.0,
             sugarGrams = ((product.sugarPer100g * factor) * 10.0).roundToInt() / 10.0,
+            saturatedFatGrams = ((product.saturatedFatPer100g * factor) * 10.0).roundToInt() / 10.0,
+            sodiumMg = (product.sodiumMgPer100g * factor).roundToInt(),
         )
     }
 
-    /** Inspects Open Food Facts tags & ingredients for quick Halal guidance. */
+    /** Inspects labels & ingredients across all barcode databases for instant Halal guidance. */
     fun evaluateHalalStatus(
         labelsTags: List<String>,
         ingredientsText: String,
     ): Pair<String?, String?> {
         val hasHalalLabel = labelsTags.any { it.contains("halal", ignoreCase = true) }
         val lowerIng = ingredientsText.lowercase()
-        val nonHalalHits = listOf("pork", "bacon", "lard", "ham", "prosciutto", "pancetta", "gelatin", "gelatine", "wine", "alcohol", "rum", "beer")
+        val nonHalalHits = listOf(
+            "pork", "bacon", "lard", "ham", "prosciutto", "pancetta", "chorizo", "salami", "pepperoni",
+            "gelatin", "gelatine", "e441", "carmine", "cochineal", "e120", "shellac", "e904",
+            "wine", "alcohol", "ethanol", "rum", "beer", "brandy", "whisky", "whiskey", "cognac", "sherry", "cider", "mirin",
+        )
             .filter { kw -> Regex("\\b$kw\\b").containsMatchIn(lowerIng) }
             .filterNot { kw ->
-                // Don't flag beef/turkey bacon or halal/plant gelatin
+                // Don't flag beef/turkey/halal bacon or halal/beef/fish/plant gelatin or alcohol-free
                 (kw == "bacon" && (lowerIng.contains("turkey bacon") || lowerIng.contains("beef bacon") || lowerIng.contains("halal bacon"))) ||
-                    ((kw == "gelatin" || kw == "gelatine") && (lowerIng.contains("halal gelatin") || lowerIng.contains("beef gelatin") || lowerIng.contains("bovine gelatin")))
+                    (kw == "ham" && (lowerIng.contains("turkey ham") || lowerIng.contains("chicken ham") || lowerIng.contains("halal ham"))) ||
+                    ((kw == "gelatin" || kw == "gelatine") && (lowerIng.contains("halal gelatin") || lowerIng.contains("beef gelatin") || lowerIng.contains("bovine gelatin") || lowerIng.contains("fish gelatin"))) ||
+                    (kw == "alcohol" && (lowerIng.contains("alcohol free") || lowerIng.contains("alcohol-free") || lowerIng.contains("0% alcohol"))) ||
+                    (kw == "cider" && lowerIng.contains("cider vinegar")) ||
+                    (kw == "wine" && lowerIng.contains("wine vinegar"))
             }
 
         val badge = if (hasHalalLabel) "✓ Halal Certified" else null

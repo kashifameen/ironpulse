@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     exercise_image_base_url: str = (
         "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises"
     )
+    fatsecret_client_id: str = ""
+    fatsecret_client_secret: str = ""
 
     model_config = SettingsConfigDict(env_file=".env")
 

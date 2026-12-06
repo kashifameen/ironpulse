@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.1.0"
+        versionCode = 9
+        versionName = "3.2.0"
     }
 
     buildTypes {
@@ -56,13 +56,14 @@ dependencies {
     // WebKit AssetLoader for embedded Clean Cooking 1,418-recipe Halal Meal Prep engine
     implementation("androidx.webkit:webkit:1.12.1")
 
-    // CameraX + Google ML Kit On-Device Barcode Scanner for macro tracking
+    // CameraX + Google ML Kit On-Device Barcode & Nutrition Label OCR Scanner
     val cameraXVersion = "1.4.1"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // Coil for animated GIFs, exercise demos & scanned food product photos
     implementation("io.coil-kt:coil-compose:2.7.0")

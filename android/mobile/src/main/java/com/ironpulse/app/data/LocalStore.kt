@@ -135,6 +135,28 @@ class LocalStore(private val context: Context) {
         file("recent_foods.json").writeText(json.encodeToString(items))
     }
 
+    fun loadCustomBarcodedFoods(): List<ScannedFoodProduct> {
+        val f = file("custom_barcoded_foods.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveCustomBarcodedFoods(items: List<ScannedFoodProduct>) {
+        file("custom_barcoded_foods.json").writeText(json.encodeToString(items))
+    }
+
+    fun loadBarcodeCache(): List<ScannedFoodProduct> {
+        val f = file("barcode_cache.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveBarcodeCache(items: List<ScannedFoodProduct>) {
+        file("barcode_cache.json").writeText(json.encodeToString(items))
+    }
+
     fun loadCustomMeals(): List<SavedCustomMeal> {
         val f = file("custom_meals.json")
         if (!f.exists()) return emptyList()

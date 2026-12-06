@@ -124,6 +124,15 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _recentFoods = MutableStateFlow(store.loadRecentFoods())
     val recentFoods: StateFlow<List<ScannedFoodProduct>> = _recentFoods.asStateFlow()
 
+    private val _customBarcodedFoods = MutableStateFlow(store.loadCustomBarcodedFoods())
+    val customBarcodedFoods: StateFlow<List<ScannedFoodProduct>> = _customBarcodedFoods.asStateFlow()
+
+    private val _barcodeCache = MutableStateFlow(store.loadBarcodeCache())
+    val barcodeCache: StateFlow<List<ScannedFoodProduct>> = _barcodeCache.asStateFlow()
+
+    private val _barcodeApiStatus = MutableStateFlow<String?>(null)
+    val barcodeApiStatus: StateFlow<String?> = _barcodeApiStatus.asStateFlow()
+
     private val _customMeals = MutableStateFlow(store.loadCustomMeals())
     val customMeals: StateFlow<List<SavedCustomMeal>> = _customMeals.asStateFlow()
 
@@ -456,11 +465,88 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         store.saveProgressPhotos(next)
     }
 
-    suspend fun lookupFoodBarcode(barcode: String): Result<ScannedFoodProduct> =
-        foodClient.lookupBarcode(barcode)
+    suspend fun lookupFoodBarcode(
+        barcode: String,
+        onStageUpdate: ((String) -> Unit)? = null,
+    ): Result<ScannedFoodProduct> {
+        val res = foodClient.lookupBarcode(
+            barcode = barcode,
+            settings = _settings.value,
+            personalVault = _customBarcodedFoods.value,
+            localCache = _barcodeCache.value,
+            onStageUpdate = onStageUpdate,
+        )
+        res.onSuccess { product ->
+            if (!product.needsMacros && product.barcode.length >= 6) {
+                cacheBarcodedProduct(product)
+            }
+        }
+        return res
+    }
 
     suspend fun searchFoodProducts(query: String): Result<List<ScannedFoodProduct>> =
-        foodClient.searchFoods(query)
+        foodClient.searchFoods(
+            query = query,
+            settings = _settings.value,
+            personalVault = _customBarcodedFoods.value,
+        )
+
+    private fun cacheBarcodedProduct(product: ScannedFoodProduct) {
+        val cleanProd = product.copy(sourceDatabase = product.sourceDatabase.removePrefix("Cached • "))
+        val next = (listOf(cleanProd) + _barcodeCache.value.filterNot {
+            com.ironpulse.app.data.BarcodeNormalizer.matchesSameGtin(it.barcode, cleanProd.barcode)
+        }).take(300)
+        _barcodeCache.value = next
+        store.saveBarcodeCache(next)
+    }
+
+    fun saveCustomBarcodedFood(product: ScannedFoodProduct) {
+        val saved = product.copy(
+            sourceDatabase = "My Vault",
+            needsMacros = false,
+        )
+        val next = (listOf(saved) + _customBarcodedFoods.value.filterNot {
+            if (saved.barcode.length >= 6 && it.barcode.length >= 6) {
+                com.ironpulse.app.data.BarcodeNormalizer.matchesSameGtin(it.barcode, saved.barcode)
+            } else {
+                it.name.equals(saved.name, ignoreCase = true) && it.brand.equals(saved.brand, ignoreCase = true)
+            }
+        }).take(250)
+        _customBarcodedFoods.value = next
+        store.saveCustomBarcodedFoods(next)
+        if (saved.barcode.length >= 6) {
+            cacheBarcodedProduct(saved)
+        }
+    }
+
+    fun deleteCustomBarcodedFood(barcodeOrName: String) {
+        val next = _customBarcodedFoods.value.filterNot {
+            (barcodeOrName.length >= 6 && it.barcode == barcodeOrName) || it.name == barcodeOrName
+        }
+        _customBarcodedFoods.value = next
+        store.saveCustomBarcodedFoods(next)
+    }
+
+    fun logScanBasket(
+        items: List<Pair<ScannedFoodProduct, Double>>,
+        mealSlot: String,
+    ) {
+        items.forEach { (prod, grams) ->
+            logScannedFood(
+                product = prod,
+                grams = grams,
+                mealSlot = mealSlot,
+                source = "barcode",
+            )
+        }
+    }
+
+    fun testBarcodeApis() {
+        viewModelScope.launch {
+            _barcodeApiStatus.value = "Testing all connected barcode databases..."
+            _barcodeApiStatus.value = foodClient.testProviders(_settings.value)
+        }
+    }
 
     fun logScannedFood(
         product: ScannedFoodProduct,
