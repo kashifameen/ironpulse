@@ -30,6 +30,25 @@ data class ScaledMacros(
 
 object NutritionEngine {
 
+    /** Converts centimetres to (feet, inches), e.g. 175 cm -> 5 ft 9 in, 183 cm -> 6 ft 0 in. */
+    fun cmToFeetInches(cm: Int): Pair<Int, Int> {
+        val totalInches = (cm.coerceIn(90, 250) / 2.54).roundToInt()
+        return (totalInches / 12) to (totalInches % 12)
+    }
+
+    /** Converts feet & inches to centimetres, e.g. 5 ft 9 in -> 175 cm, 6 ft 0 in -> 183 cm. */
+    fun feetInchesToCm(feet: Int, inches: Int): Int {
+        val safeFeet = feet.coerceIn(3, 8)
+        val safeInches = inches.coerceIn(0, 11)
+        return ((safeFeet * 12 + safeInches) * 2.54).roundToInt()
+    }
+
+    /** Formats height in cm as "5'9\" (175 cm)". */
+    fun formatFeetInches(cm: Int): String {
+        val (ft, inch) = cmToFeetInches(cm)
+        return "$ft'$inch\" ($cm cm)"
+    }
+
     /**
      * Computes Mifflin-St Jeor BMR, TDEE, and daily macro targets aligned to the user's
      * IronPulse profile (weight, height, age, gender, weekly training frequency & goal).

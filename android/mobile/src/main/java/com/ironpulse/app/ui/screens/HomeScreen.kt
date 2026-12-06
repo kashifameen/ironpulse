@@ -578,14 +578,14 @@ fun HomeScreen(
                         ) {
                             Icon(Icons.Default.Restaurant, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("1,418 Recipes", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("500 Recipes", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
             }
         }
 
-        // Vibrant Daily Motivation Quote Card (tap to shuffle 45+ gym quotes!)
+        // Vibrant Daily Islamic Gym Motivation Quote Card (tap to shuffle 50+ quotes!)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -601,7 +601,7 @@ fun HomeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "⚡ DAILY GYM MOTIVATION",
+                        text = "✨ DAILY ISLAMIC GYM MOTIVATION",
                         color = GoldPr,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,

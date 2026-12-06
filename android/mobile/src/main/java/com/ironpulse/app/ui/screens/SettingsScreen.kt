@@ -83,7 +83,11 @@ fun SettingsScreen(
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var ageText by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
-    var heightText by remember(settings.userHeightCm) { mutableStateOf(settings.userHeightCm?.toString().orEmpty()) }
+    val initFtIn = remember {
+        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(settings.userHeightCm ?: 176)
+    }
+    var heightFeetText by remember { mutableStateOf(initFtIn.first.toString()) }
+    var heightInchesText by remember { mutableStateOf(initFtIn.second.toString()) }
     var password by remember { mutableStateOf("") }
     var goalWeightText by remember(settings.goalBodyWeight) {
         mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
@@ -110,7 +114,7 @@ fun SettingsScreen(
             }
         }
 
-        // Athlete Profile Card (Name, Age, Height, Goal & Re-run Setup)
+        // Athlete Profile Card (Name, Age, Height ft/in, Goal & Re-run Setup)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
@@ -141,19 +145,53 @@ fun SettingsScreen(
                         label = { Text("Age") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.95f),
                     )
                     OutlinedTextField(
-                        value = heightText,
+                        value = heightFeetText,
                         onValueChange = { txt ->
-                            val clean = txt.filter { it.isDigit() }.take(3)
-                            heightText = clean
-                            vm.updateSettings { s -> s.copy(userHeightCm = clean.toIntOrNull()) }
+                            val clean = txt.filter { it.isDigit() }.take(1)
+                            heightFeetText = clean
+                            val ft = clean.toIntOrNull()
+                            if (ft != null && ft in 3..8) {
+                                val inch = (heightInchesText.toIntOrNull() ?: 0).coerceIn(0, 11)
+                                val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
+                                vm.updateSettings { s -> s.copy(userHeightCm = cm) }
+                            }
                         },
-                        label = { Text("Height (cm)") },
+                        label = { Text("Height (ft)") },
+                        placeholder = { Text("5") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = heightInchesText,
+                        onValueChange = { txt ->
+                            val raw = txt.filter { it.isDigit() }.take(2)
+                            val num = raw.toIntOrNull()
+                            val clean = if (num != null && num > 11) "11" else raw
+                            heightInchesText = clean
+                            val ft = heightFeetText.toIntOrNull()
+                            if (ft != null && ft in 3..8) {
+                                val inch = (clean.toIntOrNull() ?: 0).coerceIn(0, 11)
+                                val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
+                                vm.updateSettings { s -> s.copy(userHeightCm = cm) }
+                            }
+                        },
+                        label = { Text("Height (in)") },
+                        placeholder = { Text("9") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                settings.userHeightCm?.let { cm ->
+                    Text(
+                        text = "Saved height: ${heightFeetText.ifBlank { "5" }} ft ${heightInchesText.ifBlank { "0" }} in ($cm cm)",
+                        color = CyanAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 

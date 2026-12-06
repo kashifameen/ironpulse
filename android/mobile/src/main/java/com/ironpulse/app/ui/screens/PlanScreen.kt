@@ -199,7 +199,7 @@ fun PlanScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("⚡ TRAINING MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("✨ STRONG BELIEVER MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = "\"$planQuote\"",

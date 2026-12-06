@@ -116,7 +116,18 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
 
     var name by remember { mutableStateOf(settings.username) }
     var ageText by remember { mutableStateOf(settings.userAge?.toString().orEmpty()) }
-    var heightText by remember { mutableStateOf((settings.userHeightCm ?: 176).toString()) }
+    val initialHeightFtIn = remember(settings.userHeightCm) {
+        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(settings.userHeightCm ?: 176)
+    }
+    var heightFeetText by remember { mutableStateOf(initialHeightFtIn.first.toString()) }
+    var heightInchesText by remember { mutableStateOf(initialHeightFtIn.second.toString()) }
+    val computedHeightCm = remember(heightFeetText, heightInchesText) {
+        val ft = heightFeetText.toIntOrNull()
+        val inch = heightInchesText.toIntOrNull() ?: 0
+        if (ft != null && ft in 3..8) {
+            com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch.coerceIn(0, 11))
+        } else null
+    }
     var gender by remember { mutableStateOf(settings.userGender) }
     var weightUnit by remember { mutableStateOf(settings.weightUnit) }
     var weightText by remember {
@@ -235,26 +246,48 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = ageText,
                         onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
-                        label = { Text("Age (yrs)") },
+                        label = { Text("Age") },
                         placeholder = { Text("28") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(0.95f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = heightFeetText,
+                        onValueChange = { txt -> heightFeetText = txt.filter { it.isDigit() }.take(1) },
+                        label = { Text("Height (ft)") },
+                        placeholder = { Text("5") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     )
                     OutlinedTextField(
-                        value = heightText,
-                        onValueChange = { txt -> heightText = txt.filter { it.isDigit() }.take(3) },
-                        label = { Text("Height (cm)") },
-                        placeholder = { Text("176") },
+                        value = heightInchesText,
+                        onValueChange = { txt ->
+                            val clean = txt.filter { it.isDigit() }.take(2)
+                            val num = clean.toIntOrNull()
+                            heightInchesText = if (num != null && num > 11) "11" else clean
+                        },
+                        label = { Text("Height (in)") },
+                        placeholder = { Text("9") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
+                    )
+                }
+                computedHeightCm?.let { cm ->
+                    Text(
+                        text = "Height: ${heightFeetText.ifBlank { "5" }} ft ${heightInchesText.ifBlank { "0" }} in ($cm cm)",
+                        color = CyanAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 
@@ -299,7 +332,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     .padding(14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("⚡ DAY ONE MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("✨ BISMILLAH • DAY ONE MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
                         text = "\"$welcomeQuote\"",
                         color = Color.White,
@@ -428,11 +461,11 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
             }
 
             // Live Calculated Daily Macro Fuel Preview (synced to Clean Cooking & Macro Tracker!)
-            val previewTargets = remember(weightText, heightText, ageText, gender, weightUnit, selectedGoal, daysPerWeek) {
+            val previewTargets = remember(weightText, computedHeightCm, ageText, gender, weightUnit, selectedGoal, daysPerWeek) {
                 com.ironpulse.app.data.NutritionEngine.calculateTargets(
                     settings = settings.copy(
                         userAge = ageText.toIntOrNull() ?: 28,
-                        userHeightCm = heightText.toIntOrNull() ?: 176,
+                        userHeightCm = computedHeightCm ?: 176,
                         userGender = gender,
                         startingBodyWeight = weightText.toDoubleOrNull() ?: 80.0,
                         weightUnit = weightUnit,
@@ -457,7 +490,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text("Auto-synced with Clean Cooking's 1,418 Halal recipes & Barcode Scanner", color = TextMuted, fontSize = 11.sp)
+                    Text("Auto-synced with Clean Cooking's 500 Halal High-Protein recipes & Barcode Scanner", color = TextMuted, fontSize = 11.sp)
                 }
             }
 
@@ -479,7 +512,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                         vm.completeOnboarding(
                             name = name.trim(),
                             age = ageText.toIntOrNull()?.takeIf { it in 10..110 },
-                            heightCm = heightText.toIntOrNull()?.takeIf { it in 120..230 },
+                            heightCm = computedHeightCm?.takeIf { it in 120..230 },
                             gender = gender,
                             weightUnit = weightUnit,
                             currentWeight = weightText.toDoubleOrNull()?.takeIf { it > 0.0 },

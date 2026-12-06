@@ -196,7 +196,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("⚡ PRE-WORKOUT FUEL", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("✨ BISMILLAH • PRE-WORKOUT MINDSET", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                         Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
                     }
                     Text(

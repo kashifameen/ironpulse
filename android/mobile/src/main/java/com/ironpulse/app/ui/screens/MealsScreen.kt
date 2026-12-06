@@ -119,7 +119,7 @@ import java.util.Locale
 @Composable
 fun MealsScreen(
     vm: IronPulseViewModel,
-    initialSubTab: Int = 0, // 0 = Macro Tracker & Barcode Scan, 1 = Clean Cooking (1,418 Halal Recipes)
+    initialSubTab: Int = 0, // 0 = Macro Tracker & Barcode Scan, 1 = Clean Cooking (500 High-Protein Halal Recipes)
     onOpenScanner: (Int, String) -> Unit,
 ) {
     val settings by vm.settings.collectAsState()
@@ -173,7 +173,7 @@ fun MealsScreen(
                     selectedContainerColor = SunsetOrange.copy(alpha = 0.25f),
                     selectedLabelColor = Color.White,
                 ),
-                label = { Text("🍳 Clean Cooking (1,418)", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                label = { Text("🍳 Clean Cooking (500)", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                 modifier = Modifier.weight(1.25f),
             )
         }
@@ -345,7 +345,7 @@ fun MealsScreen(
                     }
                 }
 
-                // 1-Tap Jump to Clean Cooking 1,418 Halal Recipes
+                // 1-Tap Jump to Clean Cooking 500 High-Protein Halal Recipes
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -361,8 +361,8 @@ fun MealsScreen(
                         Icon(Icons.Default.RestaurantMenu, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("1,418 Halal High-Protein Recipes", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                            Text("Instant Pot guides, Chef Voice TTS, Mealie Sync & Batch Prep — logged recipes auto-sync here!", color = TextMuted, fontSize = 11.sp)
+                            Text("500 Halal High-Protein Recipes", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                            Text("Instant Pot guides, Chef Voice TTS, Air Fryer & Batch Prep — logged recipes auto-sync here!", color = TextMuted, fontSize = 11.sp)
                         }
                     }
                     Text("Open →", color = SunsetOrange, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
@@ -552,7 +552,7 @@ fun MealsScreen(
                 Spacer(Modifier.height(72.dp))
             }
         } else {
-            // FULL EMBEDDED CLEAN COOKING ENGINE (1,418 Halal Recipes, Instant Pot, Chef TTS, Mealie Sync!)
+            // FULL EMBEDDED CLEAN COOKING ENGINE (500 High-Protein Halal Recipes, Instant Pot, Chef TTS, Mealie Sync!)
             CleanCookingWebView(
                 vm = vm,
                 modifier = Modifier.fillMaxSize(),
@@ -697,7 +697,7 @@ private fun CleanCookingWebView(
 
 /**
  * Full 2-way Android <-> Clean Cooking WebView bridge supporting:
- * - Fast local asset loading (1,418 recipes in <5ms)
+ * - Fast local asset loading (500 high-protein Halal recipes in <5ms)
  * - Mealie VPS & GitHub live sync fetch proxy
  * - Natural Google Neural TTS Chef Voice reading steps aloud
  * - Native background CookingTimerService countdown & alerts

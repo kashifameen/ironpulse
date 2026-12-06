@@ -69,4 +69,19 @@ class NutritionEngineTest {
         assertNotNull(warn2)
         assertTrue(warn2!!.contains("pork"))
     }
+
+    @Test
+    fun `converts height accurately between feet-inches and centimetres`() {
+        assertEquals(5 to 9, NutritionEngine.cmToFeetInches(175))
+        assertEquals(5 to 10, NutritionEngine.cmToFeetInches(178))
+        assertEquals(5 to 11, NutritionEngine.cmToFeetInches(180))
+        assertEquals(6 to 0, NutritionEngine.cmToFeetInches(183))
+
+        assertEquals(175, NutritionEngine.feetInchesToCm(5, 9))
+        assertEquals(178, NutritionEngine.feetInchesToCm(5, 10))
+        assertEquals(180, NutritionEngine.feetInchesToCm(5, 11))
+        assertEquals(183, NutritionEngine.feetInchesToCm(6, 0))
+        // Clamps out-of-range inches cleanly to 11
+        assertEquals(180, NutritionEngine.feetInchesToCm(5, 15))
+    }
 }

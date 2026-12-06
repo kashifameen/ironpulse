@@ -36,20 +36,20 @@ class DailyMotivationReceiver : BroadcastReceiver() {
         val todayKey = ProgressiveOverloadEngine.dayKeyOf()
         val todayRoutine = plan?.routines?.firstOrNull { it.dayOfWeek.equals(todayKey, ignoreCase = true) }
         val streaks = ProgressiveOverloadEngine.calculateStreaks(history, settings.weeklyWorkoutGoal)
-        val (quote, _) = MotivationLibrary.quoteForToday()
+        val (quote, author) = MotivationLibrary.quoteForToday()
 
         val (title, body) = when {
             todayRoutine != null -> {
-                "🔥 ${todayRoutine.name} is on today!" to
-                    "\"$quote\" — ${todayRoutine.exercises.size} exercises ready with auto weight targets."
+                "🌙 Bismillah — ${todayRoutine.name} is on today!" to
+                    "\"$quote\" ($author) — ${todayRoutine.exercises.size} exercises ready with auto weight targets."
             }
             (streaks.daysSinceLastWorkout ?: 0) >= 3 -> {
-                "⚡ Time to get back under the bar!" to
-                    "It's been ${streaks.daysSinceLastWorkout} days. \"$quote\" Tap to crush a quick session."
+                "⚡ Honour your Amanah — time to train!" to
+                    "It's been ${streaks.daysSinceLastWorkout} days. \"$quote\" Say Bismillah and crush a session."
             }
             else -> {
-                "💪 Active Recovery & Streak Check" to
-                    "\"$quote\" (${streaks.currentWeekCount}/${streaks.weeklyGoal} workouts this week)"
+                "💪 Alhamdulillah • Recovery & Streak Check" to
+                    "\"$quote\" (${streaks.currentWeekCount}/${streaks.weeklyGoal} workouts this week — keep Istiqamah!)"
             }
         }
 

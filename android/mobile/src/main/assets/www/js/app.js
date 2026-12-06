@@ -10,13 +10,13 @@ const AppState = {
   selectedSubCategory: 'All',
   searchQuery: '',
   filterMinProtein: 0,
-  filterMaxCalories: 1000,
+  filterMaxCalories: 1100,
   activeTag: 'All',
-  sortBy: 'default',
+  sortBy: 'protein-desc',
   favorites: new Set(JSON.parse(localStorage.getItem('clean_cooking_favorites') || '[]')),
   mealPlan: JSON.parse(localStorage.getItem('clean_cooking_meal_plan') || '{"breakfast":[],"lunch":[],"dinner":[],"snacks":[]}'),
   mealPrep: JSON.parse(localStorage.getItem('clean_cooking_meal_prep') || '{"days":5,"meals":[]}'),
-  userProfile: JSON.parse(localStorage.getItem('clean_cooking_user_profile') || '{"weight":80,"height":178,"age":25,"gender":"male","activity":1.55,"unit":"kg","goal":"bulk"}'),
+  userProfile: JSON.parse(localStorage.getItem('clean_cooking_user_profile') || '{"weight":80,"height":176,"age":28,"gender":"male","activity":1.55,"unit":"kg","goal":"bulk"}'),
   suggestedPlanCache: null,
   showingAutoSuggest: false,
   shoppingList: JSON.parse(localStorage.getItem('clean_cooking_shopping_list') || '[]'),
@@ -31,7 +31,32 @@ const AppState = {
   smartShopGrouped: true
 };
 
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.3';
+
+function isExcludedRecipe(r) {
+  if (!r) return true;
+  const blob = [
+    r.id || '',
+    r.title || '',
+    r.subCategory || '',
+    r.subcategory || '',
+    r.notes || '',
+    Array.isArray(r.tags) ? r.tags.join(' ') : ''
+  ].join(' ').toLowerCase();
+  return blob.includes('sam the cooking guy') || blob.includes('sorted food');
+}
+
+function cmToFeetInches(cm) {
+  const safeCm = Math.max(90, Math.min(250, Math.round(parseFloat(cm) || 176)));
+  const totalInches = Math.round(safeCm / 2.54);
+  return { feet: Math.floor(totalInches / 12), inches: totalInches % 12 };
+}
+
+function feetInchesToCm(feet, inches) {
+  const safeFt = Math.max(3, Math.min(8, parseInt(feet, 10) || 5));
+  const safeIn = Math.max(0, Math.min(11, parseInt(inches, 10) || 0));
+  return Math.round((safeFt * 12 + safeIn) * 2.54);
+}
 
 // Initialize App
 document.addEventListener('DOMContentLoaded', async () => {
@@ -56,50 +81,73 @@ function initLucideIcons() {
   }
 }
 
-// Data Fetching & Live Auto-Sync (GitHub + Mealie)
-const DEFAULT_GITHUB_RECIPES_URL = 'https://raw.githubusercontent.com/kashifameen/clean-cooking-app/main/public/data/recipes.json';
-const DEFAULT_GITHUB_BASE_URL = 'https://raw.githubusercontent.com/kashifameen/clean-cooking-app/main/public/';
+// Data Fetching & Live Auto-Sync (Mealie VPS — excludes legacy Sam/Sorted dump)
+const DEFAULT_GITHUB_RECIPES_URL = '';
+const DEFAULT_GITHUB_BASE_URL = '';
 const DEFAULT_MEALIE_URL = 'https://meals.kashjelly.vip';
 
 function getSyncSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem('clean_cooking_sync_settings') || '{}');
+    // Ignore stale legacy clean-cooking-app GitHub URL that still hosts Sam/Sorted recipes
+    const rawGh = saved.githubUrl || '';
+    const safeGh = rawGh.includes('clean-cooking-app') ? '' : rawGh;
     return {
-      githubUrl: saved.githubUrl || DEFAULT_GITHUB_RECIPES_URL,
+      githubUrl: safeGh,
       mealieUrl: saved.mealieUrl || DEFAULT_MEALIE_URL,
       mealieToken: saved.mealieToken || ''
     };
   } catch {
-    return { githubUrl: DEFAULT_GITHUB_RECIPES_URL, mealieUrl: DEFAULT_MEALIE_URL, mealieToken: '' };
+    return { githubUrl: '', mealieUrl: DEFAULT_MEALIE_URL, mealieToken: '' };
   }
 }
 
 function mergeRecipeLists(baseList, incomingList, sourceTag) {
   const byId = new Map();
-  baseList.forEach(r => byId.set(r.id, r));
+  baseList.filter(r => !isExcludedRecipe(r)).forEach(r => byId.set(r.id, r));
   let added = 0;
   let updated = 0;
   incomingList.forEach(r => {
-    if (!r || !r.id) return;
-    if (!byId.has(r.id)) {
+    if (!r || !r.id || isExcludedRecipe(r)) return;
+    const cleaned = { ...r, subCategory: '' };
+    if (!byId.has(cleaned.id)) {
       added++;
-      byId.set(r.id, r);
-    } else if (sourceTag === 'github') {
-      // Only add genuinely new recipes from GitHub; never downgrade local macros, Instant Pot specs, or VPS images
-      const existing = byId.get(r.id);
-      if (!existing) {
-        added++;
-        byId.set(r.id, r);
-      }
+      byId.set(cleaned.id, cleaned);
     }
   });
   return { merged: Array.from(byId.values()), added, updated };
 }
 
 function updateRecipeCountBadges() {
-  const count = AppState.recipes.length;
+  const all = AppState.recipes || [];
+  const count = all.length;
   const navBtn = document.querySelector('.nav-tab-btn[data-tab="recipes"] span');
   if (navBtn) navBtn.textContent = `Recipes (${count})`;
+  const subtitle = document.getElementById('brand-recipe-subtitle');
+  if (subtitle) subtitle.textContent = `100% Halal • ${count} High-Protein Recipes • By Kash`;
+
+  const counts = {
+    All: count,
+    Dinner: all.filter(r => r.category === 'Dinner').length,
+    Lunch: all.filter(r => r.category === 'Lunch').length,
+    Breakfast: all.filter(r => r.category === 'Breakfast').length,
+    Snacks: all.filter(r => r.category === 'Snacks').length,
+    Drinks: all.filter(r => r.category === 'Drinks').length,
+    Hotpot: all.filter(r => r.instantPot && r.instantPot.applicable).length
+  };
+  const labels = {
+    All: `All Halal (${counts.All})`,
+    Dinner: `🍗 Dinner (${counts.Dinner})`,
+    Lunch: `🥪 Lunch (${counts.Lunch})`,
+    Breakfast: `🍳 Breakfast (${counts.Breakfast})`,
+    Snacks: `🍪 Snacks & Desserts (${counts.Snacks})`,
+    Drinks: `🥤 Shakes & Drinks (${counts.Drinks})`,
+    Hotpot: `⚡ Pressure Cooker / Air Fryer (${counts.Hotpot})`
+  };
+  document.querySelectorAll('.cat-pill-btn').forEach(btn => {
+    const cat = btn.dataset.cat;
+    if (labels[cat]) btn.textContent = labels[cat];
+  });
 }
 
 async function loadJsonAsset(relativePath) {
@@ -123,22 +171,26 @@ async function loadData() {
       loadJsonAsset('data/cookbook_guide.json')
     ]);
 
-    let baseRecipes = baseRecipesLoaded;
+    let baseRecipes = baseRecipesLoaded.filter(r => !isExcludedRecipe(r));
     AppState.shoppingGuide = shopData;
     AppState.cookbookGuide = guideData;
 
-    // Immediately merge any previously cached remote/Mealie recipes for instant offline use
+    // Immediately purge any previously cached Sam/Sorted recipes from localStorage and merge clean Mealie recipes
     try {
       const cachedRemote = JSON.parse(localStorage.getItem('clean_cooking_remote_recipes') || '[]');
       if (Array.isArray(cachedRemote) && cachedRemote.length > 0) {
-        baseRecipes = mergeRecipeLists(baseRecipes, cachedRemote, 'cache').merged;
+        const cleanCached = cachedRemote.filter(r => !isExcludedRecipe(r));
+        localStorage.setItem('clean_cooking_remote_recipes', JSON.stringify(cleanCached));
+        if (cleanCached.length > 0) {
+          baseRecipes = mergeRecipeLists(baseRecipes, cleanCached, 'cache').merged;
+        }
       }
     } catch {}
 
     AppState.recipes = baseRecipes;
     updateRecipeCountBadges();
 
-    // Fire background auto-sync from GitHub & Mealie (non-blocking)
+    // Fire background auto-sync from Mealie VPS (non-blocking, Sam/Sorted strictly filtered out)
     setTimeout(() => syncRemoteRecipes(false), 600);
   } catch (err) {
     console.error("Error loading JSON data:", err);
@@ -158,37 +210,26 @@ async function syncRemoteRecipes(showFeedback = false) {
   const icon = document.getElementById('sync-nav-icon');
   const statusEl = document.getElementById('sync-status-banner');
   if (icon) icon.classList.add('animate-spin');
-  if (statusEl) statusEl.textContent = 'Status: Syncing recipes from GitHub & Mealie...';
+  if (statusEl) statusEl.textContent = 'Status: Syncing Halal recipes from Mealie...';
 
   const statusParts = [];
   let remoteCollected = [];
   let totalAddedCount = 0;
 
-  // 1. Auto-sync from GitHub raw recipes.json
+  // 1. Optional custom GitHub raw recipes.json (strictly excludes Sam/Sorted)
   if (settings.githubUrl) {
     try {
       const ghRes = await fetch(settings.githubUrl + '?t=' + Date.now(), { cache: 'no-store' });
       if (ghRes.ok) {
         const ghRecipes = await ghRes.json();
         if (Array.isArray(ghRecipes) && ghRecipes.length > 0) {
-          const normalized = ghRecipes.map(r => {
-            if (r.image && !r.image.startsWith('http') && !r.image.startsWith('data:')) {
-              // Keep bundled paths as-is if already in base, otherwise point to GitHub raw
-              const existsLocally = AppState.recipes.some(localR => localR.id === r.id);
-              if (!existsLocally) {
-                return { ...r, image: DEFAULT_GITHUB_BASE_URL + r.image.replace(/^\//, '') };
-              }
-            }
-            return r;
-          });
-          const res = mergeRecipeLists(AppState.recipes, normalized, 'github');
+          const cleanGh = ghRecipes.filter(r => !isExcludedRecipe(r)).map(r => ({ ...r, subCategory: '' }));
+          const res = mergeRecipeLists(AppState.recipes, cleanGh, 'github');
           AppState.recipes = res.merged;
           totalAddedCount += res.added;
-          remoteCollected = remoteCollected.concat(normalized);
-          statusParts.push(`GitHub: OK (${ghRecipes.length} recipes, +${res.added} new)`);
+          remoteCollected = remoteCollected.concat(cleanGh);
+          statusParts.push(`GitHub: OK (+${res.added} new)`);
         }
-      } else {
-        statusParts.push(`GitHub: Not pushed yet (${ghRes.status})`);
       }
     } catch (e) {
       statusParts.push('GitHub: Offline / unreachable');
@@ -278,8 +319,7 @@ async function syncRemoteRecipes(showFeedback = false) {
           number: 900 + idx,
           title: m.name || 'Mealie Recipe',
           category,
-          subCategory: 'Mealie VPS',
-          subcategory: 'Mealie VPS',
+          subCategory: '',
           nutrition: {
             calories: cals,
             protein: pro,
@@ -298,9 +338,9 @@ async function syncRemoteRecipes(showFeedback = false) {
           ingredientSections: [{ name: 'Ingredients', items: ingredients }],
           instructions,
           notes: m.description || `Synced live from ${base}`,
-          tags: ['Mealie VPS', '100% Halal', ...(Array.isArray(m.tags) ? m.tags.map(t => t.name || t).filter(Boolean) : [])]
+          tags: ['100% Halal', ...(pro >= 40 ? ['Ultra High Protein', 'High Protein'] : pro >= 30 ? ['High Protein'] : []), ...(Array.isArray(m.tags) ? m.tags.map(t => t.name || t).filter(Boolean) : [])]
         };
-      });
+      }).filter(r => !isExcludedRecipe(r));
 
       const res = mergeRecipeLists(AppState.recipes, mealieMapped, 'mealie');
       AppState.recipes = res.merged;
@@ -553,58 +593,16 @@ function switchTab(tab) {
 }
 
 function renderSubcategoryPills() {
+  // Grouping removed — keep recipe browsing clean and flat
   const container = document.getElementById('subcategory-chips-container');
-  if (!container) return;
-
-  const cat = AppState.selectedCategory;
-  if (cat === 'All' || cat === 'Favorites' || cat === 'Hotpot') {
+  if (container) {
     container.innerHTML = '';
     container.classList.add('hidden');
-    return;
   }
-
-  const subs = new Set();
-  AppState.recipes.forEach(r => {
-    if (r.category === cat && r.subCategory) {
-      subs.add(r.subCategory);
-    }
-  });
-
-  if (subs.size <= 1) {
-    container.innerHTML = '';
-    container.classList.add('hidden');
-    return;
-  }
-
-  container.classList.remove('hidden');
-  let html = `
-    <button class="subcat-chip px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${AppState.selectedSubCategory === 'All' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}" data-sub="All">
-      All ${cat}
-    </button>
-  `;
-
-  subs.forEach(s => {
-    const isActive = AppState.selectedSubCategory === s;
-    html += `
-      <button class="subcat-chip px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${isActive ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}" data-sub="${s}">
-        ${s}
-      </button>
-    `;
-  });
-
-  container.innerHTML = html;
-
-  container.querySelectorAll('.subcat-chip').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      AppState.selectedSubCategory = e.currentTarget.dataset.sub;
-      renderSubcategoryPills();
-      filterAndRenderRecipes();
-    });
-  });
 }
 
 function filterAndRenderRecipes() {
-  let list = [...AppState.recipes];
+  let list = [...AppState.recipes].filter(r => !isExcludedRecipe(r));
 
   if (AppState.selectedCategory === 'Favorites') {
     list = list.filter(r => AppState.favorites.has(r.id));
@@ -612,26 +610,23 @@ function filterAndRenderRecipes() {
     list = list.filter(r => r.instantPot && r.instantPot.applicable);
   } else if (AppState.selectedCategory !== 'All') {
     list = list.filter(r => r.category === AppState.selectedCategory);
-    if (AppState.selectedSubCategory !== 'All') {
-      list = list.filter(r => r.subCategory === AppState.selectedSubCategory);
-    }
   }
 
   if (AppState.searchQuery) {
     const q = AppState.searchQuery;
     list = list.filter(r => {
       const matchTitle = r.title.toLowerCase().includes(q);
-      const matchSub = r.subCategory && r.subCategory.toLowerCase().includes(q);
+      const matchCat = r.category && r.category.toLowerCase().includes(q);
       const matchIngr = r.ingredients.some(ing => ing.toLowerCase().includes(q));
       const matchTags = r.tags.some(t => t.toLowerCase().includes(q));
-      return matchTitle || matchSub || matchIngr || matchTags;
+      return matchTitle || matchCat || matchIngr || matchTags;
     });
   }
 
   if (AppState.filterMinProtein > 0) {
     list = list.filter(r => r.nutrition.protein >= AppState.filterMinProtein);
   }
-  if (AppState.filterMaxCalories < 1000) {
+  if (AppState.filterMaxCalories < 1100) {
     list = list.filter(r => r.nutrition.calories <= AppState.filterMaxCalories);
   }
 
@@ -672,7 +667,7 @@ function filterAndRenderRecipes() {
 
   const countEl = document.getElementById('results-count');
   if (countEl) {
-    countEl.innerHTML = `Showing <span class="font-bold text-emerald-400">${list.length}</span> 100% Halal recipes • Metric units`;
+    countEl.innerHTML = `Showing <span class="font-bold text-emerald-400">${list.length}</span> 100% Halal high-protein recipes • Metric units`;
   }
 
   const grid = document.getElementById('recipes-grid');
@@ -782,8 +777,8 @@ function renderRecipeCard(r) {
               <i data-lucide="shield-check" class="w-3 h-3 text-emerald-400"></i> Halal
             </span>
             ${isIp ? `
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 backdrop-blur-md flex items-center gap-1" title="Pressure Cooker & Hotpot (Instant Pot Pro) instructions available">
-                <i data-lucide="gauge" class="w-3 h-3 text-amber-400"></i> Pressure Cooker / Hotpot
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 backdrop-blur-md flex items-center gap-1" title="Pressure Cooker & Air Fryer instructions available">
+                <i data-lucide="gauge" class="w-3 h-3 text-amber-400"></i> Instant Pot / Air Fryer
               </span>
             ` : ''}
           </div>
@@ -798,7 +793,7 @@ function renderRecipeCard(r) {
         </div>
 
         <div class="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-xs text-slate-300 z-10">
-          <span class="font-medium text-slate-300 truncate max-w-[65%]">${r.subCategory || r.category}</span>
+          <span class="font-semibold text-emerald-300 bg-black/60 px-2 py-0.5 rounded text-[11px]">${r.category}</span>
           <span class="bg-black/60 px-2 py-0.5 rounded text-[11px] text-slate-300 flex items-center gap-1">
             <i data-lucide="users" class="w-3 h-3"></i> ${r.nutrition.servings}
           </span>
@@ -852,7 +847,6 @@ function resetFilters() {
   });
 
   AppState.selectedSubCategory = 'All';
-  renderSubcategoryPills();
 
   AppState.filterMinProtein = 0;
   const pSlider = document.getElementById('min-protein-slider');
@@ -860,18 +854,23 @@ function resetFilters() {
   const pDisp = document.getElementById('min-protein-display');
   if (pDisp) pDisp.innerText = '0g';
 
-  AppState.filterMaxCalories = 1000;
+  AppState.filterMaxCalories = 1100;
   const cSlider = document.getElementById('max-cal-slider');
-  if (cSlider) cSlider.value = 1000;
+  if (cSlider) cSlider.value = 1100;
   const cDisp = document.getElementById('max-cal-display');
-  if (cDisp) cDisp.innerText = '1000 kcal';
+  if (cDisp) cDisp.innerText = '1100 kcal';
 
   AppState.activeTag = 'All';
   document.querySelectorAll('.quick-tag-btn').forEach(b => b.classList.remove('active-tag'));
 
-  AppState.sortBy = 'default';
+  AppState.sortBy = 'protein-desc';
   const sortSel = document.getElementById('sort-select');
-  if (sortSel) sortSel.value = 'default';
+  if (sortSel) sortSel.value = 'protein-desc';
+
+  if (AppState.fridgeIngredients && AppState.fridgeIngredients.length > 0) {
+    AppState.fridgeIngredients = [];
+    if (typeof renderFridgeChips === 'function') renderFridgeChips();
+  }
 
   filterAndRenderRecipes();
 }
@@ -965,7 +964,7 @@ function renderModalContent() {
   document.getElementById('modal-category-badge').innerHTML = `
     <span class="flex items-center gap-1.5">
       <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-400"></i>
-      100% Halal • ${r.category} • ${r.subCategory || ''}
+      100% Halal • ${r.category} • ${r.nutrition.protein}g Protein
     </span>
   `;
   document.getElementById('modal-image').src = r.image;
@@ -1659,14 +1658,24 @@ function calculateBmrAndTargets() {
 function updateBmrCalculation() {
   const genderEl = document.getElementById('prep-gender');
   const ageEl = document.getElementById('prep-age');
-  const heightEl = document.getElementById('prep-height');
+  const heightFtEl = document.getElementById('prep-height-ft');
+  const heightInEl = document.getElementById('prep-height-in');
+  const heightHintEl = document.getElementById('prep-height-cm-hint');
   const weightEl = document.getElementById('prep-weight');
   const actEl = document.getElementById('prep-activity');
   const goalEl = document.getElementById('prep-goal');
 
   if (genderEl) AppState.userProfile.gender = genderEl.value;
-  if (ageEl) AppState.userProfile.age = parseInt(ageEl.value) || 25;
-  if (heightEl) AppState.userProfile.height = parseFloat(heightEl.value) || 178;
+  if (ageEl) AppState.userProfile.age = parseInt(ageEl.value) || 28;
+  if (heightFtEl || heightInEl) {
+    const ft = parseInt(heightFtEl ? heightFtEl.value : '5', 10);
+    const inch = parseInt(heightInEl ? heightInEl.value : '0', 10);
+    const safeFt = isNaN(ft) ? 5 : Math.max(3, Math.min(8, ft));
+    const safeIn = isNaN(inch) ? 0 : Math.max(0, Math.min(11, inch));
+    const cm = feetInchesToCm(safeFt, safeIn);
+    AppState.userProfile.height = cm;
+    if (heightHintEl) heightHintEl.textContent = `${cm} cm`;
+  }
   if (weightEl) AppState.userProfile.weight = parseFloat(weightEl.value) || 80;
   if (actEl) AppState.userProfile.activity = parseFloat(actEl.value) || 1.55;
   if (goalEl) AppState.userProfile.goal = goalEl.value;
@@ -1972,7 +1981,7 @@ function renderMealPrepSection() {
               <div class="p-3.5 flex-1 flex flex-col justify-between space-y-2">
                 <div>
                   <h4 class="font-heading font-bold text-sm text-slate-100 group-hover:text-emerald-400 transition line-clamp-1">${r.title}</h4>
-                  <p class="text-[11px] text-slate-400 line-clamp-1">${r.subCategory || r.category}</p>
+                  <p class="text-[11px] text-slate-400 line-clamp-1">${r.category} • 100% Halal</p>
                 </div>
                 <div class="grid grid-cols-2 gap-1.5 p-2 rounded-xl bg-slate-900/90 text-center text-xs">
                   <div>
@@ -2546,14 +2555,19 @@ function loadUserProfile() {
   const p = AppState.userProfile;
   const genderEl = document.getElementById('prep-gender');
   const ageEl = document.getElementById('prep-age');
-  const heightEl = document.getElementById('prep-height');
+  const heightFtEl = document.getElementById('prep-height-ft');
+  const heightInEl = document.getElementById('prep-height-in');
+  const heightHintEl = document.getElementById('prep-height-cm-hint');
   const weightEl = document.getElementById('prep-weight');
   const actEl = document.getElementById('prep-activity');
   const goalEl = document.getElementById('prep-goal');
 
   if (genderEl && p.gender) genderEl.value = p.gender;
   if (ageEl && p.age) ageEl.value = p.age;
-  if (heightEl && p.height) heightEl.value = p.height;
+  const ftIn = cmToFeetInches(p.height || 176);
+  if (heightFtEl) heightFtEl.value = ftIn.feet;
+  if (heightInEl) heightInEl.value = ftIn.inches;
+  if (heightHintEl) heightHintEl.textContent = `${Math.round(p.height || 176)} cm`;
   if (weightEl && p.weight) weightEl.value = p.weight;
   if (actEl && p.activity) actEl.value = p.activity;
   if (goalEl && p.goal) goalEl.value = p.goal;

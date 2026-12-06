@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Clean Cooking — 100% Halal Cookbook App (1,418 Recipes)</title>
+  <title>Clean Cooking — 500 High-Protein 100% Halal Recipes</title>
   <script src="vendor/tailwind.js"></script>
   <script>
     tailwind.config = {
@@ -75,8 +75,8 @@
             <span class="font-heading font-black text-base sm:text-xl tracking-tight text-white flex items-center gap-1.5 truncate">
               CLEAN <span class="text-emerald-400">COOKING</span>
             </span>
-            <span class="block text-[9px] sm:text-[10px] text-slate-400 uppercase tracking-wider font-semibold font-mono truncate">
-              100% Halal • 1,418 Recipes • By Kash
+            <span id="brand-recipe-subtitle" class="block text-[9px] sm:text-[10px] text-slate-400 uppercase tracking-wider font-semibold font-mono truncate">
+              100% Halal • 500 High-Protein Recipes • By Kash
             </span>
           </div>
         </div>
@@ -92,7 +92,7 @@
       <nav class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 md:pb-0 -mx-1 px-1">
         <button class="nav-tab-btn flex-shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold border transition text-emerald-400 border-emerald-500 bg-emerald-500/10" data-tab="recipes">
           <i data-lucide="book-open" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
-          <span>Recipes (1,418)</span>
+          <span>Recipes (500)</span>
         </button>
         <button class="nav-tab-btn flex-shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold border transition text-slate-400 border-transparent hover:text-slate-200" data-tab="drinks">
           <i data-lucide="coffee" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-pink-400"></i>
@@ -130,7 +130,7 @@
             <input 
               type="text" 
               id="search-input" 
-              placeholder="Search 1,418 Halal recipes (Sam the Cooking Guy, Sorted Food, High-Protein, Lean Bulking)..." 
+              placeholder="Search 500 high-protein Halal recipes (Chicken Tikka, Peri-Peri, Salmon, Steak, Oats, Air Fryer)..." 
               class="w-full pl-11 pr-10 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
             >
             <button id="clear-search-btn" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1" title="Clear search">
@@ -141,50 +141,45 @@
           <!-- Sort Select -->
           <div class="flex items-center gap-2 sm:w-60">
             <select id="sort-select" class="w-full py-3 px-3.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 font-medium cursor-pointer">
-              <option value="default">Default Order</option>
-              <option value="protein-desc">Highest Protein First</option>
+              <option value="protein-desc" selected>Highest Protein First</option>
               <option value="efficiency">Highest Protein Efficiency (g/100cal)</option>
               <option value="calories-asc">Lowest Calories (Cutting)</option>
               <option value="calories-desc">Highest Calories (Bulking)</option>
               <option value="title">Alphabetical (A - Z)</option>
+              <option value="default">Default Order</option>
             </select>
           </div>
         </div>
 
-        <!-- Category Nav Pills -->
+        <!-- Flat Meal-Time Nav Pills (No sub-grouping!) -->
         <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition active-cat" data-cat="All">
-            All Halal (1,418)
-          </button>
-          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition text-amber-300 border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20" data-cat="Hotpot">
-            ⚡ Pressure Cooker / Hotpot (277)
-          </button>
-          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition text-pink-300" data-cat="Drinks">
-            ☕ Drinks & Pink Tea (21)
-          </button>
-          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Breakfast">
-            🍳 Breakfast (68)
-          </button>
-          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Lunch">
-            🥪 Lunch (52)
+            All Halal (500)
           </button>
           <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Dinner">
-            🍗 Dinner (87)
+            🍗 Dinner (182)
+          </button>
+          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Lunch">
+            🥪 Lunch (102)
+          </button>
+          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Breakfast">
+            🍳 Breakfast (106)
           </button>
           <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition" data-cat="Snacks">
-            🍪 Snacks & Desserts (49)
+            🍪 Snacks & Desserts (73)
+          </button>
+          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition text-pink-300" data-cat="Drinks">
+            🥤 Shakes & Drinks (37)
+          </button>
+          <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition text-amber-300 border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20" data-cat="Hotpot">
+            ⚡ Pressure Cooker / Air Fryer (439)
           </button>
           <button class="cat-pill-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition flex items-center gap-1.5 text-rose-400" data-cat="Favorites">
             <i data-lucide="heart" class="w-3.5 h-3.5 fill-rose-500 text-rose-500"></i> Saved
           </button>
         </div>
 
-        <!-- Dynamic Subcategory Chips -->
-        <div id="subcategory-chips-container" class="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-slate-800/60 hidden">
-          <!-- Populated by JS -->
-        </div>
-
-        <!-- Macro Slider Filters & Quick Tags Row -->
+        <!-- Macro Slider Filters & Flat Quick Filters Row -->
         <div class="pt-3 border-t border-slate-800/60 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <!-- Protein Slider -->
           <div class="space-y-1.5">
@@ -204,17 +199,19 @@
             <input type="range" id="max-cal-slider" min="100" max="1100" step="50" value="1100" class="w-full accent-amber-500 bg-slate-800 h-2 rounded-lg cursor-pointer">
           </div>
 
-          <!-- Quick Tags -->
+          <!-- Quick Macro & Protein Source Filters -->
           <div class="space-y-1.5">
-            <span class="text-slate-400 font-semibold block">Cookbook & Goals:</span>
+            <span class="text-slate-400 font-semibold block">Quick Filters:</span>
             <div class="flex flex-wrap gap-1">
-              <button class="quick-tag-btn px-2 py-1 rounded bg-orange-500/20 text-orange-300 hover:bg-orange-500/30 text-[11px] font-bold border border-orange-500/40" data-tag="Sam the Cooking Guy">🔥 Sam the Cooking Guy (1,039)</button>
-              <button class="quick-tag-btn px-2 py-1 rounded bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-[11px] font-bold border border-sky-500/40" data-tag="Sorted Food">🍽️ Sorted Food (102)</button>
-              <button class="quick-tag-btn px-2 py-1 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 text-[11px] font-bold border border-amber-500/40" data-tag="Lean Bulking">💪 Lean Bulking (72)</button>
-              <button class="quick-tag-btn px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 text-[11px] font-bold border border-emerald-500/40" data-tag="High Protein">High Protein (30g+)</button>
-              <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Air Fryer">Air Fryer</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 text-[11px] font-bold border border-emerald-500/40" data-tag="Ultra High Protein">💪 40g+ Protein</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-teal-500/20 text-teal-300 hover:bg-teal-500/30 text-[11px] font-bold border border-teal-500/40" data-tag="High Protein">⚡ 30g+ Protein</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 text-[11px] font-bold border border-amber-500/40" data-tag="Air Fryer">🔥 Air Fryer</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Under 500 Cals">Under 500 Cals</button>
               <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Chicken">Chicken</button>
               <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Beef">Beef</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Lamb">Lamb</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Seafood">Seafood</button>
+              <button class="quick-tag-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium" data-tag="Meal Prep Friendly">Meal Prep</button>
             </div>
           </div>
         </div>
@@ -241,7 +238,7 @@
 
       <!-- Results Stats Banner -->
       <div class="flex items-center justify-between text-xs text-slate-400 px-1">
-        <span id="results-count">Loading 1,418 recipes...</span>
+        <span id="results-count">Loading 500 high-protein Halal recipes...</span>
         <button onclick="resetFilters()" class="text-emerald-400 hover:underline font-semibold flex items-center gap-1">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Reset Filters
         </button>
@@ -280,7 +277,7 @@
               <i data-lucide="sparkles" class="w-4 h-4"></i> Auto-Suggest Plan
             </button>
             <button onclick="openMealPrepPickerModal()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-1.5">
-              <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Browse 277 Meals
+              <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Browse 500 Meals
             </button>
             <button onclick="exportMealPrepToShoppingList()" class="px-3.5 py-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-bold hover:bg-emerald-500/20 transition flex items-center gap-1.5 shadow">
               <i data-lucide="shopping-bag" class="w-4 h-4"></i> Export Batch Groceries
@@ -310,11 +307,14 @@
             </div>
             <div>
               <label class="block text-slate-400 font-semibold mb-1">Age (years):</label>
-              <input type="number" id="prep-age" value="25" min="15" max="100" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+              <input type="number" id="prep-age" value="28" min="15" max="100" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
             </div>
             <div>
-              <label class="block text-slate-400 font-semibold mb-1">Height (cm):</label>
-              <input type="number" id="prep-height" value="178" min="100" max="230" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+              <label class="block text-slate-400 font-semibold mb-1">Height (ft / in) <span id="prep-height-cm-hint" class="text-emerald-400 font-mono">175 cm</span>:</label>
+              <div class="grid grid-cols-2 gap-1.5">
+                <input type="number" id="prep-height-ft" value="5" min="3" max="8" placeholder="ft" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+                <input type="number" id="prep-height-in" value="9" min="0" max="11" placeholder="in" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+              </div>
             </div>
             <div>
               <label class="block text-slate-400 font-semibold mb-1">Weight (kg):</label>
@@ -585,7 +585,7 @@
           </div>
           <div>
             <h3 class="font-heading font-black text-lg text-white">Clean Cooking App</h3>
-            <p class="text-xs text-slate-400">277 100% Halal High-Protein Recipes • Step Timers & Checkboxes • Pressure Cooker & Hotpot Pro Ready</p>
+            <p class="text-xs text-slate-400">500 100% Halal High-Protein Recipes • Step Timers &amp; Checkboxes • Pressure Cooker &amp; Air Fryer Ready</p>
           </div>
         </div>
         <div class="px-5 py-2.5 rounded-xl bg-slate-950/80 border border-emerald-500/40 text-sm font-heading font-bold text-slate-200 flex items-center gap-2 shadow-lg">
@@ -775,7 +775,7 @@
             <i data-lucide="chef-hat" class="w-5 h-5 text-emerald-400"></i>
             Select Meals for Meal Prep Batch
           </h3>
-          <p class="text-xs text-slate-400">Choose from all 277 Halal recipes to add directly into your batch meal prep.</p>
+          <p class="text-xs text-slate-400">Choose from all 500 high-protein Halal recipes to add directly into your batch meal prep.</p>
         </div>
         <button onclick="closeMealPrepPickerModal()" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition">
           <i data-lucide="x" class="w-5 h-5"></i>
@@ -857,7 +857,7 @@
   <footer class="border-t border-slate-800/80 bg-[#090d16] py-8 text-center text-xs text-slate-500 mt-12">
     <div class="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
       <div class="text-center sm:text-left">
-        <p class="text-slate-400 font-medium">Clean Cooking App • 1,418 100% Halal Recipes • Sam the Cooking Guy, Sorted Food &amp; High-Protein Guides</p>
+        <p class="text-slate-400 font-medium">Clean Cooking App • 500 High-Protein 100% Halal Recipes • Air Fryer, Instant Pot &amp; Meal Prep Guides</p>
         <p class="font-mono text-emerald-400/80 text-[11px] mt-0.5">
           Strictly Metric Units • Hosted live on <a href="https://meals.kashjelly.vip/login" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-300">meals.kashjelly.vip</a>
         </p>
@@ -869,6 +869,6 @@
     </div>
   </footer>
 
-  <script src="js/app.js?v=3.0"></script>
+  <script src="js/app.js?v=3.3"></script>
 </body>
 </html>
