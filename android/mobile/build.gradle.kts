@@ -13,13 +13,38 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.2.1"
+        versionCode = 11
+        versionName = "3.2.2"
+    }
+
+    signingConfigs {
+        val ksPath = System.getenv("IRONPULSE_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            create("ironpulse") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("IRONPULSE_KEYSTORE_PASS")
+                keyAlias = System.getenv("IRONPULSE_KEY_ALIAS") ?: "ironpulse"
+                keyPassword = System.getenv("IRONPULSE_KEY_PASS")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
+        val persistentSigning = signingConfigs.findByName("ironpulse")
+        debug {
+            if (persistentSigning != null) {
+                signingConfig = persistentSigning
+            }
+        }
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
+            if (persistentSigning != null) {
+                signingConfig = persistentSigning
+            }
         }
     }
 
@@ -50,6 +75,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 

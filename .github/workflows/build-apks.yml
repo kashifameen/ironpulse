@@ -27,15 +27,41 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Run Unit Tests & Build Mobile + Wear OS APKs
-        working-directory: android
-        run: gradle :mobile:testDebugUnitTest :mobile:assembleDebug :wear:assembleDebug --no-daemon
+      - name: Decode Persistent IronPulse Signing Keystore
+        env:
+          IRONPULSE_KEYSTORE_BASE64: ${{ secrets.IRONPULSE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$IRONPULSE_KEYSTORE_BASE64" ]; then
+            echo "ERROR: IRONPULSE_KEYSTORE_BASE64 secret is missing!"
+            exit 1
+          fi
+          printf '%s' "$IRONPULSE_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/ironpulse-release.jks"
+          chmod 600 "${RUNNER_TEMP}/ironpulse-release.jks"
 
-      - name: Prepare Release APKs
+      - name: Run Unit Tests & Build Signed Release Phone + Wear OS APKs
+        working-directory: android
+        env:
+          IRONPULSE_KEYSTORE_PATH: ${{ runner.temp }}/ironpulse-release.jks
+          IRONPULSE_KEYSTORE_PASS: ${{ secrets.IRONPULSE_KEYSTORE_PASS }}
+          IRONPULSE_KEY_ALIAS: ${{ secrets.IRONPULSE_KEY_ALIAS }}
+          IRONPULSE_KEY_PASS: ${{ secrets.IRONPULSE_KEY_PASS }}
+        run: gradle :mobile:testDebugUnitTest :mobile:assembleRelease :wear:assembleRelease --no-daemon
+
+      - name: Prepare & Verify Signed Release APKs
         run: |
           mkdir -p release-apks
-          cp android/mobile/build/outputs/apk/debug/mobile-debug.apk release-apks/IronPulse-Android-Phone.apk
-          cp android/wear/build/outputs/apk/debug/wear-debug.apk release-apks/IronPulse-WearOS-Watch.apk
+          cp android/mobile/build/outputs/apk/release/mobile-release.apk release-apks/IronPulse-Android-Phone.apk
+          cp android/wear/build/outputs/apk/release/wear-release.apk release-apks/IronPulse-WearOS-Watch.apk
+
+          # Verify both APKs are signed with the exact same persistent certificate so in-place updates always succeed
+          PHONE_SHA=$(keytool -printcert -jarfile release-apks/IronPulse-Android-Phone.apk | grep "SHA256:" | head -n1 | tr -d '[:space:]')
+          WEAR_SHA=$(keytool -printcert -jarfile release-apks/IronPulse-WearOS-Watch.apk | grep "SHA256:" | head -n1 | tr -d '[:space:]')
+          echo "Phone APK cert: $PHONE_SHA"
+          echo "Wear APK cert:  $WEAR_SHA"
+          if [ -z "$PHONE_SHA" ] || [ "$PHONE_SHA" != "$WEAR_SHA" ]; then
+            echo "ERROR: APK signing certificates missing or mismatched!"
+            exit 1
+          fi
 
       - name: Upload Android Phone APK Artifact
         uses: actions/upload-artifact@v4
@@ -58,10 +84,9 @@ jobs:
           gh release create "$TAG" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (Android Phone + Wear OS APKs)" \
-            --notes "## What's New in $TAG — Pro Barcode Scanner + Live VPS FatSecret Integration
-          - **Live FatSecret 1.9M-Food Integration (Zero Keys Needed on Phone!)**: IronPulse now connects directly to your self-hosted VPS FatSecret static-IP proxy (\`ironpulse.kashjelly.vip/api/v1/nutrition/fatsecret/*\`) for **parallel UK/global supermarket food search** (Tesco, Sainsbury's, Aldi, Lidl, M&S, Nando's, Greggs & more!), **smart UPC-to-FatSecret barcode bridging** (works even on Basic scope, and auto-upgrades to direct FatSecret barcode lookup once Premier Free is active!), and live diagnostics in **Settings → Test All Connected Food APIs**.
-          - **8-Stage Multi-Database Barcode Waterfall**: Scans check **Personal Barcode Vault (0ms offline)** → **Offline 300-Item Cache (0ms)** → **Open Food Facts v2 (4M+ UK/EU/Global)** → **USDA FoodData Central (400K+ Branded & Foundation)** → **FatSecret Platform (1.9M+ via VPS proxy)** → **Nutritionix (800K+)** → **Edamam (900K+)** → **UPCitemdb Retail Fallback**.
-          - **On-Device Nutrition Label OCR Scanner (Google ML Kit)**: Point your camera at any UK/EU \`Typical Values per 100g\` or US \`Nutrition Facts\` label to auto-extract macros & save permanently into your offline **Personal Barcode Vault**.
-          - **Flagship Hardware Camera Scanning UX**: Retail-only barcode format filtering (EAN-13, EAN-8, UPC-A, UPC-E, CODE-128, ITF), GS1 check-digit validation + UPC-E→UPC-A expansion, 2-frame lock, **Tap-to-Focus**, **\`1× / 1.6× / 2.4×\` Zoom**, **Torch**, **Scan from Photo**, **Continuous Multi-Scan Basket Mode**, animated scan laser, and **Haptic + Beep** feedback.
-          - **Expanded Halal Intelligence & Macro Breakdown**: Source Database badge, **Nutri-Score (A–E)**, **NOVA Processing Group (1–4)**, visual Protein/Carbs/Fat calorie split bar, Saturated Fat & Sodium, **Edit & Override to My Vault**, and expanded Halal ingredient warnings."
+            --title "IronPulse $TAG (Signed Release APKs — In-Place Updates Fixed!)" \
+            --notes "## What's New in $TAG — Permanent APK Signing Key (Seamless In-Place Updates!)
+          - **Fixed Failed In-Place APK Updates Forever**: Previously, every ephemeral GitHub Actions runner generated a brand-new random \`debug.keystore\`, causing Android to reject updates with a package signature conflict. Both **Phone** and **Wear OS** APKs are now built as **signed Release APKs** using a permanent 30-year IronPulse signing certificate (verified identical across both APKs in CI!).
+          - **One-Time Migration Note**: Because your currently installed \`v3.2.1\` used an ephemeral debug key, uninstall \`v3.2.1\` **one final time** before installing \`$TAG\`. Every future release (\`v3.2.3\`, \`v3.3.0\`, \`v4.0.0\`, ...) will install cleanly right over the top as an in-place update preserving 100% of your workouts, barcode vault, settings & history!
+          - **Bonus Speed & Watch Sync Upgrade**: Release builds run faster (non-debuggable Jetpack Compose runtime) and guarantee identical Phone ↔ Wear OS signing certificates required by the Wear OS Data Layer API.
+          - **Everything from v3.2.1 Included**: Live VPS-proxied **FatSecret 1.9M UK/Global food search & UPC-to-FatSecret barcode bridge**, **8-Stage Multi-Database Barcode Waterfall**, **On-Device ML Kit Nutrition Label OCR**, **Personal Barcode Vault**, **Continuous Multi-Scan Basket**, **Clean Cooking (1,418 Halal Recipes)**, **Reddit All-Stars Analytics**, and **Fitbit Air MCP**."

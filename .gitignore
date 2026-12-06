@@ -14,3 +14,6 @@ android/**/build/
 *.iml
 .idea/
 .DS_Store
+*.jks
+*.keystore
+*.p12
