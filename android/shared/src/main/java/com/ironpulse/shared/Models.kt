@@ -324,6 +324,7 @@ data class DailyMacroTargets(
 @Serializable
 data class AppSettings(
     val hasCompletedOnboarding: Boolean = false,
+    val hasSeenFeatureGuide: Boolean = false,
     val userAge: Int? = null,
     val userHeightCm: Int? = null,
     val userGender: String = "male", // male, female

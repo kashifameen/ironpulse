@@ -312,8 +312,14 @@
             <div>
               <label class="block text-slate-400 font-semibold mb-1">Height (ft / in) <span id="prep-height-cm-hint" class="text-emerald-400 font-mono">175 cm</span>:</label>
               <div class="grid grid-cols-2 gap-1.5">
-                <input type="number" id="prep-height-ft" value="5" min="3" max="8" placeholder="ft" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
-                <input type="number" id="prep-height-in" value="9" min="0" max="11" placeholder="in" oninput="updateBmrCalculation()" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+                <div class="relative flex items-center">
+                  <input type="number" id="prep-height-ft" value="5" min="3" max="8" placeholder="5" oninput="updateBmrCalculation()" class="w-full p-2.5 pr-8 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+                  <span class="absolute right-2.5 text-[11px] font-bold text-cyan-400 pointer-events-none">ft</span>
+                </div>
+                <div class="relative flex items-center">
+                  <input type="number" id="prep-height-in" value="9" min="0" max="11" placeholder="9" oninput="updateBmrCalculation()" class="w-full p-2.5 pr-8 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono font-bold focus:outline-none focus:border-emerald-500">
+                  <span class="absolute right-2.5 text-[11px] font-bold text-cyan-400 pointer-events-none">in</span>
+                </div>
               </div>
             </div>
             <div>

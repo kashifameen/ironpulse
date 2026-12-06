@@ -18,9 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -59,6 +62,7 @@ import com.ironpulse.app.ui.theme.TextPrimary
 fun SettingsScreen(
     vm: IronPulseViewModel,
     onClose: (() -> Unit)? = null,
+    onOpenFeatureGuide: (() -> Unit)? = null,
 ) {
     val settings by vm.settings.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
@@ -83,11 +87,14 @@ fun SettingsScreen(
     var email by remember(settings.userEmail) { mutableStateOf(settings.userEmail) }
     var username by remember(settings.username) { mutableStateOf(settings.username) }
     var ageText by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
-    val initFtIn = remember {
-        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(settings.userHeightCm ?: 176)
+    val initCm = settings.userHeightCm ?: 176
+    val initFtIn = remember(initCm) {
+        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(initCm)
     }
+    var useFeetInchesHeight by remember { mutableStateOf(true) }
     var heightFeetText by remember { mutableStateOf(initFtIn.first.toString()) }
     var heightInchesText by remember { mutableStateOf(initFtIn.second.toString()) }
+    var heightCmText by remember { mutableStateOf(initCm.toString()) }
     var password by remember { mutableStateOf("") }
     var goalWeightText by remember(settings.goalBodyWeight) {
         mutableStateOf(settings.goalBodyWeight?.let { ProgressiveOverloadEngine.formatWeight(it) } ?: "")
@@ -114,6 +121,38 @@ fun SettingsScreen(
             }
         }
 
+        // Help & App Feature Guide Card (Always accessible!)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, EmeraldPr.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Help & App Feature Guide", color = EmeraldPr, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text(
+                    "Need a quick walkthrough of mid-workout swapping, plan customization, barcode scanning, 500 Halal recipes & recovery tools?",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                Button(
+                    onClick = {
+                        onClose?.invoke()
+                        if (onOpenFeatureGuide != null) onOpenFeatureGuide() else vm.openFeatureGuide()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.Black)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open App Feature Guide", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                }
+            }
+        }
+
         // Athlete Profile Card (Name, Age, Height ft/in, Goal & Re-run Setup)
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
@@ -134,61 +173,129 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = ageText,
+                    onValueChange = { txt ->
+                        val clean = txt.filter { it.isDigit() }.take(3)
+                        ageText = clean
+                        vm.updateSettings { s -> s.copy(userAge = clean.toIntOrNull()) }
+                    },
+                    label = { Text("Age (years)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Dedicated Spacious Height (Feet & Inches / cm) Controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (useFeetInchesHeight) "Height (Feet & Inches)" else "Height (Centimetres)",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = useFeetInchesHeight,
+                            onClick = {
+                                if (!useFeetInchesHeight) {
+                                    val cm = heightCmText.toIntOrNull()?.coerceIn(120, 230) ?: (settings.userHeightCm ?: 176)
+                                    val (f, i) = com.ironpulse.app.data.NutritionEngine.cmToFeetInches(cm)
+                                    heightFeetText = f.toString()
+                                    heightInchesText = i.toString()
+                                    useFeetInchesHeight = true
+                                }
+                            },
+                            label = { Text("ft & in", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        )
+                        FilterChip(
+                            selected = !useFeetInchesHeight,
+                            onClick = {
+                                if (useFeetInchesHeight) {
+                                    heightCmText = (settings.userHeightCm ?: 176).toString()
+                                    useFeetInchesHeight = false
+                                }
+                            },
+                            label = { Text("cm", fontSize = 11.sp) },
+                        )
+                    }
+                }
+
+                if (useFeetInchesHeight) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = heightFeetText,
+                            onValueChange = { txt ->
+                                val clean = txt.filter { it.isDigit() }.take(1)
+                                heightFeetText = clean
+                                val ft = clean.toIntOrNull()
+                                if (ft != null && ft in 3..8) {
+                                    val inch = (heightInchesText.toIntOrNull() ?: 0).coerceIn(0, 11)
+                                    val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
+                                    heightCmText = cm.toString()
+                                    vm.updateSettings { s -> s.copy(userHeightCm = cm) }
+                                }
+                            },
+                            label = { Text("Feet") },
+                            placeholder = { Text("5") },
+                            suffix = { Text("ft", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = heightInchesText,
+                            onValueChange = { txt ->
+                                val raw = txt.filter { it.isDigit() }.take(2)
+                                val num = raw.toIntOrNull()
+                                val clean = if (num != null && num > 11) "11" else raw
+                                heightInchesText = clean
+                                val ft = heightFeetText.toIntOrNull()
+                                if (ft != null && ft in 3..8) {
+                                    val inch = (clean.toIntOrNull() ?: 0).coerceIn(0, 11)
+                                    val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
+                                    heightCmText = cm.toString()
+                                    vm.updateSettings { s -> s.copy(userHeightCm = cm) }
+                                }
+                            },
+                            label = { Text("Inches") },
+                            placeholder = { Text("9") },
+                            suffix = { Text("in", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
                     OutlinedTextField(
-                        value = ageText,
+                        value = heightCmText,
                         onValueChange = { txt ->
                             val clean = txt.filter { it.isDigit() }.take(3)
-                            ageText = clean
-                            vm.updateSettings { s -> s.copy(userAge = clean.toIntOrNull()) }
-                        },
-                        label = { Text("Age") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(0.95f),
-                    )
-                    OutlinedTextField(
-                        value = heightFeetText,
-                        onValueChange = { txt ->
-                            val clean = txt.filter { it.isDigit() }.take(1)
-                            heightFeetText = clean
-                            val ft = clean.toIntOrNull()
-                            if (ft != null && ft in 3..8) {
-                                val inch = (heightInchesText.toIntOrNull() ?: 0).coerceIn(0, 11)
-                                val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
+                            heightCmText = clean
+                            clean.toIntOrNull()?.takeIf { it in 120..230 }?.let { cm ->
+                                val (f, i) = com.ironpulse.app.data.NutritionEngine.cmToFeetInches(cm)
+                                heightFeetText = f.toString()
+                                heightInchesText = i.toString()
                                 vm.updateSettings { s -> s.copy(userHeightCm = cm) }
                             }
                         },
-                        label = { Text("Height (ft)") },
-                        placeholder = { Text("5") },
+                        label = { Text("Height") },
+                        placeholder = { Text("176") },
+                        suffix = { Text("cm", color = CyanAccent, fontWeight = FontWeight.Bold) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = heightInchesText,
-                        onValueChange = { txt ->
-                            val raw = txt.filter { it.isDigit() }.take(2)
-                            val num = raw.toIntOrNull()
-                            val clean = if (num != null && num > 11) "11" else raw
-                            heightInchesText = clean
-                            val ft = heightFeetText.toIntOrNull()
-                            if (ft != null && ft in 3..8) {
-                                val inch = (clean.toIntOrNull() ?: 0).coerceIn(0, 11)
-                                val cm = com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch)
-                                vm.updateSettings { s -> s.copy(userHeightCm = cm) }
-                            }
-                        },
-                        label = { Text("Height (in)") },
-                        placeholder = { Text("9") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
                 settings.userHeightCm?.let { cm ->
+                    val (dispFt, dispIn) = com.ironpulse.app.data.NutritionEngine.cmToFeetInches(cm)
                     Text(
-                        text = "Saved height: ${heightFeetText.ifBlank { "5" }} ft ${heightInchesText.ifBlank { "0" }} in ($cm cm)",
+                        text = "Saved height: $dispFt ft $dispIn in ($cm cm)",
                         color = CyanAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,

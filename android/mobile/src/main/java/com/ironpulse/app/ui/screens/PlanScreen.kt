@@ -125,7 +125,9 @@ fun PlanScreen(
     var importText by remember { mutableStateOf("") }
     var importStatus by remember { mutableStateOf<String?>(null) }
     var quoteOffset by remember { mutableIntStateOf(0) }
-    val (planQuote, planQuoteAuthor) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset + 3) }
+    val planCurated = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset + 3) }
+    val planQuote = planCurated.text
+    val planQuoteAuthor = planCurated.attribution
 
     // Discover filters
     var discoverFilter by remember { mutableStateOf("all") }
@@ -199,7 +201,7 @@ fun PlanScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("✨ STRONG BELIEVER MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(planCurated.badge, color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = "\"$planQuote\"",
@@ -267,6 +269,36 @@ fun PlanScreen(
                             }
                         }
 
+                        Spacer(Modifier.height(10.dp))
+
+                        // Prominent Swap-in-Plans Callout Banner
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SunsetOrange.copy(alpha = 0.14f))
+                                .border(1.dp, SunsetOrange.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(22.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Swap Exercises Right Inside Your Plan",
+                                    color = SunsetOrange,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    "Tap the orange Swap button on any exercise below to change equipment (Dumbbells, Barbells, Machines, Cables) — you can also swap mid-workout if a machine is taken.",
+                                    color = TextPrimary.copy(alpha = 0.9f),
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.height(12.dp))
 
                         plan.routines.forEach { routine ->
@@ -320,7 +352,7 @@ fun PlanScreen(
 
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            "Tap any exercise or ⓘ for How-To form guide • Tap ⇄ to swap",
+                                            "Tap any exercise or ⓘ for How-To guide • Tap Swap to replace in plan",
                                             color = TextMuted,
                                             fontSize = 11.sp,
                                         )
@@ -340,7 +372,7 @@ fun PlanScreen(
                                                     .clickable {
                                                         inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target)
                                                     }
-                                                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                                    .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -367,10 +399,13 @@ fun PlanScreen(
                                                         )
                                                     }
                                                 }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
                                                     IconButton(
                                                         onClick = { inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target) },
-                                                        modifier = Modifier.size(32.dp),
+                                                        modifier = Modifier.size(30.dp),
                                                     ) {
                                                         Icon(
                                                             Icons.Default.Info,
@@ -379,27 +414,42 @@ fun PlanScreen(
                                                             modifier = Modifier.size(18.dp),
                                                         )
                                                     }
-                                                    IconButton(
-                                                        onClick = { swapTarget = target },
-                                                        modifier = Modifier.size(34.dp),
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(SunsetOrange.copy(alpha = 0.2f))
+                                                            .border(1.dp, SunsetOrange, RoundedCornerShape(8.dp))
+                                                            .clickable { swapTarget = target }
+                                                            .padding(horizontal = 8.dp, vertical = 5.dp),
                                                     ) {
-                                                        Icon(
-                                                            Icons.Default.SwapHoriz,
-                                                            contentDescription = "Swap exercise",
-                                                            tint = SunsetOrange,
-                                                            modifier = Modifier.size(19.dp),
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.SwapHoriz,
+                                                                contentDescription = "Swap exercise",
+                                                                tint = SunsetOrange,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                            Text(
+                                                                text = "Swap",
+                                                                color = SunsetOrange,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                            )
+                                                        }
                                                     }
                                                     if (isEditing) {
                                                         IconButton(
                                                             onClick = { vm.removeExerciseFromRoutine(routine.id, idx) },
-                                                            modifier = Modifier.size(34.dp),
+                                                            modifier = Modifier.size(30.dp),
                                                         ) {
                                                             Icon(
                                                                 Icons.Default.Delete,
                                                                 contentDescription = "Remove",
                                                                 tint = CoralPrimary,
-                                                                modifier = Modifier.size(18.dp),
+                                                                modifier = Modifier.size(17.dp),
                                                             )
                                                         }
                                                     }
@@ -755,6 +805,13 @@ fun PlanScreen(
                     }
                 }
 
+                Text(
+                    "⇄ You can swap any exercise inside My Plan after adopting, or midway through any workout.",
+                    color = SunsetOrange,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
                 Button(
                     onClick = {
                         vm.adoptCommunityProgram(prog, chosenDays)
@@ -797,6 +854,8 @@ fun PlanScreen(
             currentExerciseName = target.exerciseName,
             alternatives = alternatives,
             allExercises = allExercises,
+            headerTag = "⇄ SWAP PLAN EXERCISE",
+            subtitle = "Customize your saved plan — filter by Dumbbells, Barbells, Machines, Cables & more.",
             onInspect = { alt -> inspectMode = PlanInspectMode.SwapCandidate(alt, target) },
             onSelectSwap = { replacement ->
                 vm.swapExerciseInRoutine(target.routineId, target.exerciseIndex, replacement)

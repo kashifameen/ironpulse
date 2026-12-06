@@ -102,6 +102,11 @@ fun SwapExerciseDialog(
     onInspect: (Exercise) -> Unit,
     onSelectSwap: (Exercise) -> Unit,
     onDismiss: () -> Unit,
+    headerTag: String = "⇄ SWAP EXERCISE",
+    subtitle: String? = null,
+    showUpdatePlanOption: Boolean = false,
+    updatePlanChecked: Boolean = false,
+    onToggleUpdatePlan: ((Boolean) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(alternatives.isEmpty()) }
@@ -146,27 +151,66 @@ fun SwapExerciseDialog(
                 .background(BgDark)
                 .padding(16.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(HeroBlueGradient)
                     .border(1.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("⇄ SWAP EXERCISE", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(headerTag, color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = currentExerciseName,
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = currentExerciseName,
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        text = subtitle,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                if (showUpdatePlanOption && onToggleUpdatePlan != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = !updatePlanChecked,
+                            onClick = { onToggleUpdatePlan(false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldPr.copy(alpha = 0.25f),
+                                selectedLabelColor = Color.White,
+                            ),
+                            label = { Text("Today Only", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        )
+                        FilterChip(
+                            selected = updatePlanChecked,
+                            onClick = { onToggleUpdatePlan(true) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SunsetOrange.copy(alpha = 0.28f),
+                                selectedLabelColor = Color.White,
+                            ),
+                            label = { Text("Also Update My Plan", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        )
+                    }
                 }
             }
 

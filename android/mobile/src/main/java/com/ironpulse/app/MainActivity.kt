@@ -21,15 +21,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +66,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironpulse.app.ui.components.BarcodeScannerDialog
+import com.ironpulse.app.ui.components.FeatureGuideDialog
 import com.ironpulse.app.ui.screens.ExercisesScreen
 import com.ironpulse.app.ui.screens.HistoryScreen
 import com.ironpulse.app.ui.screens.HomeScreen
@@ -73,7 +80,9 @@ import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.IronPulseTheme
+import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SurfaceDark
+import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 
@@ -104,6 +113,7 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     val context = LocalContext.current
     val workout by vm.workout.collectAsState()
     val settings by vm.settings.collectAsState()
+    val showFeatureGuide by vm.showFeatureGuide.collectAsState()
 
     // First-launch profile & goal setup wizard
     if (!settings.hasCompletedOnboarding) {
@@ -116,6 +126,7 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     var mealsSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showExercisesOverlay by rememberSaveable { mutableStateOf(false) }
+    var showTopSubMenu by remember { mutableStateOf(false) }
     var scannerRequest by rememberSaveable { mutableStateOf<String?>(null) } // "mode:slot"
 
     // Keep screen awake during active workouts when enabled
@@ -171,8 +182,46 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                     IconButton(onClick = { showExercisesOverlay = true }) {
                         Icon(Icons.Default.Search, contentDescription = "876+ Exercises", tint = TextPrimary)
                     }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = CyanAccent)
+                    Box {
+                        IconButton(onClick = { showTopSubMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu & App Guide", tint = CyanAccent)
+                        }
+                        DropdownMenu(
+                            expanded = showTopSubMenu,
+                            onDismissRequest = { showTopSubMenu = false },
+                            modifier = Modifier.background(SurfaceElevated),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("App Feature Guide", color = EmeraldPr, fontWeight = FontWeight.Bold) },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = EmeraldPr)
+                                },
+                                onClick = {
+                                    showTopSubMenu = false
+                                    vm.openFeatureGuide()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings & Profile", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Settings, contentDescription = null, tint = CyanAccent)
+                                },
+                                onClick = {
+                                    showTopSubMenu = false
+                                    showSettings = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Re-run Welcome Setup", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = PurpleAccent)
+                                },
+                                onClick = {
+                                    showTopSubMenu = false
+                                    vm.resetOnboarding()
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -289,7 +338,22 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
             onDismissRequest = { showSettings = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            SettingsScreen(vm = vm, onClose = { showSettings = false })
+            SettingsScreen(
+                vm = vm,
+                onClose = { showSettings = false },
+                onOpenFeatureGuide = {
+                    showSettings = false
+                    vm.openFeatureGuide()
+                },
+            )
         }
+    }
+
+    // Full-Screen Interactive App Feature Guide (auto-shown after first-time setup/registration, re-openable anytime!)
+    if (showFeatureGuide) {
+        FeatureGuideDialog(
+            isFirstTime = !settings.hasSeenFeatureGuide,
+            onDismiss = { vm.dismissFeatureGuide() },
+        )
     }
 }

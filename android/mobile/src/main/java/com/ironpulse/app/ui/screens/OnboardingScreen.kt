@@ -116,17 +116,24 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
 
     var name by remember { mutableStateOf(settings.username) }
     var ageText by remember { mutableStateOf(settings.userAge?.toString().orEmpty()) }
-    val initialHeightFtIn = remember(settings.userHeightCm) {
-        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(settings.userHeightCm ?: 176)
+    val initialCm = settings.userHeightCm ?: 176
+    val initialHeightFtIn = remember(initialCm) {
+        com.ironpulse.app.data.NutritionEngine.cmToFeetInches(initialCm)
     }
+    var useFeetInchesHeight by remember { mutableStateOf(true) }
     var heightFeetText by remember { mutableStateOf(initialHeightFtIn.first.toString()) }
     var heightInchesText by remember { mutableStateOf(initialHeightFtIn.second.toString()) }
-    val computedHeightCm = remember(heightFeetText, heightInchesText) {
-        val ft = heightFeetText.toIntOrNull()
-        val inch = heightInchesText.toIntOrNull() ?: 0
-        if (ft != null && ft in 3..8) {
-            com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch.coerceIn(0, 11))
-        } else null
+    var heightCmText by remember { mutableStateOf(initialCm.toString()) }
+    val computedHeightCm = remember(useFeetInchesHeight, heightFeetText, heightInchesText, heightCmText) {
+        if (useFeetInchesHeight) {
+            val ft = heightFeetText.toIntOrNull()
+            val inch = heightInchesText.toIntOrNull() ?: 0
+            if (ft != null && ft in 3..8) {
+                com.ironpulse.app.data.NutritionEngine.feetInchesToCm(ft, inch.coerceIn(0, 11))
+            } else null
+        } else {
+            heightCmText.toIntOrNull()?.takeIf { it in 120..230 }
+        }
     }
     var gender by remember { mutableStateOf(settings.userGender) }
     var weightUnit by remember { mutableStateOf(settings.weightUnit) }
@@ -143,7 +150,9 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
     var experienceLevel by remember { mutableStateOf(settings.experienceLevel) }
     var autoBuildPlan by remember { mutableStateOf(true) }
 
-    val (welcomeQuote, welcomeAuthor) = remember { MotivationLibrary.quoteForToday(0) }
+    val welcomeCurated = remember { MotivationLibrary.curatedQuoteForToday(0) }
+    val welcomeQuote = welcomeCurated.text
+    val welcomeAuthor = welcomeCurated.attribution
 
     Column(
         modifier = Modifier
@@ -246,49 +255,112 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = ageText,
-                        onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
-                        label = { Text("Age") },
-                        placeholder = { Text("28") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(0.95f),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    OutlinedTextField(
-                        value = heightFeetText,
-                        onValueChange = { txt -> heightFeetText = txt.filter { it.isDigit() }.take(1) },
-                        label = { Text("Height (ft)") },
-                        placeholder = { Text("5") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    OutlinedTextField(
-                        value = heightInchesText,
-                        onValueChange = { txt ->
-                            val clean = txt.filter { it.isDigit() }.take(2)
-                            val num = clean.toIntOrNull()
-                            heightInchesText = if (num != null && num > 11) "11" else clean
-                        },
-                        label = { Text("Height (in)") },
-                        placeholder = { Text("9") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                }
-                computedHeightCm?.let { cm ->
-                    Text(
-                        text = "Height: ${heightFeetText.ifBlank { "5" }} ft ${heightInchesText.ifBlank { "0" }} in ($cm cm)",
-                        color = CyanAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                OutlinedTextField(
+                    value = ageText,
+                    onValueChange = { txt -> ageText = txt.filter { it.isDigit() }.take(3) },
+                    label = { Text("Age (years)") },
+                    placeholder = { Text("28") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                // Dedicated, Spacious Height Section — Feet & Inches by default!
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (useFeetInchesHeight) "Height (Feet & Inches)" else "Height (Centimetres)",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = useFeetInchesHeight,
+                                onClick = {
+                                    if (!useFeetInchesHeight) {
+                                        val cm = heightCmText.toIntOrNull()?.coerceIn(120, 230) ?: 176
+                                        val (f, i) = com.ironpulse.app.data.NutritionEngine.cmToFeetInches(cm)
+                                        heightFeetText = f.toString()
+                                        heightInchesText = i.toString()
+                                        useFeetInchesHeight = true
+                                    }
+                                },
+                                label = { Text("ft & in", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            )
+                            FilterChip(
+                                selected = !useFeetInchesHeight,
+                                onClick = {
+                                    if (useFeetInchesHeight) {
+                                        val cm = computedHeightCm ?: 176
+                                        heightCmText = cm.toString()
+                                        useFeetInchesHeight = false
+                                    }
+                                },
+                                label = { Text("cm", fontSize = 11.sp) },
+                            )
+                        }
+                    }
+
+                    if (useFeetInchesHeight) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = heightFeetText,
+                                onValueChange = { txt ->
+                                    heightFeetText = txt.filter { it.isDigit() }.take(1)
+                                },
+                                label = { Text("Feet") },
+                                placeholder = { Text("5") },
+                                suffix = { Text("ft", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            OutlinedTextField(
+                                value = heightInchesText,
+                                onValueChange = { txt ->
+                                    val clean = txt.filter { it.isDigit() }.take(2)
+                                    val num = clean.toIntOrNull()
+                                    heightInchesText = if (num != null && num > 11) "11" else clean
+                                },
+                                label = { Text("Inches") },
+                                placeholder = { Text("9") },
+                                suffix = { Text("in", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = heightCmText,
+                            onValueChange = { txt -> heightCmText = txt.filter { it.isDigit() }.take(3) },
+                            label = { Text("Height") },
+                            placeholder = { Text("176") },
+                            suffix = { Text("cm", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+
+                    computedHeightCm?.let { cm ->
+                        val (dispFt, dispIn) = com.ironpulse.app.data.NutritionEngine.cmToFeetInches(cm)
+                        Text(
+                            text = "Your height: $dispFt ft $dispIn in ($cm cm)",
+                            color = CyanAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +404,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     .padding(14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("✨ BISMILLAH • DAY ONE MINDSET", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("${welcomeCurated.badge} • DAY ONE", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
                         text = "\"$welcomeQuote\"",
                         color = Color.White,
@@ -528,7 +600,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                     modifier = Modifier.weight(1f).height(54.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text("Start Training 🚀", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    Text("Finish & View App Guide 🚀", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                 }
             }
         }

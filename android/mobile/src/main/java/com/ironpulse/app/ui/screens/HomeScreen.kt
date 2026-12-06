@@ -119,7 +119,9 @@ fun HomeScreen(
     val existingCheckIn = remember(checkIns) { vm.todayCheckIn() }
 
     var quoteOffset by remember { mutableIntStateOf(0) }
-    val (quote, quoteTag) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset) }
+    val homeCurated = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset) }
+    val quote = homeCurated.text
+    val quoteTag = homeCurated.attribution
 
     var showCheckInForm by remember { mutableStateOf(false) }
     var energy by remember(existingCheckIn) { mutableIntStateOf(existingCheckIn?.energy ?: 4) }
@@ -601,7 +603,7 @@ fun HomeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "✨ DAILY ISLAMIC GYM MOTIVATION",
+                        text = "${homeCurated.badge} • DAILY DISCIPLINE",
                         color = GoldPr,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,

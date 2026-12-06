@@ -129,24 +129,36 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     val summary by vm.lastFinishedSummary.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
     val prBanner by vm.latestPrBanner.collectAsState()
+    val swapBanner by vm.swapFeedbackBanner.collectAsState()
 
     var showAddExercise by remember { mutableStateOf(false) }
     var showRestPicker by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var plateCalcWeight by remember { mutableStateOf<Double?>(null) }
     var swapIndex by remember { mutableStateOf<Int?>(null) }
+    var alsoUpdatePlanOnSwap by remember { mutableStateOf(false) }
     var inspectMode by remember { mutableStateOf<WorkoutInspectMode?>(null) }
     var editNoteIndex by remember { mutableStateOf<Int?>(null) }
     var holdTimerExerciseName by remember { mutableStateOf<String?>(null) }
     var quoteOffset by remember { mutableIntStateOf(0) }
 
-    val (quote, quoteAuthor) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset + 7) }
+    val curatedQuote = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset + 7) }
+    val quote = curatedQuote.text
+    val quoteAuthor = curatedQuote.attribution
 
     // Auto-dismiss live PR celebration banner after 7 seconds
     LaunchedEffect(prBanner) {
         if (prBanner != null) {
             delay(7000)
             vm.dismissPrBanner()
+        }
+    }
+
+    // Auto-dismiss mid-workout swap confirmation banner after 4.5 seconds
+    LaunchedEffect(swapBanner) {
+        if (swapBanner != null) {
+            delay(4500)
+            vm.dismissSwapBanner()
         }
     }
 
@@ -196,7 +208,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("✨ BISMILLAH • PRE-WORKOUT MINDSET", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("${curatedQuote.badge} • PRE-WORKOUT", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                         Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
                     }
                     Text(
@@ -435,6 +447,33 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                     }
                 }
 
+                // Instant Mid-Workout Swap Confirmation Banner
+                swapBanner?.let { swapMsg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SunsetOrange.copy(alpha = 0.2f))
+                            .border(1.dp, SunsetOrange, RoundedCornerShape(12.dp))
+                            .clickable { vm.dismissSwapBanner() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = swapMsg,
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { vm.dismissSwapBanner() }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = SunsetOrange, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
                 // Exercise Cards List
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -448,32 +487,60 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 ) {
                     // Mid-workout motivation quote banner (tap to shuffle!)
                     item(key = "mid_workout_quote") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(QuotePurpleGradient)
-                                .border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .clickable { quoteOffset++ }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "\"$quote\"",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = "— $quoteAuthor (tap for more fuel)",
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    fontSize = 10.sp,
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(QuotePurpleGradient)
+                                    .border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable { quoteOffset++ }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = curatedQuote.badge,
+                                        color = GoldPr,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    Text(
+                                        text = "\"$quote\"",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "— $quoteAuthor (tap to shuffle)",
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                                Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr, modifier = Modifier.size(16.dp))
                             }
-                            Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr, modifier = Modifier.size(16.dp))
+                            if (workout.exercises.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SunsetOrange.copy(alpha = 0.12f))
+                                        .border(1.dp, SunsetOrange.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = "Machine in use? Tap the orange Swap button on any exercise to switch mid-workout.",
+                                        color = TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -654,12 +721,21 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 currentExerciseName = cur.exerciseName,
                 alternatives = alternatives,
                 allExercises = allExercises,
+                headerTag = "⇄ SWAP MID-WORKOUT",
+                subtitle = "Machine in use? Pick any alternative grouped by equipment — keeps all your other sets safe.",
+                showUpdatePlanOption = workout.routineId != null,
+                updatePlanChecked = alsoUpdatePlanOnSwap,
+                onToggleUpdatePlan = { alsoUpdatePlanOnSwap = it },
                 onInspect = { alt -> inspectMode = WorkoutInspectMode.SwapCandidate(alt, idx) },
                 onSelectSwap = { replacement ->
-                    vm.swapExerciseInWorkout(idx, replacement)
+                    vm.swapExerciseInWorkout(idx, replacement, alsoUpdatePlan = alsoUpdatePlanOnSwap)
+                    alsoUpdatePlanOnSwap = false
                     swapIndex = null
                 },
-                onDismiss = { swapIndex = null },
+                onDismiss = {
+                    alsoUpdatePlanOnSwap = false
+                    swapIndex = null
+                },
             )
         }
     }
@@ -717,7 +793,8 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                         swapIndex = mode.workoutIndex
                     }
                     is WorkoutInspectMode.SwapCandidate -> {
-                        vm.swapExerciseInWorkout(mode.targetWorkoutIndex, mode.exercise)
+                        vm.swapExerciseInWorkout(mode.targetWorkoutIndex, mode.exercise, alsoUpdatePlan = alsoUpdatePlanOnSwap)
+                        alsoUpdatePlanOnSwap = false
                         inspectMode = null
                         swapIndex = null
                     }
@@ -890,15 +967,38 @@ private fun ExerciseLogCard(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onInspectExercise, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.Info, contentDescription = "How to do exercise", tint = CyanAccent, modifier = Modifier.size(20.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SunsetOrange.copy(alpha = 0.22f))
+                                .border(1.dp, SunsetOrange, RoundedCornerShape(10.dp))
+                                .clickable { onSwapExercise() }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.SwapHoriz,
+                                    contentDescription = "Swap exercise",
+                                    tint = SunsetOrange,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Swap",
+                                    color = SunsetOrange,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
                         }
-                        IconButton(onClick = onSwapExercise, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.SwapHoriz, contentDescription = "Swap exercise", tint = SunsetOrange, modifier = Modifier.size(21.dp))
+                        IconButton(onClick = onInspectExercise, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Info, contentDescription = "How to do exercise", tint = CyanAccent, modifier = Modifier.size(19.dp))
                         }
-                        IconButton(onClick = onRemoveExercise, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Delete, contentDescription = "Remove exercise", tint = TextMuted, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = onRemoveExercise, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.Delete, contentDescription = "Remove exercise", tint = TextMuted, modifier = Modifier.size(17.dp))
                         }
                     }
                 }

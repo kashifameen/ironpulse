@@ -142,6 +142,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _latestPrBanner = MutableStateFlow<String?>(null)
     val latestPrBanner: StateFlow<String?> = _latestPrBanner.asStateFlow()
 
+    private val _showFeatureGuide = MutableStateFlow(false)
+    val showFeatureGuide: StateFlow<Boolean> = _showFeatureGuide.asStateFlow()
+
+    private val _swapFeedbackBanner = MutableStateFlow<String?>(null)
+    val swapFeedbackBanner: StateFlow<String?> = _swapFeedbackBanner.asStateFlow()
+
     private val _workout = MutableStateFlow(ActiveWorkoutState())
     val workout: StateFlow<ActiveWorkoutState> = _workout.asStateFlow()
 
@@ -296,14 +302,34 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 experienceLevel = experienceLevel,
             )
         }
+        // Automatically show the full App Feature Guide right after first-time registration/setup
+        _showFeatureGuide.value = true
     }
 
     fun skipOnboarding() {
         updateSettings { it.copy(hasCompletedOnboarding = true) }
+        if (!_settings.value.hasSeenFeatureGuide) {
+            _showFeatureGuide.value = true
+        }
     }
 
     fun resetOnboarding() {
         updateSettings { it.copy(hasCompletedOnboarding = false) }
+    }
+
+    fun openFeatureGuide() {
+        _showFeatureGuide.value = true
+    }
+
+    fun dismissFeatureGuide() {
+        _showFeatureGuide.value = false
+        if (!_settings.value.hasSeenFeatureGuide) {
+            updateSettings { it.copy(hasSeenFeatureGuide = true) }
+        }
+    }
+
+    fun dismissSwapBanner() {
+        _swapFeedbackBanner.value = null
     }
 
     // ==================== UNIFIED NUTRITION, BARCODE & REDDIT ALL-STARS ====================
@@ -1015,8 +1041,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         pushWearSnapshot()
     }
 
-    fun swapExerciseInWorkout(exerciseIndex: Int, replacement: Exercise) {
-        val cur = _workout.value.exercises.getOrNull(exerciseIndex) ?: return
+    fun swapExerciseInWorkout(
+        exerciseIndex: Int,
+        replacement: Exercise,
+        alsoUpdatePlan: Boolean = false,
+    ) {
+        val stateBefore = _workout.value
+        val cur = stateBefore.exercises.getOrNull(exerciseIndex) ?: return
         val rec = recommendationFor(replacement.id, cur.targetReps)
         val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(replacement.id, _history.value)
         val workingCount = cur.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3)
@@ -1045,6 +1076,23 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         _workout.update { state ->
             state.copy(exercises = state.exercises.mapIndexed { idx, ex -> if (idx == exerciseIndex) replaced else ex })
+        }
+        var updatedPlan = false
+        val routineId = stateBefore.routineId
+        if (alsoUpdatePlan && routineId != null) {
+            val routine = _activePlan.value?.routines?.firstOrNull { it.id == routineId }
+            val planIdx = routine?.exercises?.indexOfFirst { it.exerciseId == cur.exerciseId }
+                ?.takeIf { it >= 0 }
+                ?: exerciseIndex.takeIf { routine != null && it in routine.exercises.indices }
+            if (planIdx != null) {
+                swapExerciseInRoutine(routineId, planIdx, replacement)
+                updatedPlan = true
+            }
+        }
+        _swapFeedbackBanner.value = if (updatedPlan) {
+            "⇄ Swapped to ${replacement.name} (workout & plan updated)"
+        } else {
+            "⇄ Swapped to ${replacement.name} for today's workout"
         }
         pushWearSnapshot()
     }
@@ -1492,6 +1540,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(authToken = token, userEmail = email, username = username.ifBlank { email })
                 }
                 _syncMessage.value = "Connected to server!"
+                if (isRegister && !_settings.value.hasSeenFeatureGuide) {
+                    _showFeatureGuide.value = true
+                }
             }.onFailure { err ->
                 _syncMessage.value = "Auth failed: ${err.message}"
             }
