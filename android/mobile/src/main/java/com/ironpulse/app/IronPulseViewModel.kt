@@ -7,12 +7,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ironpulse.app.data.AchievementBadge
 import com.ironpulse.app.data.AdaptiveExpenditureInsight
+import com.ironpulse.app.data.AppUpdateInfo
+import com.ironpulse.app.data.AppUpdateState
+import com.ironpulse.app.data.AppUpdater
 import com.ironpulse.app.data.CommunityProgramRepository
 import com.ironpulse.app.data.DailyMacroSummary
 import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.FiveWeekProjection
+import com.ironpulse.app.data.InstallLaunchResult
 import com.ironpulse.app.data.LocalStore
+import java.io.File
 import com.ironpulse.app.data.NutritionEngine
 import com.ironpulse.app.data.OpenFoodFactsClient
 import com.ironpulse.app.data.PlanGenerator
@@ -148,6 +153,16 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _swapFeedbackBanner = MutableStateFlow<String?>(null)
     val swapFeedbackBanner: StateFlow<String?> = _swapFeedbackBanner.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    val installedVersionName: String = AppUpdater.installedVersionName(app)
+    val installedVersionCode: Long = AppUpdater.installedVersionCode(app)
+    val installedCertPrefix: String = AppUpdater.installedCertShortSha256(app)
+
     private val _workout = MutableStateFlow(ActiveWorkoutState())
     val workout: StateFlow<ActiveWorkoutState> = _workout.asStateFlow()
 
@@ -168,6 +183,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private var elapsedJob: Job? = null
     private var restJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     private val wearBridge = WearSyncBridge(
         context = app,
@@ -191,6 +207,88 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val s = _settings.value
         if (s.dailyMotivationEnabled) {
             MotivationScheduler.schedule(app, s.motivationHour, s.motivationMinute)
+        }
+        // Automatically check GitHub Releases for newer signed versions on app launch
+        checkForAppUpdate(silent = true)
+    }
+
+    fun openUpdateDialog() {
+        _showUpdateDialog.value = true
+        val cur = _appUpdateState.value
+        if (cur is AppUpdateState.Idle || cur is AppUpdateState.Error || cur is AppUpdateState.UpToDate) {
+            checkForAppUpdate(silent = false)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        val current = _appUpdateState.value
+        if (current is AppUpdateState.Downloading) return
+        viewModelScope.launch {
+            if (!silent) _appUpdateState.value = AppUpdateState.Checking
+            val res = AppUpdater.checkForUpdate(installedVersionName)
+            res.onSuccess { info ->
+                if (info != null) {
+                    _appUpdateState.value = AppUpdateState.Available(info)
+                } else if (!silent) {
+                    _appUpdateState.value = AppUpdateState.UpToDate(installedVersionName)
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _appUpdateState.value = AppUpdateState.Error(err.message ?: "Update check failed")
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(info: AppUpdateInfo) {
+        if (updateDownloadJob?.isActive == true) return
+        updateDownloadJob = viewModelScope.launch {
+            _appUpdateState.value = AppUpdateState.Downloading(info, 0L, info.apkSizeBytes)
+            val res = AppUpdater.downloadApk(
+                context = getApplication(),
+                info = info,
+                onProgress = { read, total ->
+                    _appUpdateState.value = AppUpdateState.Downloading(info, read, total)
+                },
+            )
+            res.onSuccess { file ->
+                val launch = AppUpdater.launchApkInstaller(getApplication(), file)
+                _appUpdateState.value = AppUpdateState.ReadyToInstall(
+                    info = info,
+                    apkFilePath = file.absolutePath,
+                    needsUnknownSourcesPermission = launch == InstallLaunchResult.OPENED_PERMISSION_SETTINGS,
+                )
+                if (launch == InstallLaunchResult.FAILED) {
+                    _appUpdateState.value = AppUpdateState.Error("Could not launch Android installer for downloaded update.")
+                }
+            }.onFailure { err ->
+                _appUpdateState.value = AppUpdateState.Error(err.message ?: "Update download failed")
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val cur = _appUpdateState.value as? AppUpdateState.ReadyToInstall ?: return
+        val file = File(cur.apkFilePath)
+        if (!file.exists()) {
+            _appUpdateState.value = AppUpdateState.Available(cur.info)
+            return
+        }
+        val launch = AppUpdater.launchApkInstaller(getApplication(), file)
+        when (launch) {
+            InstallLaunchResult.LAUNCHED_INSTALLER -> {
+                _appUpdateState.value = cur.copy(needsUnknownSourcesPermission = false)
+            }
+            InstallLaunchResult.OPENED_PERMISSION_SETTINGS -> {
+                _appUpdateState.value = cur.copy(needsUnknownSourcesPermission = true)
+            }
+            InstallLaunchResult.FAILED -> {
+                _appUpdateState.value = AppUpdateState.Error("Could not open Android package installer.")
+            }
         }
     }
 

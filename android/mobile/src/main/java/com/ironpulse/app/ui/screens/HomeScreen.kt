@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.AppUpdateState
+import com.ironpulse.app.data.AppUpdater
 import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.components.MuscleRecoveryHeatmap
@@ -105,6 +108,7 @@ fun HomeScreen(
     val fitbitStatus by vm.fitbitStatus.collectAsState()
     val nutritionLogs by vm.nutritionLogs.collectAsState()
     val measurements by vm.measurements.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
     var inspectExercise by remember { mutableStateOf<Exercise?>(null) }
 
     val macroTargets = remember(settings, measurements, workout.isActive, activePlan) { vm.dailyMacroTargets() }
@@ -187,6 +191,76 @@ fun HomeScreen(
                 Spacer(Modifier.width(4.dp))
                 Text("${streaks.weekStreak}w", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
             }
+        }
+
+        // Automatic In-App Update Banner (shows automatically whenever a new IronPulse version is published!)
+        when (val upd = appUpdateState) {
+            is AppUpdateState.Available,
+            is AppUpdateState.Downloading,
+            is AppUpdateState.ReadyToInstall -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SunsetOrange.copy(alpha = 0.16f))
+                        .border(1.2.dp, SunsetOrange, RoundedCornerShape(14.dp))
+                        .clickable { vm.openUpdateDialog() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = SunsetOrange, modifier = Modifier.size(22.dp))
+                        Column {
+                            Text(
+                                text = when (upd) {
+                                    is AppUpdateState.Available -> "IronPulse ${upd.info.tagName} Available!"
+                                    is AppUpdateState.Downloading -> "Downloading ${upd.info.tagName}… ${(upd.progressFraction * 100f).toInt()}%"
+                                    is AppUpdateState.ReadyToInstall -> "${upd.info.tagName} Ready to Install"
+                                    else -> ""
+                                },
+                                color = SunsetOrange,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = when (upd) {
+                                    is AppUpdateState.Available -> "Tap to update right inside the app — no browser needed"
+                                    is AppUpdateState.Downloading -> "${AppUpdater.formatBytesMb(upd.bytesDownloaded)} / ${AppUpdater.formatBytesMb(upd.totalBytes)}"
+                                    is AppUpdateState.ReadyToInstall -> "Tap Install to apply update in-place"
+                                    else -> ""
+                                },
+                                color = TextPrimary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            when (upd) {
+                                is AppUpdateState.Available -> vm.openUpdateDialog()
+                                is AppUpdateState.Downloading -> vm.openUpdateDialog()
+                                is AppUpdateState.ReadyToInstall -> vm.installDownloadedUpdate()
+                                else -> vm.openUpdateDialog()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SunsetOrange),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = if (upd is AppUpdateState.ReadyToInstall) "Install" else "Update",
+                            color = Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+            else -> Unit
         }
 
         // Active Workout Resume Banner

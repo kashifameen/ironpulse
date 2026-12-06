@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,12 +48,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.AppUpdateState
+import com.ironpulse.app.data.AppUpdater
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
@@ -63,6 +67,7 @@ fun SettingsScreen(
     vm: IronPulseViewModel,
     onClose: (() -> Unit)? = null,
     onOpenFeatureGuide: (() -> Unit)? = null,
+    onOpenUpdateDialog: (() -> Unit)? = null,
 ) {
     val settings by vm.settings.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
@@ -70,6 +75,7 @@ fun SettingsScreen(
     val fitbitStatus by vm.fitbitStatus.collectAsState()
     val fitbitSnapshot by vm.fitbitSnapshot.collectAsState()
     val barcodeApiStatus by vm.barcodeApiStatus.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
     val vaultCount = vm.customBarcodedFoods.collectAsState().value.size
     val cacheCount = vm.barcodeCache.collectAsState().value.size
 
@@ -121,7 +127,9 @@ fun SettingsScreen(
             }
         }
 
-        // Help & App Feature Guide Card (Always accessible!)
+        // Help, App Feature Guide & Built-In Auto-Updater Card
+        val isPermKey = vm.installedCertPrefix.equals(AppUpdater.EXPECTED_PERMANENT_CERT_PREFIX, ignoreCase = true)
+        val hasUpdate = appUpdateState is AppUpdateState.Available || appUpdateState is AppUpdateState.ReadyToInstall
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
@@ -130,25 +138,54 @@ fun SettingsScreen(
                 .border(1.dp, EmeraldPr.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Help & App Feature Guide", color = EmeraldPr, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("App Guide & Built-In Auto-Updater", color = EmeraldPr, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                 Text(
-                    "Need a quick walkthrough of mid-workout swapping, plan customization, barcode scanning, 500 Halal recipes & recovery tools?",
+                    text = "Installed: v${vm.installedVersionName} (Build ${vm.installedVersionCode}) • " +
+                        if (isPermKey) "Key ${vm.installedCertPrefix}… ✓ Permanent" else "Key ${vm.installedCertPrefix}…",
+                    color = CyanAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Re-open the walkthrough anytime or download & install new releases directly inside IronPulse without using a browser.",
                     color = TextMuted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
-                Button(
-                    onClick = {
-                        onClose?.invoke()
-                        if (onOpenFeatureGuide != null) onOpenFeatureGuide() else vm.openFeatureGuide()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.Black)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open App Feature Guide", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onClose?.invoke()
+                            if (onOpenFeatureGuide != null) onOpenFeatureGuide() else vm.openFeatureGuide()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Color.Black)
+                        Spacer(Modifier.width(5.dp))
+                        Text("App Guide", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            onClose?.invoke()
+                            if (onOpenUpdateDialog != null) onOpenUpdateDialog() else vm.openUpdateDialog()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasUpdate) SunsetOrange else CyanAccent,
+                        ),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color.Black)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (hasUpdate) "Update Now!" else "Check Updates",
+                            color = Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
         }

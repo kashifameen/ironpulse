@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ironpulse.app.data.AppUpdateState
+import com.ironpulse.app.ui.components.AppUpdateDialog
 import com.ironpulse.app.ui.components.BarcodeScannerDialog
 import com.ironpulse.app.ui.components.FeatureGuideDialog
 import com.ironpulse.app.ui.screens.ExercisesScreen
@@ -81,6 +84,7 @@ import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.IronPulseTheme
 import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
 import com.ironpulse.app.ui.theme.TextMuted
@@ -114,6 +118,8 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     val workout by vm.workout.collectAsState()
     val settings by vm.settings.collectAsState()
     val showFeatureGuide by vm.showFeatureGuide.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
+    val showUpdateDialog by vm.showUpdateDialog.collectAsState()
 
     // First-launch profile & goal setup wizard
     if (!settings.hasCompletedOnboarding) {
@@ -128,6 +134,10 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     var showExercisesOverlay by rememberSaveable { mutableStateOf(false) }
     var showTopSubMenu by remember { mutableStateOf(false) }
     var scannerRequest by rememberSaveable { mutableStateOf<String?>(null) } // "mode:slot"
+
+    val hasPendingUpdate = appUpdateState is AppUpdateState.Available ||
+        appUpdateState is AppUpdateState.Downloading ||
+        appUpdateState is AppUpdateState.ReadyToInstall
 
     // Keep screen awake during active workouts when enabled
     val keepAwake = workout.isActive && settings.keepScreenAwake
@@ -184,7 +194,11 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                     }
                     Box {
                         IconButton(onClick = { showTopSubMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu & App Guide", tint = CyanAccent)
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "Menu & App Guide",
+                                tint = if (hasPendingUpdate) SunsetOrange else CyanAccent,
+                            )
                         }
                         DropdownMenu(
                             expanded = showTopSubMenu,
@@ -199,6 +213,32 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                                 onClick = {
                                     showTopSubMenu = false
                                     vm.openFeatureGuide()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    val label = when (val st = appUpdateState) {
+                                        is AppUpdateState.Available -> "Update Available (${st.info.tagName})"
+                                        is AppUpdateState.Downloading -> "Downloading Update…"
+                                        is AppUpdateState.ReadyToInstall -> "Install Update (${st.info.tagName})"
+                                        else -> "Check for Updates (v${vm.installedVersionName})"
+                                    }
+                                    Text(
+                                        text = label,
+                                        color = if (hasPendingUpdate) SunsetOrange else TextPrimary,
+                                        fontWeight = if (hasPendingUpdate) FontWeight.ExtraBold else FontWeight.Medium,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = if (hasPendingUpdate) SunsetOrange else CyanAccent,
+                                    )
+                                },
+                                onClick = {
+                                    showTopSubMenu = false
+                                    vm.openUpdateDialog()
                                 },
                             )
                             DropdownMenuItem(
@@ -345,6 +385,10 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                     showSettings = false
                     vm.openFeatureGuide()
                 },
+                onOpenUpdateDialog = {
+                    showSettings = false
+                    vm.openUpdateDialog()
+                },
             )
         }
     }
@@ -354,6 +398,20 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
         FeatureGuideDialog(
             isFirstTime = !settings.hasSeenFeatureGuide,
             onDismiss = { vm.dismissFeatureGuide() },
+        )
+    }
+
+    // Built-In In-App Auto-Updater Dialog (downloads & installs new signed releases right inside IronPulse!)
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            state = appUpdateState,
+            installedVersion = vm.installedVersionName,
+            installedCode = vm.installedVersionCode,
+            certPrefix = vm.installedCertPrefix,
+            onCheckAgain = { vm.checkForAppUpdate(silent = false) },
+            onDownloadAndInstall = { info -> vm.downloadAndInstallUpdate(info) },
+            onInstallNow = { vm.installDownloadedUpdate() },
+            onDismiss = { vm.dismissUpdateDialog() },
         )
     }
 }

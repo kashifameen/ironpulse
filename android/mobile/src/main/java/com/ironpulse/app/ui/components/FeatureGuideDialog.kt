@@ -230,6 +230,10 @@ private val GUIDE_PAGES = listOf(
                 detail = "Turn on scheduled notifications in Settings to get a daily training reminder tailored to your split and streak.",
             ),
             GuideTip(
+                title = "⬇️ Built-In In-App Auto-Updater",
+                detail = "IronPulse automatically checks for new updates on launch and lets you download & install updates in 1 tap right inside the app from the Today banner or the ⋮ menu → Check for Updates.",
+            ),
+            GuideTip(
                 title = "876+ Searchable Exercise Library",
                 detail = "Tap the 🔍 Search icon in the top bar anytime to explore exercises by muscle or equipment, favourite your go-tos, or create custom exercises.",
             ),
