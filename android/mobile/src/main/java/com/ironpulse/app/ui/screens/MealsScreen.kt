@@ -41,11 +41,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,7 +59,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +95,9 @@ import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.GoldPr
 import com.ironpulse.app.ui.theme.HeroBlueGradient
+import com.ironpulse.app.ui.theme.MagentaAccent
 import com.ironpulse.app.ui.theme.PurpleAccent
+import com.ironpulse.app.ui.theme.QuotePurpleGradient
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
@@ -118,16 +125,22 @@ fun MealsScreen(
     val settings by vm.settings.collectAsState()
     val nutritionLogs by vm.nutritionLogs.collectAsState()
     val recentFoods by vm.recentFoods.collectAsState()
+    val customMeals by vm.customMeals.collectAsState()
     val measurements by vm.measurements.collectAsState()
     val workout by vm.workout.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
+    var copyBannerMsg by remember { mutableStateOf<String?>(null) }
+    var saveMealSlotDialog by remember { mutableStateOf<String?>(null) }
+    var saveMealNameDraft by remember { mutableStateOf("") }
 
     val targets = remember(settings, measurements, workout.isActive, activePlan) { vm.dailyMacroTargets() }
     val todaySummary = remember(nutritionLogs) { vm.todayMacroSummary() }
     val todayEntries = remember(nutritionLogs) { vm.todayNutritionEntries() }
     val todayWater = remember(settings.dailyWaterMlByDate) { vm.todayWaterMl() }
+    val adaptive = remember(settings, measurements, nutritionLogs) { vm.adaptiveExpenditure() }
+    val fiveWeekProj = remember(settings, measurements, nutritionLogs) { vm.fiveWeekProjection() }
 
     Column(
         modifier = Modifier
@@ -177,6 +190,7 @@ fun MealsScreen(
                 // Hero Daily Calories & Macro Progress Card
                 val calPct = (todaySummary.calories.toFloat() / targets.targetCalories.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                 val remainingCals = targets.targetCalories - todaySummary.calories
+                val proteinPctOfCals = if (todaySummary.calories > 0) ((todaySummary.proteinGrams * 4.0 / todaySummary.calories) * 100).toInt() else 0
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -232,7 +246,16 @@ fun MealsScreen(
                             MacroBarTile("Fat", todaySummary.fatGrams.toInt(), targets.targetFatGrams, PurpleAccent, Modifier.weight(1f))
                         }
 
-                        // Action Buttons Row: Barcode Scan, Search Food, Quick Add, Recipes
+                        // Cronometer-style Fiber & Protein Density strip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Fiber: ${todaySummary.fiberGrams.toInt()}g / 30g", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Protein Ratio: $proteinPctOfCals% of kcal", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        // Action Buttons Row: Barcode Scan, Search Food, Copy Yesterday, Quick Add
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onOpenScanner(0, "snacks") },
@@ -254,11 +277,69 @@ fun MealsScreen(
                                 Text("Search", color = Color.White, fontSize = 12.sp)
                             }
                             OutlinedButton(
-                                onClick = { onOpenScanner(2, "snacks") },
+                                onClick = {
+                                    val count = vm.copyYesterdaysMeals()
+                                    copyBannerMsg = if (count > 0) "Copied $count items from yesterday!" else "No logged foods found for yesterday."
+                                },
                                 modifier = Modifier.height(46.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = GoldPr, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Yesterday", tint = GoldPr, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                        copyBannerMsg?.let {
+                            Text(it, color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // MyFitnessPal's Most-Loved Feature: 5-Week Weight Forecast!
+                fiveWeekProj?.let { proj ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(QuotePurpleGradient)
+                            .border(1.dp, MagentaAccent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("🔮 5-WEEK PROJECTION", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(proj.message, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                        }
+                    }
+                }
+
+                // MacroFactor's #1 Beloved Feature: Adaptive Expenditure / Dynamic TDEE Coach!
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("ADAPTIVE DIET COACH (DYNAMIC TDEE)", color = PurpleAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("Est. TDEE ${adaptive.estimatedRealTdee}", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(adaptive.headline, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(adaptive.detail, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                        if (adaptive.hasEnoughData && adaptive.suggestedCalories != targets.targetCalories) {
+                            Button(
+                                onClick = { vm.applyAdaptiveCalorieTarget(adaptive.suggestedCalories) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "Apply Adaptive Target (${adaptive.suggestedCalories} kcal/day)",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
                             }
                         }
                     }
@@ -285,6 +366,45 @@ fun MealsScreen(
                         }
                     }
                     Text("Open →", color = SunsetOrange, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                }
+
+                // Saved Custom Meals ("My Usuals" — top request on r/Cronometer & r/MyFitnessPal!)
+                if (customMeals.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("⭐ My Usuals (1-Tap Saved Meals)", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            customMeals.forEach { meal ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(170.dp)
+                                        .background(SurfaceDark, RoundedCornerShape(12.dp))
+                                        .border(1.dp, GoldPr.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .clickable { vm.logCustomMeal(meal, "lunch") }
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(meal.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete",
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(15.dp).clickable { vm.deleteCustomMeal(meal.id) },
+                                        )
+                                    }
+                                    Text("${meal.totalCalories} kcal • ${meal.totalProtein.toInt()}g P", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("${meal.items.size} items • Tap to log", color = GoldPr, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Daily Hydration Tracker Card
@@ -351,7 +471,7 @@ fun MealsScreen(
                     }
                 }
 
-                // Today's Meal Slots
+                // Today's Meal Slots (with 1-tap Save as Custom Meal!)
                 listOf(
                     "breakfast" to ("🌅 Breakfast" to SunsetOrange),
                     "lunch" to ("☀️ Lunch" to EmeraldPr),
@@ -378,7 +498,18 @@ fun MealsScreen(
                                     Text(slotTitle, color = slotAccent, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                     Text("$slotCals kcal • ${slotPro}g protein", color = TextMuted, fontSize = 11.sp)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (slotEntries.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                saveMealNameDraft = "My ${slotKey.replaceFirstChar { it.uppercase() }}"
+                                                saveMealSlotDialog = slotKey
+                                            },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(Icons.Default.BookmarkAdd, contentDescription = "Save as Custom Meal", tint = GoldPr, modifier = Modifier.size(19.dp))
+                                        }
+                                    }
                                     IconButton(onClick = { onOpenScanner(0, slotKey) }, modifier = Modifier.size(34.dp)) {
                                         Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan", tint = CyanAccent, modifier = Modifier.size(19.dp))
                                     }
@@ -389,7 +520,7 @@ fun MealsScreen(
                             }
 
                             if (slotEntries.isEmpty()) {
-                                Text("Nothing logged yet — scan a barcode or add a Halal recipe.", color = TextMuted, fontSize = 11.sp)
+                                Text("Nothing logged yet — scan a barcode, copy yesterday, or add a Halal recipe.", color = TextMuted, fontSize = 11.sp)
                             } else {
                                 slotEntries.forEach { item ->
                                     Row(
@@ -427,6 +558,32 @@ fun MealsScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+
+    // Save Custom Meal Dialog
+    saveMealSlotDialog?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { saveMealSlotDialog = null },
+            title = { Text("Save as My Usual Meal", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = saveMealNameDraft,
+                    onValueChange = { saveMealNameDraft = it },
+                    label = { Text("Meal Name (e.g. Post-Workout Shake & Oats)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.saveSlotAsCustomMeal(saveMealNameDraft, slot)
+                    saveMealSlotDialog = null
+                }) { Text("Save Meal") }
+            },
+            dismissButton = {
+                TextButton(onClick = { saveMealSlotDialog = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 

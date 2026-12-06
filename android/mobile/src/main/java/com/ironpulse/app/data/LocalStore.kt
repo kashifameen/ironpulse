@@ -9,6 +9,8 @@ import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.NutritionLogEntry
+import com.ironpulse.shared.ProgressPhotoEntry
+import com.ironpulse.shared.SavedCustomMeal
 import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.WorkoutPlan
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +134,37 @@ class LocalStore(private val context: Context) {
     fun saveRecentFoods(items: List<ScannedFoodProduct>) {
         file("recent_foods.json").writeText(json.encodeToString(items))
     }
+
+    fun loadCustomMeals(): List<SavedCustomMeal> {
+        val f = file("custom_meals.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<SavedCustomMeal>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveCustomMeals(meals: List<SavedCustomMeal>) {
+        file("custom_meals.json").writeText(json.encodeToString(meals))
+    }
+
+    fun loadProgressPhotos(): List<ProgressPhotoEntry> {
+        val f = file("progress_photos.json")
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<ProgressPhotoEntry>>(f.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    fun saveProgressPhotos(photos: List<ProgressPhotoEntry>) {
+        file("progress_photos.json").writeText(json.encodeToString(photos))
+    }
+
+    fun copyPhotoToInternal(uri: android.net.Uri): String? = runCatching {
+        val dir = File(context.filesDir, "progress_photos").apply { mkdirs() }
+        val target = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        target.absolutePath
+    }.getOrNull()
 
     fun best1RmByExercise(history: List<CompletedWorkout>): Map<String, Double> {
         val map = mutableMapOf<String, Double>()

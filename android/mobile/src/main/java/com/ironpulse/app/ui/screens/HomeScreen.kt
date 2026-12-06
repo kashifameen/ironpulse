@@ -3,6 +3,7 @@ package com.ironpulse.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -309,8 +310,12 @@ fun HomeScreen(
             }
         }
 
-        // Today's Workout / Rest Day Hero Card
-        val heroRoutine = todayRoutine ?: nextRoutine
+        // Today's Workout / Rest Day Hero Card (with Boostcamp-style 1-Tap Split Day Switcher!)
+        var selectedHeroRoutineId by remember(activePlan) { mutableStateOf<String?>(null) }
+        val defaultHero = todayRoutine ?: nextRoutine
+        val heroRoutine = activePlan?.routines?.firstOrNull { it.id == selectedHeroRoutineId } ?: defaultHero
+        val adaptiveCoach = remember(settings, measurements, nutritionLogs) { vm.adaptiveExpenditure() }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -326,15 +331,59 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (todayRoutine != null) "TODAY'S SESSION • $todayKey" else "REST DAY • NEXT UP",
+                        text = if (selectedHeroRoutineId != null && heroRoutine != null) {
+                            "SWITCHED SPLIT DAY • ${heroRoutine.dayOfWeek}"
+                        } else if (todayRoutine != null) {
+                            "TODAY'S SESSION • $todayKey"
+                        } else {
+                            "REST DAY • NEXT UP"
+                        },
                         color = CyanAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
-                    if (todayRoutine == null) {
+                    if (settings.deloadModeEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .background(AmberSecondary.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text("DELOAD -20%", color = AmberSecondary, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    } else if (todayRoutine == null) {
                         Icon(Icons.Default.SelfImprovement, contentDescription = null, tint = EmeraldPr)
                     } else {
                         Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldPr)
+                    }
+                }
+
+                // Boostcamp #1 Reddit Request: 1-tap swap to ANY training day in your split!
+                val planRoutines = activePlan?.routines.orEmpty()
+                if (planRoutines.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        planRoutines.forEach { r ->
+                            val isSel = heroRoutine?.id == r.id
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) EmeraldPr else BgDark.copy(alpha = 0.55f))
+                                    .border(1.dp, if (isSel) EmeraldPr else CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .clickable { selectedHeroRoutineId = r.id }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = "${r.dayOfWeek} · ${r.name.take(12)}",
+                                    color = if (isSel) Color.Black else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -348,7 +397,7 @@ fun HomeScreen(
 
                     // Show top 3 exercises with live Progressive Overload preview!
                     heroRoutine.exercises.take(3).forEach { exItem ->
-                        val rec = remember(exItem.exerciseId, history, settings.weightUnit) {
+                        val rec = remember(exItem.exerciseId, history, settings.weightUnit, settings.deloadModeEnabled) {
                             vm.recommendationFor(exItem.exerciseId, exItem.targetReps)
                         }
                         val resolved = remember(exItem.exerciseId, exItem.exerciseName) {
@@ -408,7 +457,7 @@ fun HomeScreen(
                             Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black)
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                if (todayRoutine != null) "Start Today's Workout" else "Train Early",
+                                if (todayRoutine != null || selectedHeroRoutineId != null) "Start ${heroRoutine.name.take(16)}" else "Train Early",
                                 color = Color.Black,
                                 fontWeight = FontWeight.ExtraBold,
                             )
@@ -469,6 +518,13 @@ fun HomeScreen(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
                             )
+                            adaptiveCoach.trueTrendWeight?.let { tw ->
+                                Text(
+                                    text = "True Trend Weight: ${ProgressiveOverloadEngine.formatWeight(tw)} ${settings.weightUnit} • Real TDEE ~${adaptiveCoach.estimatedRealTdee} kcal",
+                                    color = CyanAccent,
+                                    fontSize = 11.sp,
+                                )
+                            }
                         }
                         Text(
                             text = "💧 ${todayWater}ml",

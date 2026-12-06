@@ -6,18 +6,23 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ironpulse.app.data.AchievementBadge
+import com.ironpulse.app.data.AdaptiveExpenditureInsight
 import com.ironpulse.app.data.CommunityProgramRepository
 import com.ironpulse.app.data.DailyMacroSummary
 import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
+import com.ironpulse.app.data.FiveWeekProjection
 import com.ironpulse.app.data.LocalStore
 import com.ironpulse.app.data.NutritionEngine
 import com.ironpulse.app.data.OpenFoodFactsClient
 import com.ironpulse.app.data.PlanGenerator
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.data.RecoveryState
+import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.data.StreakStats
+import com.ironpulse.app.data.StrengthLevelStatus
 import com.ironpulse.app.data.WearSyncBridge
+import com.ironpulse.app.data.WeightTrendPoint
 import com.ironpulse.app.service.MotivationScheduler
 import com.ironpulse.app.service.RestTimerService
 import com.ironpulse.shared.ActiveExerciseLog
@@ -32,7 +37,9 @@ import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.LoggedSet
 import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.OverloadRecommendation
+import com.ironpulse.shared.ProgressPhotoEntry
 import com.ironpulse.shared.RoutineExercise
+import com.ironpulse.shared.SavedCustomMeal
 import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.SetType
 import com.ironpulse.shared.WearWorkoutSnapshot
@@ -64,8 +71,9 @@ data class ActiveWorkoutState(
 ) {
     val totalVolume: Double
         get() = exercises.sumOf { ex ->
+            val mult = if (ex.isDumbbellDoubled) 2.0 else 1.0
             ex.sets.filter { it.completed && it.setType != SetType.WARMUP }
-                .sumOf { it.weight * it.reps }
+                .sumOf { it.weight * mult * it.reps }
         }
 
     val completedSetsCount: Int
@@ -115,6 +123,15 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _recentFoods = MutableStateFlow(store.loadRecentFoods())
     val recentFoods: StateFlow<List<ScannedFoodProduct>> = _recentFoods.asStateFlow()
+
+    private val _customMeals = MutableStateFlow(store.loadCustomMeals())
+    val customMeals: StateFlow<List<SavedCustomMeal>> = _customMeals.asStateFlow()
+
+    private val _progressPhotos = MutableStateFlow(store.loadProgressPhotos())
+    val progressPhotos: StateFlow<List<ProgressPhotoEntry>> = _progressPhotos.asStateFlow()
+
+    private val _latestPrBanner = MutableStateFlow<String?>(null)
+    val latestPrBanner: StateFlow<String?> = _latestPrBanner.asStateFlow()
 
     private val _workout = MutableStateFlow(ActiveWorkoutState())
     val workout: StateFlow<ActiveWorkoutState> = _workout.asStateFlow()
@@ -174,21 +191,31 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Boostcamp-inspired: sort exercise library with most frequently used exercises at the top! */
+    fun frequentlyUsedExerciseCounts(): Map<String, Int> =
+        _history.value
+            .flatMap { it.exercises }
+            .groupingBy { it.exerciseId }
+            .eachCount()
+
     fun searchExercises(
         query: String,
         muscle: String?,
         equipment: String?,
         category: String?,
         onlyFavorites: Boolean = false,
-    ): List<Exercise> = repo.search(
-        allExercises = _allExercises.value,
-        query = query,
-        muscle = muscle,
-        equipment = equipment,
-        category = category,
-        onlyFavorites = onlyFavorites,
-        favoriteIds = _settings.value.favoriteExerciseIds.toSet(),
-    )
+    ): List<Exercise> {
+        val freq = frequentlyUsedExerciseCounts()
+        return repo.search(
+            allExercises = _allExercises.value,
+            query = query,
+            muscle = muscle,
+            equipment = equipment,
+            category = category,
+            onlyFavorites = onlyFavorites,
+            favoriteIds = _settings.value.favoriteExerciseIds.toSet(),
+        ).sortedWith(compareByDescending<Exercise> { freq[it.id] ?: 0 }.thenBy { it.name })
+    }
 
     fun resolveExercise(exerciseId: String, exerciseName: String = ""): Exercise {
         val all = _allExercises.value
@@ -270,7 +297,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         updateSettings { it.copy(hasCompletedOnboarding = false) }
     }
 
-    // ==================== UNIFIED NUTRITION, BARCODE & MEAL PREP ====================
+    // ==================== UNIFIED NUTRITION, BARCODE & REDDIT ALL-STARS ====================
 
     fun dailyMacroTargets(): DailyMacroTargets {
         val isTraining = _workout.value.isActive || todayRoutine() != null
@@ -297,13 +324,136 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val key = todayDateKey()
         updateSettings { s ->
             val nextVal = ((s.dailyWaterMlByDate[key] ?: 0) + deltaMl).coerceIn(0, 10000)
-            // Keep last 30 days of hydration keys so settings stays tiny
             val trimmed = (s.dailyWaterMlByDate + (key to nextVal)).entries
                 .sortedByDescending { it.key }
                 .take(30)
                 .associate { it.key to it.value }
             s.copy(dailyWaterMlByDate = trimmed)
         }
+    }
+
+    /** MacroFactor: EMA True Weight Trend points. */
+    fun weightTrendPoints(): List<WeightTrendPoint> =
+        RedditAllStarAnalytics.computeWeightTrend(_measurements.value)
+
+    /** MacroFactor: Adaptive Expenditure (Dynamic TDEE) Weekly Diet Coach Check-In. */
+    fun adaptiveExpenditure(): AdaptiveExpenditureInsight =
+        RedditAllStarAnalytics.computeAdaptiveExpenditure(_settings.value, _measurements.value, _nutritionLogs.value)
+
+    /** Apply the MacroFactor adaptive calorie target in 1 tap. */
+    fun applyAdaptiveCalorieTarget(newCalories: Int) {
+        updateSettings { it.copy(customCalorieTarget = newCalories.coerceIn(1200, 5000)) }
+    }
+
+    /** MyFitnessPal: 5-week projected weight ("If every day were like today..."). */
+    fun fiveWeekProjection(): FiveWeekProjection? {
+        val adaptive = adaptiveExpenditure()
+        val weight = adaptive.trueTrendWeight
+            ?: _measurements.value.firstOrNull { it.bodyWeight != null }?.bodyWeight
+            ?: _settings.value.startingBodyWeight
+        val todayCals = todayMacroSummary().calories
+        return RedditAllStarAnalytics.projectWeightIn5Weeks(
+            currentWeight = weight,
+            todayCalories = todayCals,
+            estimatedTdee = adaptive.estimatedRealTdee,
+            weightUnit = _settings.value.weightUnit,
+        )
+    }
+
+    /** Hevy / StrengthLevel: Strength tier rankings + All-Time vs Annual PRs. */
+    fun strengthLevelStatuses(): List<StrengthLevelStatus> {
+        val weight = _measurements.value.firstOrNull { it.bodyWeight != null }?.bodyWeight
+            ?: _settings.value.startingBodyWeight
+        return RedditAllStarAnalytics.evaluateStrengthLevels(
+            history = _history.value,
+            bodyWeight = weight,
+            weightUnit = _settings.value.weightUnit,
+            gender = _settings.value.userGender,
+        )
+    }
+
+    /** MyFitnessPal / MacroFactor: Copy yesterday's logged meals into today in 1 tap! */
+    fun copyYesterdaysMeals(slotFilter: String? = null): Int {
+        val yesterday = LocalDate.now().minusDays(1).toString()
+        val today = todayDateKey()
+        val source = _nutritionLogs.value.filter {
+            it.dateKey == yesterday && (slotFilter == null || it.mealSlot.equals(slotFilter, ignoreCase = true))
+        }
+        if (source.isEmpty()) return 0
+        val copied = source.map { item ->
+            item.copy(
+                id = UUID.randomUUID().toString(),
+                dateKey = today,
+                loggedAtEpochMs = System.currentTimeMillis(),
+            )
+        }
+        val nextLogs = (copied + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+        return copied.size
+    }
+
+    /** Cronometer / MFP: Save any today's meal slot as a 1-tap reusable Custom Meal ("My Usuals"). */
+    fun saveSlotAsCustomMeal(name: String, slot: String): Boolean {
+        val items = todayNutritionEntries().filter { it.mealSlot.equals(slot, ignoreCase = true) }
+        if (items.isEmpty()) return false
+        val meal = SavedCustomMeal(
+            id = UUID.randomUUID().toString(),
+            name = name.trim().ifBlank { "My ${slot.replaceFirstChar { it.uppercase() }}" },
+            items = items,
+            createdAtEpochMs = System.currentTimeMillis(),
+        )
+        val next = (listOf(meal) + _customMeals.value).take(30)
+        _customMeals.value = next
+        store.saveCustomMeals(next)
+        return true
+    }
+
+    fun logCustomMeal(meal: SavedCustomMeal, targetSlot: String) {
+        val today = todayDateKey()
+        val entries = meal.items.map { item ->
+            item.copy(
+                id = UUID.randomUUID().toString(),
+                dateKey = today,
+                mealSlot = targetSlot.lowercase(),
+                source = "custom_meal",
+                loggedAtEpochMs = System.currentTimeMillis(),
+            )
+        }
+        val nextLogs = (entries + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+    }
+
+    fun deleteCustomMeal(mealId: String) {
+        val next = _customMeals.value.filterNot { it.id == mealId }
+        _customMeals.value = next
+        store.saveCustomMeals(next)
+    }
+
+    /** Hevy / LoseIt: Save a private timestamped Progress Photo inside Body Tracker. */
+    fun addProgressPhoto(uri: android.net.Uri, note: String = "") {
+        val path = store.copyPhotoToInternal(uri) ?: return
+        val latestW = _measurements.value.firstOrNull { it.bodyWeight != null }?.bodyWeight
+            ?: _settings.value.startingBodyWeight
+        val entry = ProgressPhotoEntry(
+            id = UUID.randomUUID().toString(),
+            dateEpochMs = System.currentTimeMillis(),
+            filePath = path,
+            bodyWeight = latestW,
+            note = note.trim(),
+        )
+        val next = (listOf(entry) + _progressPhotos.value).take(60)
+        _progressPhotos.value = next
+        store.saveProgressPhotos(next)
+    }
+
+    fun deleteProgressPhoto(photoId: String) {
+        val removed = _progressPhotos.value.firstOrNull { it.id == photoId }
+        removed?.let { runCatching { java.io.File(it.filePath).delete() } }
+        val next = _progressPhotos.value.filterNot { it.id == photoId }
+        _progressPhotos.value = next
+        store.saveProgressPhotos(next)
     }
 
     suspend fun lookupFoodBarcode(barcode: String): Result<ScannedFoodProduct> =
@@ -332,6 +482,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             proteinGrams = scaled.proteinGrams,
             carbsGrams = scaled.carbsGrams,
             fatGrams = scaled.fatGrams,
+            fiberGrams = scaled.fiberGrams,
+            sugarGrams = scaled.sugarGrams,
             source = source,
             imageUrl = product.imageUrl,
             loggedAtEpochMs = System.currentTimeMillis(),
@@ -354,6 +506,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         carbs: Double,
         fat: Double,
         mealSlot: String,
+        fiber: Double = 0.0,
     ) {
         val entry = NutritionLogEntry(
             id = UUID.randomUUID().toString(),
@@ -365,6 +518,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             proteinGrams = protein.coerceAtLeast(0.0),
             carbsGrams = carbs.coerceAtLeast(0.0),
             fatGrams = fat.coerceAtLeast(0.0),
+            fiberGrams = fiber.coerceAtLeast(0.0),
             source = "quick_add",
             loggedAtEpochMs = System.currentTimeMillis(),
         )
@@ -418,6 +572,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
         )
 
+    fun dismissPrBanner() {
+        _latestPrBanner.value = null
+    }
+
+    fun toggleDeloadMode() {
+        updateSettings { it.copy(deloadModeEnabled = !it.deloadModeEnabled) }
+    }
+
     fun toggleFavoriteExercise(exerciseId: String) {
         updateSettings { s ->
             val current = s.favoriteExerciseIds.toMutableList()
@@ -452,12 +614,21 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun recommendationFor(exerciseId: String, targetReps: String = "8-12"): OverloadRecommendation {
         val ex = exerciseByIdMap()[exerciseId]
-        return ProgressiveOverloadEngine.recommend(
+        val base = ProgressiveOverloadEngine.recommend(
             exerciseId = exerciseId,
             exercise = ex,
             targetRepRange = targetReps,
             history = _history.value,
             weightUnit = _settings.value.weightUnit,
+        )
+        if (!_settings.value.deloadModeEnabled) return base
+        val step = if (_settings.value.weightUnit == "lb") 5.0 else 2.5
+        val deloadWeight = (((base.recommendedWeight * 0.8) / step).toInt() * step).coerceAtLeast(step)
+        return base.copy(
+            recommendedWeight = deloadWeight,
+            badge = "Deload Week (-20%)",
+            reason = "Deload Mode active: focus on crisp technique & recovery at 80% load.",
+            isDeload = true,
         )
     }
 
@@ -951,10 +1122,83 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun toggleDumbbellDoubled(exerciseIndex: Int) {
+        _workout.update { state ->
+            state.copy(
+                exercises = state.exercises.mapIndexed { idx, ex ->
+                    if (idx == exerciseIndex) ex.copy(isDumbbellDoubled = !ex.isDumbbellDoubled) else ex
+                }
+            )
+        }
+        pushWearSnapshot()
+    }
+
+    fun cycleExerciseRestSeconds(exerciseIndex: Int) {
+        val presets = listOf(45, 60, 90, 120, 180)
+        _workout.update { state ->
+            state.copy(
+                exercises = state.exercises.mapIndexed { idx, ex ->
+                    if (idx != exerciseIndex) ex
+                    else {
+                        val curIdx = presets.indexOf(ex.restSeconds)
+                        val nextRest = presets[(curIdx + 1) % presets.size]
+                        ex.copy(restSeconds = nextRest)
+                    }
+                }
+            )
+        }
+    }
+
+    fun adjustSetValue(exerciseIndex: Int, setIndex: Int, weightDelta: Double = 0.0, repsDelta: Int = 0) {
+        _workout.update { state ->
+            state.copy(
+                exercises = state.exercises.mapIndexed { eIdx, ex ->
+                    if (eIdx != exerciseIndex) ex
+                    else ex.copy(
+                        sets = ex.sets.mapIndexed { sIdx, s ->
+                            if (sIdx != setIndex) s
+                            else s.copy(
+                                weight = (s.weight + weightDelta).coerceAtLeast(0.0),
+                                reps = (s.reps + repsDelta).coerceAtLeast(0),
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        pushWearSnapshot()
+    }
+
+    /** Boostcamp-inspired: convert any completed workout into a saved Routine inside your Active Plan! */
+    fun convertWorkoutToRoutine(completed: CompletedWorkout) {
+        val plan = _activePlan.value ?: return
+        val newRoutine = WorkoutRoutine(
+            id = "custom_${UUID.randomUUID().toString().take(8)}",
+            name = completed.name,
+            dayOfWeek = ProgressiveOverloadEngine.dayKeyOf(),
+            targetMuscles = completed.exercises.flatMap { it.primaryMuscles }.distinct(),
+            exercises = completed.exercises.map { ex ->
+                RoutineExercise(
+                    exerciseId = ex.exerciseId,
+                    exerciseName = ex.exerciseName,
+                    targetSets = ex.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3),
+                    targetReps = ex.targetReps,
+                    restSeconds = ex.restSeconds,
+                    notes = ex.notes,
+                    supersetGroup = ex.supersetGroup,
+                )
+            },
+        )
+        val updated = plan.copy(routines = plan.routines + newRoutine)
+        store.saveActivePlan(updated)
+        _activePlan.value = updated
+    }
+
     fun toggleSetCompleted(exerciseIndex: Int, setIndex: Int) {
         val best1RmMap = store.best1RmByExercise(_history.value)
         var triggerRestSeconds: Int? = null
         var nextExerciseName = ""
+        var prBannerText: String? = null
 
         _workout.update { state ->
             val curEx = state.exercises.getOrNull(exerciseIndex)
@@ -968,9 +1212,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                         if (sIdx != setIndex) s
                         else {
                             val nowCompleted = !s.completed
-                            val est1Rm = ProgressiveOverloadEngine.estimate1Rm(s.weight, s.reps)
+                            val effWeight = if (ex.isDumbbellDoubled) s.weight * 2.0 else s.weight
+                            val est1Rm = ProgressiveOverloadEngine.estimate1Rm(effWeight, s.reps)
                             val prevBest = best1RmMap[ex.exerciseId] ?: 0.0
                             val isPr = nowCompleted && s.setType != SetType.WARMUP && est1Rm > 0 && est1Rm > prevBest
+                            if (isPr) {
+                                val u = _settings.value.weightUnit
+                                prBannerText = "🏆 NEW PR on ${ex.exerciseName}! ${ProgressiveOverloadEngine.formatWeight(effWeight)} $u × ${s.reps} (e1RM ${ProgressiveOverloadEngine.formatWeight(est1Rm)} $u)"
+                            }
                             if (nowCompleted) {
                                 // In a superset, transition quickly to partner exercise; rest full duration after partner!
                                 triggerRestSeconds = if (isFirstOfSuperset) 15 else ex.restSeconds
@@ -986,6 +1235,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             state.copy(exercises = updated, focusedExerciseIndex = exerciseIndex)
         }
 
+        if (prBannerText != null) {
+            _latestPrBanner.value = prBannerText
+        }
         triggerRestSeconds?.let { startRestTimer(it, nextExerciseName) }
         pushWearSnapshot()
     }

@@ -132,6 +132,7 @@ data class ActiveExerciseLog(
     val restSeconds: Int = 90,
     val notes: String = "",
     val supersetGroup: String? = null,
+    val isDumbbellDoubled: Boolean = false,
     val sets: List<LoggedSet> = emptyList(),
 )
 
@@ -251,10 +252,35 @@ data class NutritionLogEntry(
     val proteinGrams: Double = 0.0,
     val carbsGrams: Double = 0.0,
     val fatGrams: Double = 0.0,
-    val source: String = "manual", // barcode, recipe, search, quick_add, manual
+    val fiberGrams: Double = 0.0,
+    val sugarGrams: Double = 0.0,
+    val source: String = "manual", // barcode, recipe, search, quick_add, custom_meal, manual
     val recipeId: String? = null,
     val imageUrl: String? = null,
     val loggedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class SavedCustomMeal(
+    val id: String,
+    val name: String,
+    val items: List<NutritionLogEntry> = emptyList(),
+    val createdAtEpochMs: Long = 0L,
+) {
+    val totalCalories: Int get() = items.sumOf { it.calories }
+    val totalProtein: Double get() = items.sumOf { it.proteinGrams }
+    val totalCarbs: Double get() = items.sumOf { it.carbsGrams }
+    val totalFat: Double get() = items.sumOf { it.fatGrams }
+    val totalFiber: Double get() = items.sumOf { it.fiberGrams }
+}
+
+@Serializable
+data class ProgressPhotoEntry(
+    val id: String,
+    val dateEpochMs: Long,
+    val filePath: String,
+    val bodyWeight: Double? = null,
+    val note: String = "",
 )
 
 @Serializable
@@ -269,6 +295,8 @@ data class ScannedFoodProduct(
     val proteinPer100g: Double = 0.0,
     val carbsPer100g: Double = 0.0,
     val fatPer100g: Double = 0.0,
+    val fiberPer100g: Double = 0.0,
+    val sugarPer100g: Double = 0.0,
     val nutriScore: String? = null,
     val halalBadge: String? = null,
     val halalWarning: String? = null,
@@ -297,6 +325,7 @@ data class AppSettings(
     val startingBodyWeight: Double? = null,
     val fitnessGoal: String = "muscle_building",
     val experienceLevel: String = "intermediate",
+    val deloadModeEnabled: Boolean = false,
     val customCalorieTarget: Int? = null,
     val customProteinTarget: Int? = null,
     val waterGoalMl: Int = 3000,

@@ -1,0 +1,340 @@
+package com.ironpulse.app.data
+
+import com.ironpulse.shared.AppSettings
+import com.ironpulse.shared.BodyMeasurement
+import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.NutritionLogEntry
+import com.ironpulse.shared.SetType
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** MacroFactor-inspired Exponentially Smoothed "True Weight Trend" point. */
+data class WeightTrendPoint(
+    val dateEpochMs: Long,
+    val rawWeight: Double,
+    val trendWeight: Double,
+)
+
+/** MacroFactor-inspired Adaptive Expenditure (Dynamic TDEE) Weekly Check-In insight. */
+data class AdaptiveExpenditureInsight(
+    val hasEnoughData: Boolean,
+    val latestRawWeight: Double?,
+    val trueTrendWeight: Double?,
+    val weeklyWeightDelta: Double, // in user's unit (kg or lb per week)
+    val estimatedRealTdee: Int,
+    val formulaTdee: Int,
+    val suggestedCalories: Int,
+    val headline: String,
+    val detail: String,
+)
+
+/** MyFitnessPal-inspired 5-Week Projection ("If every day were like today"). */
+data class FiveWeekProjection(
+    val projectedWeight: Double,
+    val deltaWeight: Double,
+    val dailyBalanceKcal: Int,
+    val message: String,
+)
+
+/** Hevy / StrengthLevel-inspired Strength Standard Ranking + All-Time vs Annual PR. */
+data class StrengthLevelStatus(
+    val liftLabel: String,
+    val allTimeBestE1Rm: Double,
+    val annualBestE1Rm: Double,
+    val bwRatio: Double,
+    val tier: String, // Untrained, Novice, Intermediate, Advanced, Elite
+    val nextTier: String?,
+    val progressToNextTier: Float,
+)
+
+object RedditAllStarAnalytics {
+
+    /**
+     * MacroFactor's signature EMA "True Weight Trend" smoothing (alpha = 0.25).
+     * Filters out daily water/glycogen/sodium scale noise so you see your real direction.
+     */
+    fun computeWeightTrend(measurements: List<BodyMeasurement>): List<WeightTrendPoint> {
+        val chronological = measurements
+            .filter { it.bodyWeight != null && (it.bodyWeight ?: 0.0) > 0.0 }
+            .sortedBy { it.dateEpochMs }
+        if (chronological.isEmpty()) return emptyList()
+
+        val alpha = 0.25
+        val out = mutableListOf<WeightTrendPoint>()
+        var ema = chronological.first().bodyWeight ?: 0.0
+        for (m in chronological) {
+            val w = m.bodyWeight ?: continue
+            ema = if (out.isEmpty()) w else (alpha * w) + ((1.0 - alpha) * ema)
+            val roundedEma = (ema * 100.0).roundToInt() / 100.0
+            out.add(WeightTrendPoint(m.dateEpochMs, w, roundedEma))
+        }
+        return out
+    }
+
+    /**
+     * MacroFactor-inspired Dynamic TDEE / Adaptive Expenditure Check-in.
+     * Adherence-neutral: never judges off-plan days — computes real expenditure from
+     * logged intake + EMA weight trend delta and suggests updated calorie targets.
+     */
+    fun computeAdaptiveExpenditure(
+        settings: AppSettings,
+        measurements: List<BodyMeasurement>,
+        nutritionLogs: List<NutritionLogEntry>,
+    ): AdaptiveExpenditureInsight {
+        val baseTargets = NutritionEngine.calculateTargets(
+            settings = settings,
+            latestMeasurement = measurements.firstOrNull { it.bodyWeight != null },
+        )
+        val trend = computeWeightTrend(measurements)
+        val latestRaw = trend.lastOrNull()?.rawWeight
+        val latestTrend = trend.lastOrNull()?.trendWeight
+
+        val dailyCalsByDate = nutritionLogs
+            .groupBy { it.dateKey }
+            .mapValues { (_, items) -> items.sumOf { it.calories } }
+            .filterValues { it >= 500 }
+
+        if (trend.size < 2 || dailyCalsByDate.size < 3) {
+            return AdaptiveExpenditureInsight(
+                hasEnoughData = false,
+                latestRawWeight = latestRaw,
+                trueTrendWeight = latestTrend,
+                weeklyWeightDelta = 0.0,
+                estimatedRealTdee = baseTargets.tdee,
+                formulaTdee = baseTargets.tdee,
+                suggestedCalories = baseTargets.targetCalories,
+                headline = "Adaptive Coach Learning Your Metabolism",
+                detail = "Log bodyweight & meals for 3+ days to unlock MacroFactor-style True Trend Weight and dynamic TDEE coaching.",
+            )
+        }
+
+        val newest = trend.last()
+        val windowStartMs = newest.dateEpochMs - (14L * 86_400_000L)
+        val baseline = trend.firstOrNull { it.dateEpochMs >= windowStartMs } ?: trend.first()
+        val daysSpan = ((newest.dateEpochMs - baseline.dateEpochMs) / 86_400_000.0).coerceAtLeast(1.0)
+        val deltaUnit = newest.trendWeight - baseline.trendWeight
+        val weeklyDeltaUnit = ((deltaUnit / daysSpan) * 7.0 * 100.0).roundToInt() / 100.0
+
+        val isLb = settings.weightUnit.equals("lb", ignoreCase = true)
+        val kcalPerUnit = if (isLb) 3500.0 else 7700.0
+        val avgDailyIntake = dailyCalsByDate.entries
+            .sortedByDescending { it.key }
+            .take(14)
+            .map { it.value }
+            .average()
+
+        // Real TDEE = Average Intake - (Daily Weight Change * kcalPerUnit)
+        val dailyEnergyDelta = (deltaUnit / daysSpan) * kcalPerUnit
+        val rawRealTdee = (avgDailyIntake - dailyEnergyDelta).roundToInt()
+        // Blend smoothly with formula TDEE to prevent noisy jumps on short windows
+        val confidence = (dailyCalsByDate.size.coerceAtMost(14) / 14.0).coerceIn(0.25, 0.85)
+        val estimatedTdee = ((rawRealTdee * confidence) + (baseTargets.tdee * (1.0 - confidence)))
+            .roundToInt()
+            .coerceIn(1400, 4800)
+
+        val goalAdjustment = when (settings.fitnessGoal.lowercase()) {
+            "muscle_building" -> 300
+            "strength" -> 250
+            "fat_loss" -> -500
+            else -> 0
+        }
+        val suggestedCals = (estimatedTdee + goalAdjustment).coerceAtLeast(1400)
+        val diffFromFormula = estimatedTdee - baseTargets.tdee
+        val sign = if (weeklyDeltaUnit >= 0) "+" else ""
+        val headline = when {
+            diffFromFormula >= 100 -> "Real Expenditure +${diffFromFormula} kcal Higher!"
+            diffFromFormula <= -100 -> "Real Expenditure ${diffFromFormula} kcal Lower"
+            else -> "Metabolism Right on Target"
+        }
+        val detail = "True Trend: ${ProgressiveOverloadEngine.formatWeight(newest.trendWeight)} ${settings.weightUnit} " +
+            "(${sign}${"%.2f".format(weeklyDeltaUnit)} ${settings.weightUnit}/wk) • Real TDEE ~$estimatedTdee kcal → " +
+            "Recommended goal target: $suggestedCals kcal/day."
+
+        return AdaptiveExpenditureInsight(
+            hasEnoughData = true,
+            latestRawWeight = latestRaw,
+            trueTrendWeight = latestTrend,
+            weeklyWeightDelta = weeklyDeltaUnit,
+            estimatedRealTdee = estimatedTdee,
+            formulaTdee = baseTargets.tdee,
+            suggestedCalories = suggestedCals,
+            headline = headline,
+            detail = detail,
+        )
+    }
+
+    /**
+     * MyFitnessPal's beloved 5-Week Projection ("If every day were like today...").
+     */
+    fun projectWeightIn5Weeks(
+        currentWeight: Double?,
+        todayCalories: Int,
+        estimatedTdee: Int,
+        weightUnit: String,
+    ): FiveWeekProjection? {
+        if (currentWeight == null || currentWeight <= 0.0 || todayCalories <= 0) return null
+        val balance = todayCalories - estimatedTdee
+        val kcalPerUnit = if (weightUnit.equals("lb", ignoreCase = true)) 3500.0 else 7700.0
+        val delta35Days = ((balance * 35.0) / kcalPerUnit * 10.0).roundToInt() / 10.0
+        val projected = ((currentWeight + delta35Days) * 10.0).roundToInt() / 10.0
+        val sign = if (delta35Days > 0) "+" else ""
+        val msg = if (abs(delta35Days) < 0.2) {
+            "If every day were like today, you'd hold steady around ${ProgressiveOverloadEngine.formatWeight(projected)} $weightUnit in 5 weeks."
+        } else {
+            "If every day were like today, you'd weigh ${ProgressiveOverloadEngine.formatWeight(projected)} $weightUnit (${sign}${ProgressiveOverloadEngine.formatWeight(delta35Days)} $weightUnit) in 5 weeks."
+        }
+        return FiveWeekProjection(projected, delta35Days, balance, msg)
+    }
+
+    /**
+     * Hevy & StrengthLevel.com-inspired Strength Standards + All-Time vs Annual (This Year) PRs!
+     */
+    fun evaluateStrengthLevels(
+        history: List<CompletedWorkout>,
+        bodyWeight: Double?,
+        weightUnit: String,
+        gender: String,
+        currentYear: Int = LocalDate.now().year,
+    ): List<StrengthLevelStatus> {
+        val bwKg = when {
+            bodyWeight == null || bodyWeight <= 0.0 -> 80.0
+            weightUnit.equals("lb", ignoreCase = true) -> bodyWeight / 2.20462
+            else -> bodyWeight
+        }.coerceIn(40.0, 180.0)
+        val femaleFactor = if (gender.equals("female", ignoreCase = true)) 0.68 else 1.0
+
+        data class BenchmarkDef(
+            val label: String,
+            val keywords: List<String>,
+            val exclude: List<String>,
+            // BW ratio thresholds: Novice, Intermediate, Advanced, Elite (male baseline)
+            val thresholds: List<Double>,
+        )
+
+        val defs = listOf(
+            BenchmarkDef("Bench Press", listOf("bench press"), listOf("dumbbell", "incline", "decline", "close"), listOf(0.75, 1.0, 1.35, 1.75)),
+            BenchmarkDef("Back Squat", listOf("squat"), listOf("goblet", "dumbbell", "bulgarian", "split", "bodyweight", "jump"), listOf(1.0, 1.4, 1.85, 2.3)),
+            BenchmarkDef("Deadlift", listOf("deadlift"), listOf("romanian", "dumbbell", "stiff"), listOf(1.25, 1.75, 2.25, 2.75)),
+            BenchmarkDef("Overhead Press", listOf("overhead press", "military press", "shoulder press"), listOf("dumbbell", "seated"), listOf(0.45, 0.65, 0.9, 1.15)),
+            BenchmarkDef("Barbell Row", listOf("bent over barbell row", "barbell row", "pendlay row"), listOf("dumbbell", "cable"), listOf(0.65, 0.9, 1.2, 1.5)),
+        )
+
+        val out = mutableListOf<StrengthLevelStatus>()
+        for (def in defs) {
+            var allTimeE1Rm = 0.0
+            var annualE1Rm = 0.0
+
+            for (wk in history) {
+                val wkYear = Instant.ofEpochMilli(wk.startedAtEpochMs).atZone(ZoneId.systemDefault()).year
+                for (ex in wk.exercises) {
+                    val lower = ex.exerciseName.lowercase()
+                    val matched = def.keywords.any { lower.contains(it) } && def.exclude.none { lower.contains(it) }
+                    if (!matched) continue
+                    for (st in ex.sets) {
+                        if (st.completed && st.setType != SetType.WARMUP && st.weight > 0.0 && st.reps > 0) {
+                            val effWeight = if (ex.isDumbbellDoubled) st.weight * 2.0 else st.weight
+                            val e1 = ProgressiveOverloadEngine.estimate1Rm(effWeight, st.reps)
+                            if (e1 > allTimeE1Rm) allTimeE1Rm = e1
+                            if (wkYear == currentYear && e1 > annualE1Rm) annualE1Rm = e1
+                        }
+                    }
+                }
+            }
+
+            if (allTimeE1Rm > 0.0) {
+                val e1Kg = if (weightUnit.equals("lb", ignoreCase = true)) allTimeE1Rm / 2.20462 else allTimeE1Rm
+                val ratio = e1Kg / bwKg
+                val scaled = def.thresholds.map { it * femaleFactor }
+                val tierNames = listOf("Untrained", "Novice", "Intermediate", "Advanced", "Elite")
+                val tierIdx = when {
+                    ratio >= scaled[3] -> 4
+                    ratio >= scaled[2] -> 3
+                    ratio >= scaled[1] -> 2
+                    ratio >= scaled[0] -> 1
+                    else -> 0
+                }
+                val nextTier = if (tierIdx < 4) tierNames[tierIdx + 1] else null
+                val progress = when (tierIdx) {
+                    4 -> 1f
+                    0 -> (ratio / scaled[0]).toFloat().coerceIn(0f, 1f)
+                    else -> ((ratio - scaled[tierIdx - 1]) / (scaled[tierIdx] - scaled[tierIdx - 1])).toFloat().coerceIn(0f, 1f)
+                }
+                out.add(
+                    StrengthLevelStatus(
+                        liftLabel = def.label,
+                        allTimeBestE1Rm = allTimeE1Rm,
+                        annualBestE1Rm = annualE1Rm,
+                        bwRatio = (ratio * 100.0).roundToInt() / 100.0,
+                        tier = tierNames[tierIdx],
+                        nextTier = nextTier,
+                        progressToNextTier = progress,
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    /**
+     * Cronometer's highly upvoted "Math in Number Fields" parser.
+     * Supports simple arithmetic like "150+75", "2*85", "400-50", "250/2".
+     */
+    fun evaluateMathExpression(raw: String): Double? {
+        val cleaned = raw.trim().replace("×", "*").replace("÷", "/").replace(" ", "")
+        if (cleaned.isEmpty()) return null
+        cleaned.toDoubleOrNull()?.let { return it }
+
+        // Split by + and - (preserving signs), then evaluate * and /
+        return runCatching {
+            val tokens = mutableListOf<String>()
+            var cur = StringBuilder()
+            for (i in cleaned.indices) {
+                val ch = cleaned[i]
+                if ((ch == '+' || ch == '-' || ch == '*' || ch == '/') && cur.isNotEmpty()) {
+                    tokens.add(cur.toString())
+                    tokens.add(ch.toString())
+                    cur = StringBuilder()
+                } else {
+                    cur.append(ch)
+                }
+            }
+            if (cur.isNotEmpty()) tokens.add(cur.toString())
+            if (tokens.size < 3 || tokens.size % 2 == 0) return null
+
+            // First pass: * and /
+            val addSub = mutableListOf<String>()
+            var acc = tokens[0].toDouble()
+            var i = 1
+            while (i < tokens.size) {
+                val op = tokens[i]
+                val rhs = tokens[i + 1].toDouble()
+                when (op) {
+                    "*" -> acc *= rhs
+                    "/" -> if (rhs == 0.0) return null else acc /= rhs
+                    "+", "-" -> {
+                        addSub.add(acc.toString())
+                        addSub.add(op)
+                        acc = rhs
+                    }
+                    else -> return null
+                }
+                i += 2
+            }
+            addSub.add(acc.toString())
+
+            // Second pass: + and -
+            var total = addSub[0].toDouble()
+            var j = 1
+            while (j < addSub.size) {
+                val op = addSub[j]
+                val rhs = addSub[j + 1].toDouble()
+                total = if (op == "+") total + rhs else total - rhs
+                j += 2
+            }
+            if (total.isNaN() || total.isInfinite()) null else (total * 100.0).roundToInt() / 100.0
+        }.getOrNull()
+    }
+}

@@ -2,7 +2,6 @@ package com.ironpulse.app.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -62,7 +61,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -71,6 +69,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -252,7 +251,8 @@ fun BarcodeScannerDialog(
             // If a scanned/selected product is ready, show the full Product Scaling & Log card!
             val product = selectedProduct
             if (product != null) {
-                val grams = gramsInput.toDoubleOrNull()?.coerceAtLeast(1.0) ?: product.servingGrams
+                val grams = com.ironpulse.app.data.RedditAllStarAnalytics.evaluateMathExpression(gramsInput)?.coerceAtLeast(1.0)
+                    ?: product.servingGrams
                 val scaled = NutritionEngine.scaleProductByGrams(product, grams)
 
                 Column(
@@ -330,6 +330,14 @@ fun BarcodeScannerDialog(
                         MacroBox("CARBS", "${scaled.carbsGrams}", "g", CyanAccent, Modifier.weight(1f))
                         MacroBox("FAT", "${scaled.fatGrams}", "g", PurpleAccent, Modifier.weight(1f))
                     }
+                    if (scaled.fiberGrams > 0.0 || scaled.sugarGrams > 0.0) {
+                        Text(
+                            text = "🥦 Fiber: ${scaled.fiberGrams}g  •  🍬 Sugar: ${scaled.sugarGrams}g",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
 
                     // Quick Portion Presets + Exact Grams Input
                     Text("Portion Size (grams / ml)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -357,8 +365,7 @@ fun BarcodeScannerDialog(
                     OutlinedTextField(
                         value = gramsInput,
                         onValueChange = { gramsInput = it },
-                        label = { Text("Custom amount in grams / ml") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        label = { Text("Custom grams / ml (supports math e.g. 150+75, 2*85)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -601,9 +608,8 @@ fun BarcodeScannerDialog(
                             )
                             OutlinedTextField(
                                 value = quickCals,
-                                onValueChange = { quickCals = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Calories (kcal)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                onValueChange = { quickCals = it },
+                                label = { Text("Calories (kcal — supports math e.g. 250+180)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
@@ -613,7 +619,6 @@ fun BarcodeScannerDialog(
                                     value = quickPro,
                                     onValueChange = { quickPro = it },
                                     label = { Text("Protein (g)") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -621,7 +626,6 @@ fun BarcodeScannerDialog(
                                     value = quickCarbs,
                                     onValueChange = { quickCarbs = it },
                                     label = { Text("Carbs (g)") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -629,7 +633,6 @@ fun BarcodeScannerDialog(
                                     value = quickFat,
                                     onValueChange = { quickFat = it },
                                     label = { Text("Fat (g)") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -637,10 +640,11 @@ fun BarcodeScannerDialog(
                             Spacer(Modifier.height(6.dp))
                             Button(
                                 onClick = {
-                                    val p = quickPro.toDoubleOrNull() ?: 0.0
-                                    val c = quickCarbs.toDoubleOrNull() ?: 0.0
-                                    val f = quickFat.toDoubleOrNull() ?: 0.0
-                                    val k = quickCals.toIntOrNull() ?: ((p * 4) + (c * 4) + (f * 9)).toInt()
+                                    val p = com.ironpulse.app.data.RedditAllStarAnalytics.evaluateMathExpression(quickPro) ?: 0.0
+                                    val c = com.ironpulse.app.data.RedditAllStarAnalytics.evaluateMathExpression(quickCarbs) ?: 0.0
+                                    val f = com.ironpulse.app.data.RedditAllStarAnalytics.evaluateMathExpression(quickFat) ?: 0.0
+                                    val k = com.ironpulse.app.data.RedditAllStarAnalytics.evaluateMathExpression(quickCals)?.toInt()
+                                        ?: ((p * 4) + (c * 4) + (f * 9)).toInt()
                                     vm.logQuickMacros(
                                         name = quickName.ifBlank { "Quick Macros" },
                                         calories = k,
@@ -715,7 +719,6 @@ private fun CameraBarcodePreview(
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(1280, 720))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 

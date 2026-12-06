@@ -12,6 +12,8 @@ data class DailyMacroSummary(
     val proteinGrams: Double,
     val carbsGrams: Double,
     val fatGrams: Double,
+    val fiberGrams: Double = 0.0,
+    val sugarGrams: Double = 0.0,
     val entryCount: Int,
 )
 
@@ -20,6 +22,8 @@ data class ScaledMacros(
     val proteinGrams: Double,
     val carbsGrams: Double,
     val fatGrams: Double,
+    val fiberGrams: Double = 0.0,
+    val sugarGrams: Double = 0.0,
 )
 
 object NutritionEngine {
@@ -100,6 +104,8 @@ object NutritionEngine {
             proteinGrams = (dayEntries.sumOf { it.proteinGrams } * 10.0).roundToInt() / 10.0,
             carbsGrams = (dayEntries.sumOf { it.carbsGrams } * 10.0).roundToInt() / 10.0,
             fatGrams = (dayEntries.sumOf { it.fatGrams } * 10.0).roundToInt() / 10.0,
+            fiberGrams = (dayEntries.sumOf { it.fiberGrams } * 10.0).roundToInt() / 10.0,
+            sugarGrams = (dayEntries.sumOf { it.sugarGrams } * 10.0).roundToInt() / 10.0,
             entryCount = dayEntries.size,
         )
     }
@@ -111,6 +117,8 @@ object NutritionEngine {
             proteinGrams = ((product.proteinPer100g * factor) * 10.0).roundToInt() / 10.0,
             carbsGrams = ((product.carbsPer100g * factor) * 10.0).roundToInt() / 10.0,
             fatGrams = ((product.fatPer100g * factor) * 10.0).roundToInt() / 10.0,
+            fiberGrams = ((product.fiberPer100g * factor) * 10.0).roundToInt() / 10.0,
+            sugarGrams = ((product.sugarPer100g * factor) * 10.0).roundToInt() / 10.0,
         )
     }
 

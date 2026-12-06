@@ -98,6 +98,10 @@ class OpenFoodFactsClient {
             ?: nut?.get("carbohydrates")?.jsonPrimitive?.doubleOrNull ?: 0.0
         val fat100 = nut?.get("fat_100g")?.jsonPrimitive?.doubleOrNull
             ?: nut?.get("fat")?.jsonPrimitive?.doubleOrNull ?: 0.0
+        val fiber100 = nut?.get("fiber_100g")?.jsonPrimitive?.doubleOrNull
+            ?: nut?.get("fiber")?.jsonPrimitive?.doubleOrNull ?: 0.0
+        val sugar100 = nut?.get("sugars_100g")?.jsonPrimitive?.doubleOrNull
+            ?: nut?.get("sugars")?.jsonPrimitive?.doubleOrNull ?: 0.0
 
         val nutriScore = prod["nutriscore_grade"]?.jsonPrimitive?.content?.uppercase()?.takeIf { it in setOf("A", "B", "C", "D", "E") }
         val labels = prod["labels_tags"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
@@ -116,6 +120,8 @@ class OpenFoodFactsClient {
             proteinPer100g = protein100.coerceAtLeast(0.0),
             carbsPer100g = carbs100.coerceAtLeast(0.0),
             fatPer100g = fat100.coerceAtLeast(0.0),
+            fiberPer100g = fiber100.coerceAtLeast(0.0),
+            sugarPer100g = sugar100.coerceAtLeast(0.0),
             nutriScore = nutriScore,
             halalBadge = halalBadge,
             halalWarning = halalWarning,

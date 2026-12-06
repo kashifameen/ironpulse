@@ -1,6 +1,13 @@
 package com.ironpulse.app.ui.screens
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,13 +33,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -51,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,6 +84,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.ironpulse.app.IronPulseViewModel
 import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.data.ProgressiveOverloadEngine
+import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.ui.components.PlateCalculatorDialog
 import com.ironpulse.app.ui.components.SwapExerciseDialog
 import com.ironpulse.app.ui.theme.AmberSecondary
@@ -81,6 +93,7 @@ import com.ironpulse.app.ui.theme.CoralPrimary
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.EmeraldWinGradient
 import com.ironpulse.app.ui.theme.GoldPr
 import com.ironpulse.app.ui.theme.HeroBlueGradient
 import com.ironpulse.app.ui.theme.MagentaAccent
@@ -98,6 +111,7 @@ import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.OverloadRecommendation
 import com.ironpulse.shared.SetType
+import kotlinx.coroutines.delay
 
 private sealed class WorkoutInspectMode {
     abstract val exercise: Exercise
@@ -114,6 +128,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     val allExercises by vm.allExercises.collectAsState()
     val summary by vm.lastFinishedSummary.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
+    val prBanner by vm.latestPrBanner.collectAsState()
 
     var showAddExercise by remember { mutableStateOf(false) }
     var showRestPicker by remember { mutableStateOf(false) }
@@ -122,9 +137,18 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     var swapIndex by remember { mutableStateOf<Int?>(null) }
     var inspectMode by remember { mutableStateOf<WorkoutInspectMode?>(null) }
     var editNoteIndex by remember { mutableStateOf<Int?>(null) }
+    var holdTimerExerciseName by remember { mutableStateOf<String?>(null) }
     var quoteOffset by remember { mutableIntStateOf(0) }
 
     val (quote, quoteAuthor) = remember(quoteOffset) { MotivationLibrary.quoteForToday(quoteOffset + 7) }
+
+    // Auto-dismiss live PR celebration banner after 7 seconds
+    LaunchedEffect(prBanner) {
+        if (prBanner != null) {
+            delay(7000)
+            vm.dismissPrBanner()
+        }
+    }
 
     summary?.let { doneWk ->
         WorkoutSummaryDialog(
@@ -138,6 +162,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 }
                 context.startActivity(Intent.createChooser(share, "Share Workout Recap"))
             },
+            onSaveAsRoutine = { vm.convertWorkoutToRoutine(doneWk) },
             onDismiss = { vm.dismissFinishedSummary() },
         )
     }
@@ -186,6 +211,53 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 }
             }
 
+            // RP Hypertrophy / JEFIT 1-Tap Mesocycle Deload Week Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (settings.deloadModeEnabled) AmberSecondary.copy(alpha = 0.16f) else SurfaceDark)
+                    .border(
+                        1.dp,
+                        if (settings.deloadModeEnabled) AmberSecondary else SurfaceElevated,
+                        RoundedCornerShape(14.dp),
+                    )
+                    .clickable { vm.toggleDeloadMode() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (settings.deloadModeEnabled) "⚡ Deload Week Mode ACTIVE (-20%)" else "Mesocycle Deload Mode (-20% Load)",
+                        color = if (settings.deloadModeEnabled) AmberSecondary else TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (settings.deloadModeEnabled) "All recommended weights scaled to 80% for recovery"
+                        else "Tap to drop working weights 20% for a recovery week",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(
+                            if (settings.deloadModeEnabled) AmberSecondary else SurfaceElevated,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = if (settings.deloadModeEnabled) "ON" else "OFF",
+                        color = if (settings.deloadModeEnabled) Color.Black else TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+
             // 1-Tap Launch Suggested Session right from Workout tab
             suggestedRoutine?.let { routine ->
                 Box(
@@ -228,14 +300,25 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 Text("Start Freestyle Workout", fontWeight = FontWeight.Bold)
             }
 
-            OutlinedButton(
-                onClick = { plateCalcWeight = if (settings.weightUnit == "lb") 135.0 else 60.0 },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Icon(Icons.Default.FitnessCenter, contentDescription = null, tint = CyanAccent)
-                Spacer(Modifier.width(8.dp))
-                Text("Open Barbell Plate Calculator")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { plateCalcWeight = if (settings.weightUnit == "lb") 135.0 else 60.0 },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.FitnessCenter, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Plate Calc", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { holdTimerExerciseName = "Isometric Hold / Plank" },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.HourglassTop, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Hold Timer", fontSize = 12.sp)
+                }
             }
 
             Spacer(Modifier.height(60.dp))
@@ -256,12 +339,35 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                workout.workoutName,
-                                color = Color.White,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    workout.workoutName,
+                                    color = Color.White,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (settings.deloadModeEnabled) AmberSecondary
+                                            else Color.White.copy(alpha = 0.16f),
+                                        )
+                                        .clickable { vm.toggleDeloadMode() }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = if (settings.deloadModeEnabled) "DELOAD -20%" else "Deload",
+                                        color = if (settings.deloadModeEnabled) Color.Black else Color.White.copy(alpha = 0.9f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(3.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -278,7 +384,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(onClick = {
                                 plateCalcWeight = if (settings.weightUnit == "lb") 135.0 else 60.0
                             }) {
@@ -291,6 +397,40 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                             ) {
                                 Text("Finish", color = Color.Black, fontWeight = FontWeight.ExtraBold)
                             }
+                        }
+                    }
+                }
+
+                // Instant Mid-Workout Live PR Celebration Banner (Hevy / Boostcamp / StrengthLog)
+                prBanner?.let { bannerMsg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(EmeraldWinGradient)
+                            .border(1.5.dp, GoldPr, RoundedCornerShape(14.dp))
+                            .clickable { vm.dismissPrBanner() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = GoldPr, modifier = Modifier.size(22.dp))
+                            Text(
+                                text = bannerMsg,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        IconButton(onClick = { vm.dismissPrBanner() }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss PR banner", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -341,7 +481,13 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                         items = workout.exercises,
                         key = { idx, ex -> "${idx}_${ex.exerciseId}_${ex.sets.firstOrNull()?.id ?: "empty"}" },
                     ) { eIdx, exLog ->
-                        val rec = remember(exLog.exerciseId, exLog.targetReps, history, settings.weightUnit) {
+                        val rec = remember(
+                            exLog.exerciseId,
+                            exLog.targetReps,
+                            history,
+                            settings.weightUnit,
+                            settings.deloadModeEnabled,
+                        ) {
                             vm.recommendationFor(exLog.exerciseId, exLog.targetReps)
                         }
                         ExerciseLogCard(
@@ -358,9 +504,13 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                             onOpenPlateCalc = { w -> plateCalcWeight = w },
                             onSwapExercise = { swapIndex = eIdx },
                             onToggleSuperset = { vm.toggleSupersetWithNext(eIdx) },
+                            onCycleRest = { vm.cycleExerciseRestSeconds(eIdx) },
+                            onOpenHoldTimer = { holdTimerExerciseName = exLog.exerciseName },
+                            onToggleDumbbell = { vm.toggleDumbbellDoubled(eIdx) },
                             onEditNote = { editNoteIndex = eIdx },
                             onRemoveExercise = { vm.removeExerciseFromWorkout(eIdx) },
                             onSetUpdate = { sIdx, w, r, type -> vm.updateSet(eIdx, sIdx, w, r, type) },
+                            onAdjustSet = { sIdx, wDelta, rDelta -> vm.adjustSetValue(eIdx, sIdx, wDelta, rDelta) },
                             onCycleRpe = { sIdx -> vm.cycleSetRpe(eIdx, sIdx) },
                             onToggleComplete = { sIdx -> vm.toggleSetCompleted(eIdx, sIdx) },
                             onRemoveSet = { sIdx -> vm.removeSet(eIdx, sIdx) },
@@ -616,6 +766,16 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
             },
         )
     }
+
+    // Hevy / Strong / JEFIT Isometric / Timed Hold Countdown Timer Dialog (Planks, Dead Hangs, Wall Sits)
+    holdTimerExerciseName?.let { exName ->
+        IsometricHoldTimerDialog(
+            exerciseName = exName,
+            soundEnabled = settings.soundAlertsEnabled,
+            vibrationEnabled = settings.vibrationAlertsEnabled,
+            onDismiss = { holdTimerExerciseName = null },
+        )
+    }
 }
 
 @Composable
@@ -630,9 +790,13 @@ private fun ExerciseLogCard(
     onOpenPlateCalc: (Double) -> Unit,
     onSwapExercise: () -> Unit,
     onToggleSuperset: () -> Unit,
+    onCycleRest: () -> Unit,
+    onOpenHoldTimer: () -> Unit,
+    onToggleDumbbell: () -> Unit,
     onEditNote: () -> Unit,
     onRemoveExercise: () -> Unit,
     onSetUpdate: (Int, Double?, Int?, SetType?) -> Unit,
+    onAdjustSet: (Int, Double, Int) -> Unit,
     onCycleRpe: (Int) -> Unit,
     onToggleComplete: (Int) -> Unit,
     onRemoveSet: (Int) -> Unit,
@@ -641,6 +805,12 @@ private fun ExerciseLogCard(
     val supersetGroup = exerciseLog.supersetGroup
     val muscleAccent = muscleAccentColor(exerciseLog.primaryMuscles.firstOrNull())
     val borderColor = if (supersetGroup != null) PurpleAccent else muscleAccent.copy(alpha = 0.4f)
+    val eqLower = exerciseLog.equipment?.lowercase().orEmpty()
+    val showDumbbellToggle = eqLower.contains("dumbbell") ||
+        exerciseLog.exerciseName.contains("dumbbell", ignoreCase = true) ||
+        exerciseLog.isDumbbellDoubled
+    val weightStep = if (weightUnit.equals("lb", ignoreCase = true)) 5.0 else 2.5
+    val firstUncompletedIdx = exerciseLog.sets.indexOfFirst { !it.completed }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SurfaceDark),
@@ -703,6 +873,15 @@ private fun ExerciseLogCard(
                                     Text(primaryM, color = muscleAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
+                            if (exerciseLog.isDumbbellDoubled) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(GoldPr.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("×2 DB VOL", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
                             Text(
                                 text = if (exerciseLog.notes.isNotBlank()) exerciseLog.notes else "Tap for How-To demo & diagram",
                                 color = TextMuted,
@@ -763,7 +942,7 @@ private fun ExerciseLogCard(
                     }
                 }
 
-                // Colourful Quick Action Pills
+                // Colourful Quick Action Pills (including Reddit All-Stars: Per-Ex Rest, Isometric Hold, DB ×2)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -773,6 +952,16 @@ private fun ExerciseLogCard(
                 ) {
                     SmallActionChip("How To", Icons.Default.Info, CyanAccent, onInspectExercise)
                     SmallActionChip("Swap", Icons.Default.SwapHoriz, SunsetOrange, onSwapExercise)
+                    SmallActionChip("⏱ ${exerciseLog.restSeconds}s", Icons.Default.Timer, EmeraldPr, onCycleRest)
+                    SmallActionChip("Hold", Icons.Default.HourglassTop, PurpleAccent, onOpenHoldTimer)
+                    if (showDumbbellToggle) {
+                        SmallActionChip(
+                            label = if (exerciseLog.isDumbbellDoubled) "×2 DB ON" else "×2 DB",
+                            icon = Icons.Default.FitnessCenter,
+                            tint = if (exerciseLog.isDumbbellDoubled) GoldPr else TextMuted,
+                            onClick = onToggleDumbbell,
+                        )
+                    }
                     SmallActionChip("Warm-up", Icons.Default.LocalFireDepartment, AmberSecondary, onAddWarmups)
                     SmallActionChip("Plates", Icons.Default.FitnessCenter, ElectricBlue) {
                         val w = exerciseLog.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight
@@ -797,7 +986,12 @@ private fun ExerciseLogCard(
                 ) {
                     Text("SET", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(34.dp))
                     Text("PREV", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(52.dp))
-                    Text(weightUnit.uppercase(), color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (exerciseLog.isDumbbellDoubled) "${weightUnit.uppercase()} (EA)" else weightUnit.uppercase(),
+                        color = if (exerciseLog.isDumbbellDoubled) GoldPr else TextMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.weight(1f),
+                    )
                     Text("REPS", color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(0.85f))
                     Text("RPE", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(38.dp), textAlign = TextAlign.Center)
                     Text("✓", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(42.dp), textAlign = TextAlign.Center)
@@ -860,7 +1054,9 @@ private fun ExerciseLogCard(
                             value = weightText,
                             onValueChange = { txt ->
                                 weightText = txt
-                                txt.toDoubleOrNull()?.let { onSetUpdate(sIdx, it, null, null) }
+                                RedditAllStarAnalytics.evaluateMathExpression(txt)
+                                    ?.takeIf { it >= 0.0 }
+                                    ?.let { onSetUpdate(sIdx, it, null, null) }
                             },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
@@ -918,6 +1114,24 @@ private fun ExerciseLogCard(
                         }
                     }
 
+                    // Hevy / Strong 1-Handed Quick −/+ Stepper Bar on the active next working set!
+                    if (sIdx == firstUncompletedIdx) {
+                        val stepLabel = ProgressiveOverloadEngine.formatWeight(weightStep)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 34.dp, top = 2.dp, bottom = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            QuickStepPill("−$stepLabel $weightUnit", CyanAccent) { onAdjustSet(sIdx, -weightStep, 0) }
+                            QuickStepPill("+$stepLabel $weightUnit", CyanAccent) { onAdjustSet(sIdx, weightStep, 0) }
+                            Spacer(Modifier.width(4.dp))
+                            QuickStepPill("−1 rep", EmeraldPr) { onAdjustSet(sIdx, 0.0, -1) }
+                            QuickStepPill("+1 rep", EmeraldPr) { onAdjustSet(sIdx, 0.0, 1) }
+                        }
+                    }
+
                     if (set.isPr) {
                         Text(
                             text = "🏆 NEW PERSONAL RECORD!",
@@ -951,6 +1165,20 @@ private fun ExerciseLogCard(
 }
 
 @Composable
+private fun QuickStepPill(label: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.4f), RoundedCornerShape(7.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun SmallActionChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -972,14 +1200,167 @@ private fun SmallActionChip(
 }
 
 @Composable
+private fun IsometricHoldTimerDialog(
+    exerciseName: String,
+    soundEnabled: Boolean,
+    vibrationEnabled: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var totalSeconds by remember { mutableIntStateOf(60) }
+    var remainingSeconds by remember { mutableIntStateOf(60) }
+    var isRunning by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRunning) {
+        while (isRunning && remainingSeconds > 0) {
+            delay(1000)
+            remainingSeconds = (remainingSeconds - 1).coerceAtLeast(0)
+            if (remainingSeconds == 0) {
+                isRunning = false
+                finished = true
+                if (soundEnabled) {
+                    runCatching {
+                        val tg = ToneGenerator(AudioManager.STREAM_ALARM, 90)
+                        tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 500)
+                    }
+                }
+                if (vibrationEnabled) {
+                    runCatching {
+                        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                            vm.defaultVibrator
+                        } else {
+                            @Suppress("DEPRECATION")
+                            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                        }
+                        vibrator.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
+                    }
+                }
+            }
+        }
+    }
+
+    val progress = if (totalSeconds > 0) remainingSeconds.toFloat() / totalSeconds.toFloat() else 0f
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Default.HourglassTop,
+                contentDescription = null,
+                tint = if (finished) EmeraldPr else PurpleAccent,
+                modifier = Modifier.size(36.dp),
+            )
+        },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Isometric Hold Timer", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                Text(exerciseName, color = CyanAccent, fontSize = 13.sp, textAlign = TextAlign.Center)
+            }
+        },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (finished) "DONE! 🔥" else formatClock(remainingSeconds),
+                    color = when {
+                        finished -> EmeraldPr
+                        remainingSeconds <= 5 && isRunning -> GoldPr
+                        else -> TextPrimary
+                    },
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    color = if (finished) EmeraldPr else PurpleAccent,
+                    trackColor = SurfaceElevated,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(30, 45, 60, 90, 120).forEach { sec ->
+                        val active = totalSeconds == sec
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) PurpleAccent else SurfaceElevated)
+                                .clickable {
+                                    isRunning = false
+                                    finished = false
+                                    totalSeconds = sec
+                                    remainingSeconds = sec
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                "${sec}s",
+                                color = if (active) Color.White else TextMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            isRunning = false
+                            finished = false
+                            remainingSeconds = totalSeconds
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset")
+                    }
+                    Button(
+                        onClick = {
+                            if (remainingSeconds == 0) remainingSeconds = totalSeconds
+                            finished = false
+                            isRunning = !isRunning
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRunning) AmberSecondary else EmeraldPr,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isRunning) "Pause" else "Start", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
 private fun WorkoutSummaryDialog(
     completed: CompletedWorkout,
     weightUnit: String,
     onShare: () -> Unit,
+    onSaveAsRoutine: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val cheer = remember(completed.id) { MotivationLibrary.randomFinishCheer() }
     val estCalories = ((completed.durationSeconds / 60.0) * 6.5).toInt().coerceAtLeast(15)
+    var savedRoutine by remember(completed.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1002,6 +1383,23 @@ private fun WorkoutSummaryDialog(
                     SummaryMetric("PRs", "${completed.prCount}", GoldPr)
                     SummaryMetric("Est. Burn", "~$estCalories kcal", SunsetOrange)
                     completed.avgHeartRate?.let { SummaryMetric("Avg HR", "$it bpm", CoralPrimary) }
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (!savedRoutine) {
+                            onSaveAsRoutine()
+                            savedRoutine = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(
+                        text = if (savedRoutine) "✅ Saved to Active Plan Routines!" else "📌 Save Workout as Plan Routine",
+                        color = if (savedRoutine) EmeraldPr else CyanAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         },
