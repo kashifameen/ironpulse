@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "3.5.0"
+        versionCode = 15
+        versionName = "3.5.1"
     }
 
     signingConfigs {
@@ -60,6 +60,16 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "2g"
+            }
+        }
+    }
 }
 
 dependencies {
@@ -83,7 +93,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
 
     // CameraX + Google ML Kit On-Device Barcode & Nutrition Label OCR Scanner
-    val cameraXVersion = "1.4.1"
+    val cameraXVersion = "1.5.3"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
@@ -103,4 +113,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    debugImplementation(composeBom)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

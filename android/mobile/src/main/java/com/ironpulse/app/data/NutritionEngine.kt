@@ -49,6 +49,17 @@ object NutritionEngine {
         return "$ft'$inch\" ($cm cm)"
     }
 
+    private fun Double.safeFinite(default: Double = 0.0): Double =
+        if (isFinite()) this else default
+
+    private fun safeRound1(v: Double): Double {
+        val finite = v.safeFinite(0.0).coerceIn(0.0, 1_000_000.0)
+        return (finite * 10.0).roundToInt() / 10.0
+    }
+
+    private fun safeRoundInt(v: Double): Int =
+        v.safeFinite(0.0).coerceIn(0.0, 1_000_000.0).roundToInt()
+
     /**
      * Computes Mifflin-St Jeor BMR, TDEE, and daily macro targets aligned to the user's
      * IronPulse profile (weight, height, age, gender, weekly training frequency & goal).
@@ -58,7 +69,7 @@ object NutritionEngine {
         latestMeasurement: BodyMeasurement? = null,
         isTrainingDay: Boolean = false,
     ): DailyMacroTargets {
-        val rawWeight = latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0
+        val rawWeight = (latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0).safeFinite(80.0)
         val weightKg = if (settings.weightUnit.equals("lb", ignoreCase = true)) {
             rawWeight / 2.20462
         } else {
@@ -73,7 +84,7 @@ object NutritionEngine {
             settings.weeklyWorkoutGoal >= 6 -> 1.725
             settings.weeklyWorkoutGoal >= 4 -> 1.55
             settings.weeklyWorkoutGoal >= 2 -> 1.375
-            else -> settings.activityLevel
+            else -> settings.activityLevel.safeFinite(1.55).coerceIn(1.1, 2.5)
         }
 
         val bmrBase = (10.0 * weightKg) + (6.25 * heightCm) - (5.0 * age)
@@ -120,28 +131,32 @@ object NutritionEngine {
 
     fun summarizeDay(entries: List<NutritionLogEntry>, dateKey: String): DailyMacroSummary {
         val dayEntries = entries.filter { it.dateKey == dateKey }
+        val totalCals = dayEntries.sumOf { it.calories.coerceAtLeast(0).toLong() }
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         return DailyMacroSummary(
-            calories = dayEntries.sumOf { it.calories },
-            proteinGrams = (dayEntries.sumOf { it.proteinGrams } * 10.0).roundToInt() / 10.0,
-            carbsGrams = (dayEntries.sumOf { it.carbsGrams } * 10.0).roundToInt() / 10.0,
-            fatGrams = (dayEntries.sumOf { it.fatGrams } * 10.0).roundToInt() / 10.0,
-            fiberGrams = (dayEntries.sumOf { it.fiberGrams } * 10.0).roundToInt() / 10.0,
-            sugarGrams = (dayEntries.sumOf { it.sugarGrams } * 10.0).roundToInt() / 10.0,
+            calories = totalCals,
+            proteinGrams = safeRound1(dayEntries.sumOf { it.proteinGrams.safeFinite().coerceAtLeast(0.0) }),
+            carbsGrams = safeRound1(dayEntries.sumOf { it.carbsGrams.safeFinite().coerceAtLeast(0.0) }),
+            fatGrams = safeRound1(dayEntries.sumOf { it.fatGrams.safeFinite().coerceAtLeast(0.0) }),
+            fiberGrams = safeRound1(dayEntries.sumOf { it.fiberGrams.safeFinite().coerceAtLeast(0.0) }),
+            sugarGrams = safeRound1(dayEntries.sumOf { it.sugarGrams.safeFinite().coerceAtLeast(0.0) }),
             entryCount = dayEntries.size,
         )
     }
 
     fun scaleProductByGrams(product: ScannedFoodProduct, grams: Double): ScaledMacros {
-        val factor = (grams.coerceAtLeast(1.0)) / 100.0
+        val fallbackGrams = product.servingGrams.safeFinite(100.0).takeIf { it > 0.0 } ?: 100.0
+        val safeGrams = grams.safeFinite(fallbackGrams).coerceIn(1.0, 10_000.0)
+        val factor = safeGrams / 100.0
         return ScaledMacros(
-            calories = (product.caloriesPer100g * factor).roundToInt(),
-            proteinGrams = ((product.proteinPer100g * factor) * 10.0).roundToInt() / 10.0,
-            carbsGrams = ((product.carbsPer100g * factor) * 10.0).roundToInt() / 10.0,
-            fatGrams = ((product.fatPer100g * factor) * 10.0).roundToInt() / 10.0,
-            fiberGrams = ((product.fiberPer100g * factor) * 10.0).roundToInt() / 10.0,
-            sugarGrams = ((product.sugarPer100g * factor) * 10.0).roundToInt() / 10.0,
-            saturatedFatGrams = ((product.saturatedFatPer100g * factor) * 10.0).roundToInt() / 10.0,
-            sodiumMg = (product.sodiumMgPer100g * factor).roundToInt(),
+            calories = safeRoundInt(product.caloriesPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            proteinGrams = safeRound1(product.proteinPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            carbsGrams = safeRound1(product.carbsPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            fatGrams = safeRound1(product.fatPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            fiberGrams = safeRound1(product.fiberPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            sugarGrams = safeRound1(product.sugarPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            saturatedFatGrams = safeRound1(product.saturatedFatPer100g.safeFinite().coerceAtLeast(0.0) * factor),
+            sodiumMg = safeRoundInt(product.sodiumMgPer100g.safeFinite().coerceAtLeast(0.0) * factor),
         )
     }
 
@@ -180,7 +195,9 @@ object NutritionEngine {
         settings: AppSettings,
         latestMeasurement: BodyMeasurement? = null,
     ): String {
-        val rawWeight = latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0
+        val rawWeight = (latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0)
+            .safeFinite(80.0)
+            .coerceIn(35.0, 500.0)
         val weightKg = if (settings.weightUnit.equals("lb", ignoreCase = true)) {
             ((rawWeight / 2.20462) * 10.0).roundToInt() / 10.0
         } else {
@@ -193,7 +210,7 @@ object NutritionEngine {
             settings.weeklyWorkoutGoal >= 6 -> 1.725
             settings.weeklyWorkoutGoal >= 4 -> 1.55
             settings.weeklyWorkoutGoal >= 2 -> 1.375
-            else -> settings.activityLevel
+            else -> settings.activityLevel.safeFinite(1.55).coerceIn(1.1, 2.5)
         }
         val cleanGoal = when (settings.fitnessGoal.lowercase()) {
             "muscle_building", "strength" -> "bulk"

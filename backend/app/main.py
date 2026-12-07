@@ -839,7 +839,7 @@ async def fatsecret_proxy_status(request: Request):
 async def proxy_fatsecret_search(
     request: Request,
     q: str = Query(..., min_length=2),
-    limit: int = Query(default=6, le=12),
+    limit: int = Query(default=6, ge=1, le=12),
 ):
     """Static-IP VPS proxy for FatSecret 1.9M-food database search with full food/v4 servings."""
     from app.barcode_proxy import search_fatsecret_foods
@@ -860,14 +860,15 @@ async def proxy_fatsecret_barcode(
     region: str = Query(default="GB"),
 ):
     """Static-IP VPS proxy for FatSecret Platform OAuth2 barcode lookup (direct + basic-scope UPC bridge)."""
-    from app.barcode_proxy import lookup_fatsecret_barcode
+    from app.barcode_proxy import lookup_fatsecret_barcode, normalize_region
 
     client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
     client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
     if not client_id or not client_secret:
         raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
 
-    result = await lookup_fatsecret_barcode(barcode, region=region, client_id=client_id, client_secret=client_secret)
+    safe_region = normalize_region(region)
+    result = await lookup_fatsecret_barcode(barcode, region=safe_region, client_id=client_id, client_secret=client_secret)
     if not result:
         raise HTTPException(status_code=404, detail="Barcode not found in FatSecret")
     return result

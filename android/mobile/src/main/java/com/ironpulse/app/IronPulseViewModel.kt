@@ -10,6 +10,7 @@ import com.ironpulse.app.data.AdaptiveExpenditureInsight
 import com.ironpulse.app.data.AppUpdateInfo
 import com.ironpulse.app.data.AppUpdateState
 import com.ironpulse.app.data.AppUpdater
+import com.ironpulse.app.data.BarcodeNormalizer
 import com.ironpulse.app.data.CommunityProgramRepository
 import com.ironpulse.app.data.DailyMacroSummary
 import com.ironpulse.app.data.ExerciseRepository
@@ -50,6 +51,8 @@ import com.ironpulse.shared.SetType
 import com.ironpulse.shared.WearWorkoutSnapshot
 import com.ironpulse.shared.WorkoutPlan
 import com.ironpulse.shared.WorkoutRoutine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +62,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.roundToInt
 
 data class ActiveWorkoutState(
     val isActive: Boolean = false,
@@ -184,6 +188,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private var elapsedJob: Job? = null
     private var restJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var barcodeApiTestJob: Job? = null
 
     private val wearBridge = WearSyncBridge(
         context = app,
@@ -601,7 +606,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             onStageUpdate = onStageUpdate,
         )
         res.onSuccess { product ->
-            if (!product.needsMacros && product.barcode.length >= 6) {
+            if (!product.needsMacros && BarcodeNormalizer.cleanDigits(product.barcode).length >= 6) {
                 cacheBarcodedProduct(product)
             }
         }
@@ -616,59 +621,99 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
 
     private fun cacheBarcodedProduct(product: ScannedFoodProduct) {
-        val cleanProd = product.copy(sourceDatabase = product.sourceDatabase.removePrefix("Cached • "))
-        val next = (listOf(cleanProd) + _barcodeCache.value.filterNot {
-            com.ironpulse.app.data.BarcodeNormalizer.matchesSameGtin(it.barcode, cleanProd.barcode)
-        }).take(300)
-        _barcodeCache.value = next
-        store.saveBarcodeCache(next)
+        runCatching {
+            val cleanProd = sanitizeProduct(product).copy(
+                sourceDatabase = product.sourceDatabase.removePrefix("Cached • "),
+            )
+            val next = (listOf(cleanProd) + _barcodeCache.value.filterNot {
+                BarcodeNormalizer.matchesSameGtin(it.barcode, cleanProd.barcode)
+            }).take(300)
+            _barcodeCache.value = next
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { store.saveBarcodeCache(_barcodeCache.value) }
+            }
+        }
     }
 
     fun saveCustomBarcodedFood(product: ScannedFoodProduct) {
-        val saved = product.copy(
+        val saved = sanitizeProduct(product).copy(
             sourceDatabase = "My Vault",
             needsMacros = false,
         )
+        val savedDigits = BarcodeNormalizer.cleanDigits(saved.barcode)
         val next = (listOf(saved) + _customBarcodedFoods.value.filterNot {
-            if (saved.barcode.length >= 6 && it.barcode.length >= 6) {
-                com.ironpulse.app.data.BarcodeNormalizer.matchesSameGtin(it.barcode, saved.barcode)
+            val existingDigits = BarcodeNormalizer.cleanDigits(it.barcode)
+            if (savedDigits.length >= 6 && existingDigits.length >= 6) {
+                BarcodeNormalizer.matchesSameGtin(it.barcode, saved.barcode)
             } else {
                 it.name.equals(saved.name, ignoreCase = true) && it.brand.equals(saved.brand, ignoreCase = true)
             }
         }).take(250)
         _customBarcodedFoods.value = next
         store.saveCustomBarcodedFoods(next)
-        if (saved.barcode.length >= 6) {
+        if (savedDigits.length >= 6) {
             cacheBarcodedProduct(saved)
         }
     }
 
     fun deleteCustomBarcodedFood(barcodeOrName: String) {
-        val next = _customBarcodedFoods.value.filterNot {
-            (barcodeOrName.length >= 6 && it.barcode == barcodeOrName) || it.name == barcodeOrName
+        val (nextVault, nextCache) = evictFromVaultAndCache(
+            barcodeOrName = barcodeOrName,
+            vault = _customBarcodedFoods.value,
+            cache = _barcodeCache.value,
+        )
+        _customBarcodedFoods.value = nextVault
+        store.saveCustomBarcodedFoods(nextVault)
+        if (nextCache.size != _barcodeCache.value.size) {
+            _barcodeCache.value = nextCache
+            store.saveBarcodeCache(nextCache)
         }
-        _customBarcodedFoods.value = next
-        store.saveCustomBarcodedFoods(next)
     }
 
     fun logScanBasket(
         items: List<Pair<ScannedFoodProduct, Double>>,
         mealSlot: String,
     ) {
-        items.forEach { (prod, grams) ->
-            logScannedFood(
+        if (items.isEmpty()) return
+        val today = todayDateKey()
+        val now = System.currentTimeMillis()
+        val built = items.mapIndexed { idx, (prod, grams) ->
+            buildScannedNutritionEntry(
                 product = prod,
                 grams = grams,
                 mealSlot = mealSlot,
                 source = "barcode",
+                dateKey = today,
+                timestampMs = now + idx,
             )
         }
+        val newEntries = built.map { it.first }.asReversed()
+        val nextLogs = (newEntries + _nutritionLogs.value).take(500)
+        _nutritionLogs.value = nextLogs
+        store.saveNutritionLogs(nextLogs)
+
+        var nextRecent = _recentFoods.value
+        for ((_, cleanProd) in built) {
+            nextRecent = (listOf(cleanProd) + nextRecent.filterNot {
+                it.barcode == cleanProd.barcode && it.name.equals(cleanProd.name, ignoreCase = true)
+            }).take(25)
+        }
+        _recentFoods.value = nextRecent
+        store.saveRecentFoods(nextRecent)
     }
 
     fun testBarcodeApis() {
-        viewModelScope.launch {
+        if (barcodeApiTestJob?.isActive == true) return
+        barcodeApiTestJob = viewModelScope.launch {
             _barcodeApiStatus.value = "Testing all connected barcode databases..."
-            _barcodeApiStatus.value = foodClient.testProviders(_settings.value)
+            val result = try {
+                foodClient.testProviders(_settings.value)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                "Barcode API check failed: ${t.message ?: "unexpected error"}"
+            }
+            _barcodeApiStatus.value = result
         }
     }
 
@@ -678,32 +723,20 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         mealSlot: String,
         source: String = "barcode",
     ) {
-        val scaled = NutritionEngine.scaleProductByGrams(product, grams)
-        val entry = NutritionLogEntry(
-            id = UUID.randomUUID().toString(),
-            dateKey = todayDateKey(),
-            mealSlot = mealSlot.lowercase(),
-            name = product.name,
-            brand = product.brand,
-            barcode = product.barcode.ifBlank { null },
-            servings = (grams / product.servingGrams.coerceAtLeast(1.0)),
-            servingLabel = "${grams.toInt()}g",
-            calories = scaled.calories,
-            proteinGrams = scaled.proteinGrams,
-            carbsGrams = scaled.carbsGrams,
-            fatGrams = scaled.fatGrams,
-            fiberGrams = scaled.fiberGrams,
-            sugarGrams = scaled.sugarGrams,
+        val (entry, cleanProd) = buildScannedNutritionEntry(
+            product = product,
+            grams = grams,
+            mealSlot = mealSlot,
             source = source,
-            imageUrl = product.imageUrl,
-            loggedAtEpochMs = System.currentTimeMillis(),
+            dateKey = todayDateKey(),
+            timestampMs = System.currentTimeMillis(),
         )
         val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
 
-        val nextRecent = (listOf(product) + _recentFoods.value.filterNot {
-            it.barcode == product.barcode && it.name.equals(product.name, ignoreCase = true)
+        val nextRecent = (listOf(cleanProd) + _recentFoods.value.filterNot {
+            it.barcode == cleanProd.barcode && it.name.equals(cleanProd.name, ignoreCase = true)
         }).take(25)
         _recentFoods.value = nextRecent
         store.saveRecentFoods(nextRecent)
@@ -721,14 +754,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val entry = NutritionLogEntry(
             id = UUID.randomUUID().toString(),
             dateKey = todayDateKey(),
-            mealSlot = mealSlot.lowercase(),
+            mealSlot = mealSlot.lowercase().ifBlank { "snacks" },
             name = name.trim().ifBlank { "Quick Entry" },
             servingLabel = "1 serving",
-            calories = calories.coerceAtLeast(0),
-            proteinGrams = protein.coerceAtLeast(0.0),
-            carbsGrams = carbs.coerceAtLeast(0.0),
-            fatGrams = fat.coerceAtLeast(0.0),
-            fiberGrams = fiber.coerceAtLeast(0.0),
+            calories = calories.coerceIn(0, 100_000),
+            proteinGrams = protein.safeFinite().coerceIn(0.0, 10_000.0),
+            carbsGrams = carbs.safeFinite().coerceIn(0.0, 10_000.0),
+            fatGrams = fat.safeFinite().coerceIn(0.0, 10_000.0),
+            fiberGrams = fiber.safeFinite().coerceIn(0.0, 10_000.0),
             source = "quick_add",
             loggedAtEpochMs = System.currentTimeMillis(),
         )
@@ -748,18 +781,19 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         fat: Double,
         imageUrl: String?,
     ) {
+        val safeScale = scale.safeFinite(1.0).coerceIn(0.1, 100.0)
         val entry = NutritionLogEntry(
             id = UUID.randomUUID().toString(),
             dateKey = todayDateKey(),
             mealSlot = slot.lowercase().ifBlank { "lunch" },
             name = title.ifBlank { "Clean Cooking Recipe" },
             brand = "Clean Cooking (100% Halal)",
-            servings = scale,
-            servingLabel = if (scale == 1.0) "1× serving" else "${ProgressiveOverloadEngine.formatWeight(scale)}× servings",
-            calories = calories.coerceAtLeast(0),
-            proteinGrams = protein.coerceAtLeast(0.0),
-            carbsGrams = carbs.coerceAtLeast(0.0),
-            fatGrams = fat.coerceAtLeast(0.0),
+            servings = safeScale,
+            servingLabel = if (safeScale == 1.0) "1× serving" else "${ProgressiveOverloadEngine.formatWeight(safeScale)}× servings",
+            calories = calories.coerceIn(0, 100_000),
+            proteinGrams = protein.safeFinite().coerceIn(0.0, 10_000.0),
+            carbsGrams = carbs.safeFinite().coerceIn(0.0, 10_000.0),
+            fatGrams = fat.safeFinite().coerceIn(0.0, 10_000.0),
             source = "recipe",
             recipeId = recipeId,
             imageUrl = imageUrl,
@@ -1769,4 +1803,93 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
         wearBridge.stopListening()
     }
+
+    companion object {
+        internal fun sanitizeProduct(product: ScannedFoodProduct): ScannedFoodProduct {
+            val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(5.0, 5000.0)
+            return product.copy(
+                barcode = product.barcode.trim(),
+                name = product.name.trim().ifBlank { "Food Item" },
+                brand = product.brand.trim(),
+                servingSizeLabel = product.servingSizeLabel.trim().ifBlank { "${safeServingGrams.roundToInt()}g" },
+                servingGrams = safeServingGrams,
+                caloriesPer100g = product.caloriesPer100g.safeFinite().coerceIn(0.0, 10_000.0),
+                proteinPer100g = product.proteinPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                carbsPer100g = product.carbsPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                fatPer100g = product.fatPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                fiberPer100g = product.fiberPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                sugarPer100g = product.sugarPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                saturatedFatPer100g = product.saturatedFatPer100g.safeFinite().coerceIn(0.0, 1_000.0),
+                sodiumMgPer100g = product.sodiumMgPer100g.safeFinite().coerceIn(0.0, 100_000.0),
+            )
+        }
+
+        internal fun evictFromVaultAndCache(
+            barcodeOrName: String,
+            vault: List<ScannedFoodProduct>,
+            cache: List<ScannedFoodProduct>,
+        ): Pair<List<ScannedFoodProduct>, List<ScannedFoodProduct>> {
+            val target = barcodeOrName.trim()
+            if (target.isEmpty()) return vault to cache
+            val targetDigits = BarcodeNormalizer.cleanDigits(target)
+            fun matchesTarget(item: ScannedFoodProduct): Boolean {
+                val matchesGtin = target.length >= 6 && targetDigits.length >= 6 &&
+                    BarcodeNormalizer.matchesSameGtin(item.barcode, target)
+                val matchesExactBarcode = target.length >= 6 && item.barcode == target
+                val matchesName = item.name == target
+                return matchesGtin || matchesExactBarcode || matchesName
+            }
+
+            val removed = vault.filter(::matchesTarget)
+            val nextVault = vault.filterNot(::matchesTarget)
+            val nextCache = cache.filterNot { cached ->
+                matchesTarget(cached) || removed.any { rem ->
+                    val remDigits = BarcodeNormalizer.cleanDigits(rem.barcode)
+                    remDigits.length >= 6 && BarcodeNormalizer.matchesSameGtin(cached.barcode, rem.barcode)
+                }
+            }
+            return nextVault to nextCache
+        }
+
+        internal fun buildScannedNutritionEntry(
+            product: ScannedFoodProduct,
+            grams: Double,
+            mealSlot: String,
+            source: String,
+            dateKey: String,
+            timestampMs: Long,
+        ): Pair<NutritionLogEntry, ScannedFoodProduct> {
+            val cleanProd = sanitizeProduct(product)
+            val safeGrams = grams.takeIf { it.isFinite() }?.coerceIn(1.0, 5000.0)
+                ?: cleanProd.servingGrams.takeIf { it.isFinite() }?.coerceIn(1.0, 5000.0)
+                ?: 100.0
+            val scaled = NutritionEngine.scaleProductByGrams(cleanProd, safeGrams)
+            val safeServings = (safeGrams / cleanProd.servingGrams.coerceAtLeast(1.0))
+                .safeFinite(1.0)
+                .coerceIn(0.01, 1000.0)
+            val entry = NutritionLogEntry(
+                id = UUID.randomUUID().toString(),
+                dateKey = dateKey,
+                mealSlot = mealSlot.lowercase().ifBlank { "snacks" },
+                name = cleanProd.name,
+                brand = cleanProd.brand,
+                barcode = cleanProd.barcode.ifBlank { null },
+                servings = safeServings,
+                servingLabel = "${safeGrams.roundToInt()}g",
+                calories = scaled.calories,
+                proteinGrams = scaled.proteinGrams,
+                carbsGrams = scaled.carbsGrams,
+                fatGrams = scaled.fatGrams,
+                fiberGrams = scaled.fiberGrams,
+                sugarGrams = scaled.sugarGrams,
+                source = source,
+                imageUrl = cleanProd.imageUrl,
+                loggedAtEpochMs = timestampMs,
+            )
+            return entry to cleanProd
+        }
+    }
 }
+
+private fun Double.safeFinite(default: Double = 0.0): Double =
+    if (isFinite()) this else default

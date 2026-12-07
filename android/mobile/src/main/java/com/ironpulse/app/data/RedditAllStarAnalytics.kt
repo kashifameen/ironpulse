@@ -285,7 +285,9 @@ object RedditAllStarAnalytics {
     fun evaluateMathExpression(raw: String): Double? {
         val cleaned = raw.trim().replace("×", "*").replace("÷", "/").replace(" ", "")
         if (cleaned.isEmpty()) return null
-        cleaned.toDoubleOrNull()?.let { return it }
+        cleaned.toDoubleOrNull()?.let { direct ->
+            return direct.takeIf { it.isFinite() && abs(it) <= 1_000_000.0 }
+        }
 
         // Split by + and - (preserving signs), then evaluate * and /
         return runCatching {
@@ -307,10 +309,12 @@ object RedditAllStarAnalytics {
             // First pass: * and /
             val addSub = mutableListOf<String>()
             var acc = tokens[0].toDouble()
+            if (!acc.isFinite()) return null
             var i = 1
             while (i < tokens.size) {
                 val op = tokens[i]
                 val rhs = tokens[i + 1].toDouble()
+                if (!rhs.isFinite()) return null
                 when (op) {
                     "*" -> acc *= rhs
                     "/" -> if (rhs == 0.0) return null else acc /= rhs
@@ -321,20 +325,28 @@ object RedditAllStarAnalytics {
                     }
                     else -> return null
                 }
+                if (!acc.isFinite()) return null
                 i += 2
             }
             addSub.add(acc.toString())
 
             // Second pass: + and -
             var total = addSub[0].toDouble()
+            if (!total.isFinite()) return null
             var j = 1
             while (j < addSub.size) {
                 val op = addSub[j]
                 val rhs = addSub[j + 1].toDouble()
+                if (!rhs.isFinite()) return null
                 total = if (op == "+") total + rhs else total - rhs
+                if (!total.isFinite()) return null
                 j += 2
             }
-            if (total.isNaN() || total.isInfinite()) null else (total * 100.0).roundToInt() / 100.0
+            if (!total.isFinite() || abs(total) > 1_000_000.0) {
+                null
+            } else {
+                (total * 100.0).roundToInt() / 100.0
+            }
         }.getOrNull()
     }
 }

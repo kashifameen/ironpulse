@@ -37,9 +37,12 @@ import java.util.concurrent.TimeUnit
 class LocalStore(private val context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         prettyPrint = false
         encodeDefaults = true
     }
+
+    private val ioLock = Any()
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -48,135 +51,153 @@ class LocalStore(private val context: Context) {
 
     private fun file(name: String) = File(context.filesDir, name)
 
+    private fun atomicWrite(fileName: String, content: String) {
+        synchronized(ioLock) {
+            runCatching {
+                val target = file(fileName)
+                target.parentFile?.mkdirs()
+                val tmp = file("$fileName.tmp")
+                tmp.outputStream().use { fos ->
+                    fos.write(content.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private inline fun <reified T> atomicSave(fileName: String, value: T) {
+        runCatching { json.encodeToString(value) }
+            .onSuccess { encoded -> atomicWrite(fileName, encoded) }
+    }
+
+    private fun readTextSafe(fileName: String): String? = synchronized(ioLock) {
+        val f = file(fileName)
+        if (!f.exists()) return null
+        runCatching { f.readText() }.getOrNull()
+    }
+
     fun loadSettings(): AppSettings {
-        val f = file("settings.json")
-        if (!f.exists()) return AppSettings()
-        return runCatching { json.decodeFromString<AppSettings>(f.readText()) }
+        val raw = readTextSafe("settings.json") ?: return AppSettings()
+        return runCatching { json.decodeFromString<AppSettings>(raw) }
             .getOrDefault(AppSettings())
     }
 
     fun saveSettings(settings: AppSettings) {
-        file("settings.json").writeText(json.encodeToString(settings))
+        atomicSave("settings.json", settings)
     }
 
     fun loadActivePlan(): WorkoutPlan? {
-        val f = file("active_plan.json")
-        if (!f.exists()) return null
-        return runCatching { json.decodeFromString<WorkoutPlan>(f.readText()) }.getOrNull()
+        val raw = readTextSafe("active_plan.json") ?: return null
+        return runCatching { json.decodeFromString<WorkoutPlan>(raw) }.getOrNull()
     }
 
     fun saveActivePlan(plan: WorkoutPlan) {
-        file("active_plan.json").writeText(json.encodeToString(plan))
+        atomicSave("active_plan.json", plan)
     }
 
     fun loadHistory(): List<CompletedWorkout> {
-        val f = file("workout_history.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<CompletedWorkout>>(f.readText()) }
+        val raw = readTextSafe("workout_history.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<CompletedWorkout>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveHistory(history: List<CompletedWorkout>) {
-        file("workout_history.json").writeText(json.encodeToString(history))
+        atomicSave("workout_history.json", history)
     }
 
     fun loadCustomExercises(): List<Exercise> {
-        val f = file("custom_exercises.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<Exercise>>(f.readText()) }
+        val raw = readTextSafe("custom_exercises.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<Exercise>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCustomExercises(exercises: List<Exercise>) {
-        file("custom_exercises.json").writeText(json.encodeToString(exercises))
+        atomicSave("custom_exercises.json", exercises)
     }
 
     fun loadMeasurements(): List<BodyMeasurement> {
-        val f = file("body_measurements.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<BodyMeasurement>>(f.readText()) }
+        val raw = readTextSafe("body_measurements.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<BodyMeasurement>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveMeasurements(measurements: List<BodyMeasurement>) {
-        file("body_measurements.json").writeText(json.encodeToString(measurements))
+        atomicSave("body_measurements.json", measurements)
     }
 
     fun loadCheckIns(): List<DailyCheckIn> {
-        val f = file("daily_checkins.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<DailyCheckIn>>(f.readText()) }
+        val raw = readTextSafe("daily_checkins.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<DailyCheckIn>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCheckIns(checkIns: List<DailyCheckIn>) {
-        file("daily_checkins.json").writeText(json.encodeToString(checkIns))
+        atomicSave("daily_checkins.json", checkIns)
     }
 
     fun loadNutritionLogs(): List<NutritionLogEntry> {
-        val f = file("nutrition_logs.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<NutritionLogEntry>>(f.readText()) }
+        val raw = readTextSafe("nutrition_logs.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<NutritionLogEntry>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveNutritionLogs(entries: List<NutritionLogEntry>) {
-        file("nutrition_logs.json").writeText(json.encodeToString(entries))
+        atomicSave("nutrition_logs.json", entries)
     }
 
     fun loadRecentFoods(): List<ScannedFoodProduct> {
-        val f = file("recent_foods.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+        val raw = readTextSafe("recent_foods.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveRecentFoods(items: List<ScannedFoodProduct>) {
-        file("recent_foods.json").writeText(json.encodeToString(items))
+        atomicSave("recent_foods.json", items)
     }
 
     fun loadCustomBarcodedFoods(): List<ScannedFoodProduct> {
-        val f = file("custom_barcoded_foods.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+        val raw = readTextSafe("custom_barcoded_foods.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCustomBarcodedFoods(items: List<ScannedFoodProduct>) {
-        file("custom_barcoded_foods.json").writeText(json.encodeToString(items))
+        atomicSave("custom_barcoded_foods.json", items)
     }
 
     fun loadBarcodeCache(): List<ScannedFoodProduct> {
-        val f = file("barcode_cache.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(f.readText()) }
+        val raw = readTextSafe("barcode_cache.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveBarcodeCache(items: List<ScannedFoodProduct>) {
-        file("barcode_cache.json").writeText(json.encodeToString(items))
+        atomicSave("barcode_cache.json", items)
     }
 
     fun loadCustomMeals(): List<SavedCustomMeal> {
-        val f = file("custom_meals.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<SavedCustomMeal>>(f.readText()) }
+        val raw = readTextSafe("custom_meals.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<SavedCustomMeal>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCustomMeals(meals: List<SavedCustomMeal>) {
-        file("custom_meals.json").writeText(json.encodeToString(meals))
+        atomicSave("custom_meals.json", meals)
     }
 
     fun loadProgressPhotos(): List<ProgressPhotoEntry> {
-        val f = file("progress_photos.json")
-        if (!f.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<ProgressPhotoEntry>>(f.readText()) }
+        val raw = readTextSafe("progress_photos.json") ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ProgressPhotoEntry>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveProgressPhotos(photos: List<ProgressPhotoEntry>) {
-        file("progress_photos.json").writeText(json.encodeToString(photos))
+        atomicSave("progress_photos.json", photos)
     }
 
     fun copyPhotoToInternal(uri: android.net.Uri): String? = runCatching {
@@ -326,13 +347,12 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadFitbitSnapshot(): FitbitAirSnapshot? {
-        val f = file("fitbit_air_latest.json")
-        if (!f.exists()) return null
-        return runCatching { json.decodeFromString<FitbitAirSnapshot>(f.readText()) }.getOrNull()
+        val raw = readTextSafe("fitbit_air_latest.json") ?: return null
+        return runCatching { json.decodeFromString<FitbitAirSnapshot>(raw) }.getOrNull()
     }
 
     fun saveFitbitSnapshot(snapshot: FitbitAirSnapshot) {
-        file("fitbit_air_latest.json").writeText(json.encodeToString(snapshot))
+        atomicSave("fitbit_air_latest.json", snapshot)
     }
 
     /**
