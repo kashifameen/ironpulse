@@ -305,9 +305,25 @@
   async function ensureExercisesLoaded() {
     if (exercisesCache.length) return exercisesCache;
     try {
-      exercisesCache = await apiFetch('/api/v1/exercises?limit=1000');
+      const data = await apiFetch('/api/v1/exercises?limit=1000');
+      if (Array.isArray(data) && data.length) {
+        exercisesCache = data;
+        return exercisesCache;
+      }
     } catch (_) {
-      exercisesCache = [];
+      // Fallback to paginated 200-item batches
+      try {
+        const all = [];
+        for (let offset = 0; offset < 1200; offset += 200) {
+          const batch = await apiFetch(`/api/v1/exercises?limit=200&offset=${offset}`);
+          if (!Array.isArray(batch) || !batch.length) break;
+          all.push(...batch);
+          if (batch.length < 200) break;
+        }
+        exercisesCache = all;
+      } catch (__) {
+        exercisesCache = [];
+      }
     }
     return exercisesCache;
   }
@@ -1847,13 +1863,37 @@
             const inp = root.querySelector('#add-ex-q');
             const draw = () => {
               const q = inp.value.trim().toLowerCase();
-              const hits = exercisesCache.filter((e) => !q || e.name.toLowerCase().includes(q)).slice(0, 20);
-              listEl.innerHTML = hits.map((ex, i) => `
+              const hits = exercisesCache.filter((e) => {
+                if (!q) return true;
+                return (
+                  (e.name || '').toLowerCase().includes(q) ||
+                  (e.equipment || '').toLowerCase().includes(q) ||
+                  (e.primary_muscles || []).some((m) => m.toLowerCase().includes(q)) ||
+                  (e.secondary_muscles || []).some((m) => m.toLowerCase().includes(q))
+                );
+              }).slice(0, 30);
+              const rowsHtml = hits.map((ex, i) => `
                 <div class="list-item" data-pick-add="${i}" style="cursor:pointer">
-                  <div><strong>${esc(ex.name)}</strong><div class="card-sub">${esc((ex.primary_muscles || []).join(', '))}</div></div>
+                  <div>
+                    <strong>${esc(ex.name)}</strong>
+                    <div class="card-sub">${esc((ex.primary_muscles || []).join(', '))}${ex.equipment ? ' • ' + esc(ex.equipment) : ''}</div>
+                  </div>
                   <span class="badge badge-emerald">+ Add</span>
                 </div>
               `).join('');
+              const customHtml = q ? `
+                <div class="list-item" id="pick-add-custom" style="cursor:pointer;border-style:dashed">
+                  <div>
+                    <strong>Add "${esc(inp.value.trim())}"</strong>
+                    <div class="card-sub">Custom exercise</div>
+                  </div>
+                  <span class="badge badge-cyan">+ Custom</span>
+                </div>
+              ` : '';
+              listEl.innerHTML = rowsHtml || (customHtml || '<p class="card-sub">No matching exercises found.</p>');
+              if (rowsHtml && customHtml && hits.length < 5) {
+                listEl.innerHTML += customHtml;
+              }
               listEl.querySelectorAll('[data-pick-add]').forEach((row) => {
                 row.onclick = () => {
                   const chosen = hits[Number(row.dataset.pickAdd)];
@@ -1868,6 +1908,22 @@
                   render();
                 };
               });
+              const customBtn = listEl.querySelector('#pick-add-custom');
+              if (customBtn) {
+                customBtn.onclick = () => {
+                  const customName = inp.value.trim();
+                  if (!customName) return;
+                  state.activeWorkout.exercises.push({
+                    id: `custom_${Date.now()}`,
+                    name: customName,
+                    muscle: 'custom',
+                    sets: [{ weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }],
+                  });
+                  saveState();
+                  closeModal();
+                  render();
+                };
+              }
             };
             inp.oninput = draw;
             draw();

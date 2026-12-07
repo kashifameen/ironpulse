@@ -232,7 +232,7 @@ def search_exercises(
     equipment: Optional[str] = Query(default=None),
     category: Optional[str] = Query(default=None),
     level: Optional[str] = Query(default=None),
-    limit: int = Query(default=50, le=200),
+    limit: int = Query(default=50, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
