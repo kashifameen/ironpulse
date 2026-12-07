@@ -886,3 +886,28 @@ async def ironpulse_mcp_endpoint(
         return Response(status_code=202)
     return handle_mcp_jsonrpc(payload, user=user, db=db)
 
+
+def _resolve_static_dir(*candidates: Path) -> Optional[Path]:
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    return None
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_COOKING_DIR = _resolve_static_dir(
+    Path("/app/cooking"),
+    _REPO_ROOT / "android" / "mobile" / "src" / "main" / "assets" / "www",
+)
+_WEB_DIR = _resolve_static_dir(
+    Path("/app/web"),
+    _REPO_ROOT / "web",
+)
+
+if _COOKING_DIR is not None:
+    app.mount("/cooking", StaticFiles(directory=str(_COOKING_DIR), html=True), name="cooking")
+
+if _WEB_DIR is not None:
+    app.mount("/", StaticFiles(directory=str(_WEB_DIR), html=True), name="web")
+
+

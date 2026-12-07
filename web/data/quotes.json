@@ -1,0 +1,802 @@
+[
+  {
+    "id": 1,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Musonius Rufus",
+    "quote": "For by these things and others like them the body is strengthened and becomes capable of enduring hardship, sturdy and ready for any task.",
+    "source": "Lecture VI: On Training (trans. Cora E. Lutz)",
+    "word_count": 24
+  },
+  {
+    "id": 2,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Musonius Rufus",
+    "quote": "Mastering one's appetites for food and drink is the beginning and basis of self-control.",
+    "source": "Lecture XVIIIB: On Food (trans. Cynthia King)",
+    "word_count": 14
+  },
+  {
+    "id": 3,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Musonius Rufus",
+    "quote": "Gluttony is nothing other than lack of self-control with respect to food, and people prefer pleasant-tasting food to nutritious food.",
+    "source": "Lecture XVIIIB: On Food (trans. Cynthia King)",
+    "word_count": 20
+  },
+  {
+    "id": 4,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Musonius Rufus",
+    "quote": "Also going barefoot is better than wearing sandals, if one can do it.",
+    "source": "Lecture XIX: On Clothing and Shelter (trans. Cora E. Lutz)",
+    "word_count": 13
+  },
+  {
+    "id": 5,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Musonius Rufus",
+    "quote": "A meat-based diet is too crude for humans and is more suitable for wild beasts.",
+    "source": "Lecture XVIIIA: On Food (trans. Cynthia King)",
+    "word_count": 15
+  },
+  {
+    "id": 6,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "Sickness is a hindrance to the body, but not to your ability to choose, unless that is your choice.",
+    "source": "Enchiridion 9 (trans. Elizabeth Carter)",
+    "word_count": 19
+  },
+  {
+    "id": 7,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "Lameness is a hindrance to the leg, but not to your ability to choose.",
+    "source": "Enchiridion 9 (trans. Elizabeth Carter)",
+    "word_count": 14
+  },
+  {
+    "id": 8,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "If you are in pain, you will find fortitude.",
+    "source": "Enchiridion 10 (trans. Elizabeth Carter)",
+    "word_count": 9
+  },
+  {
+    "id": 9,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "You must act according to rules, follow strict diet, abstain from delicacies, exercise yourself by compulsion at fixed times, in heat, in cold.",
+    "source": "Discourses 3.15 (trans. George Long)",
+    "word_count": 23
+  },
+  {
+    "id": 10,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "If you are a wrestler, look at your shoulders, your thighs, your loins: for different men are naturally formed for different things.",
+    "source": "Discourses 3.15 (trans. George Long)",
+    "word_count": 22
+  },
+  {
+    "id": 11,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "In a word you must surrender yourself to the trainer, as you do to a physician.",
+    "source": "Discourses 3.15 (trans. George Long)",
+    "word_count": 16
+  },
+  {
+    "id": 12,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "Henceforth, when some difficulty befalls you, remember that God, like a wrestling master, has matched you with a rough young man.",
+    "source": "Discourses 1.24 (trans. W.A. Oldfather)",
+    "word_count": 21
+  },
+  {
+    "id": 13,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Epictetus",
+    "quote": "So that you may become an Olympic conqueror; but it is not accomplished without sweat.",
+    "source": "Discourses 1.24 (trans. George Long)",
+    "word_count": 15
+  },
+  {
+    "id": 14,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "Now there are short and simple exercises which tire the body rapidly, and so save our time.",
+    "source": "Moral Letters to Lucilius, Letter 15.4 (trans. Richard M. Gummere)",
+    "word_count": 17
+  },
+  {
+    "id": 15,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "By overloading the body with food you strangle the soul and render it less active.",
+    "source": "Moral Letters to Lucilius, Letter 15.2 (trans. Richard M. Gummere)",
+    "word_count": 15
+  },
+  {
+    "id": 16,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "Nature, who loves us most tenderly, has so constituted us as to make pain either endurable or short.",
+    "source": "Moral Letters to Lucilius, Letter 78.7 (trans. Richard M. Gummere)",
+    "word_count": 18
+  },
+  {
+    "id": 17,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "What blows do athletes receive on their faces and all over their bodies!",
+    "source": "Moral Letters to Lucilius, Letter 78.16 (trans. Richard M. Gummere)",
+    "word_count": 13
+  },
+  {
+    "id": 18,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "Is it for this purpose that we are strong,—that we may have light burdens to bear?",
+    "source": "Moral Letters to Lucilius, Letter 78.17 (trans. Richard M. Gummere)",
+    "word_count": 17
+  },
+  {
+    "id": 19,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "It is your body that is hampered by ill-health, and not your soul as well.",
+    "source": "Moral Letters to Lucilius, Letter 78.20 (trans. Richard M. Gummere)",
+    "word_count": 15
+  },
+  {
+    "id": 20,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Seneca",
+    "quote": "Those who are surfeited with ease break down not only with labour, but with mere motion and by their own weight.",
+    "source": "On Providence 4.9 (trans. John W. Basore)",
+    "word_count": 21
+  },
+  {
+    "id": 21,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Marcus Aurelius",
+    "quote": "It is a shame for the soul to be first to give way in this life, when thy body does not give way.",
+    "source": "Meditations 6.29 (trans. George Long)",
+    "word_count": 23
+  },
+  {
+    "id": 22,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Marcus Aurelius",
+    "quote": "Not a dancer but a wrestler: waiting, poised and dug in, for sudden assaults.",
+    "source": "Meditations 7.61 (trans. Gregory Hays)",
+    "word_count": 14
+  },
+  {
+    "id": 23,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Marcus Aurelius",
+    "quote": "Dost thou exist then to take thy pleasure, and not at all for action or exertion?",
+    "source": "Meditations 5.1 (trans. George Long)",
+    "word_count": 16
+  },
+  {
+    "id": 24,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Marcus Aurelius",
+    "quote": "When then thou art discontented about any of these things, say to thyself, that thou art yielding to pain.",
+    "source": "Meditations 7.64 (trans. George Long)",
+    "word_count": 19
+  },
+  {
+    "id": 25,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Marcus Aurelius",
+    "quote": "Pain is either an evil to the body—then let the body say what it thinks of it—or to the soul.",
+    "source": "Meditations 8.28 (trans. George Long)",
+    "word_count": 22
+  },
+  {
+    "id": 26,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Socrates (via Xenophon)",
+    "quote": "Many, again, by their bodily weakness earn infamy, being thought cowards.",
+    "source": "Xenophon, Memorabilia 3.12.2 (trans. E.C. Marchant)",
+    "word_count": 11
+  },
+  {
+    "id": 27,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Socrates (via Xenophon)",
+    "quote": "And yet the results of physical fitness are the direct opposite of those that follow from unfitness.",
+    "source": "Xenophon, Memorabilia 3.12.4 (trans. E.C. Marchant)",
+    "word_count": 17
+  },
+  {
+    "id": 28,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Socrates (via Xenophon)",
+    "quote": "In all uses of the body it is of great importance to be in as high a state of physical efficiency as possible.",
+    "source": "Xenophon, Memorabilia 3.12.5 (trans. E.C. Marchant)",
+    "word_count": 23
+  },
+  {
+    "id": 29,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Socrates (via Xenophon)",
+    "quote": "But a sound and healthy body is a strong protection to a man.",
+    "source": "Xenophon, Memorabilia 3.12.7 (trans. E.C. Marchant)",
+    "word_count": 13
+  },
+  {
+    "id": 30,
+    "category": "Classical Stoics & Philosophers",
+    "author": "Socrates (via Xenophon)",
+    "quote": "What man that is the slave of his pleasures is not in an evil plight body and soul alike?",
+    "source": "Xenophon, Memorabilia 1.5.5 (trans. E.C. Marchant)",
+    "word_count": 19
+  },
+  {
+    "id": 31,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Umar ibn al-Khattab",
+    "quote": "Teach your children swimming, archery, and horse riding.",
+    "source": "Recorded by al-Qarrab & Kanz al-'Ummal",
+    "word_count": 8
+  },
+  {
+    "id": 32,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Umar ibn al-Khattab",
+    "quote": "Be rugged, because comfort never lasts.",
+    "source": "Musnad Ahmad / al-Bayhaqi, Shu'ab al-Iman",
+    "word_count": 6
+  },
+  {
+    "id": 33,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Umar ibn al-Khattab",
+    "quote": "Throw away the stirrups and jump onto your mounts.",
+    "source": "Musnad Ahmad 301 (Book 2, Hadith 208)",
+    "word_count": 9
+  },
+  {
+    "id": 34,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Umar ibn al-Khattab",
+    "quote": "You should wear rough clothes and practise archery, and keep away from luxury and the dress of the non-Arabs.",
+    "source": "Musnad Ahmad 301 (Book 2, Hadith 208)",
+    "word_count": 19
+  },
+  {
+    "id": 35,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Umar ibn al-Khattab",
+    "quote": "O people, beware of gluttony in eating. Verily, it causes laziness in prayer, it harms the body, it contracts disease...",
+    "source": "Reported by Mujahid, al-Bayhaqi, Shu'ab al-Iman",
+    "word_count": 20
+  },
+  {
+    "id": 36,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "Be wary of gluttony, for indeed it causes hardening of the heart, sluggishness in prayer and corruption of the body.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 20
+  },
+  {
+    "id": 37,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "You must avoid habitual overeating, for verily it induces maladies and foments diseases.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 13
+  },
+  {
+    "id": 38,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "There is no good health with gluttony.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 7
+  },
+  {
+    "id": 39,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "Fasting is one of the two means to good health.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 10
+  },
+  {
+    "id": 40,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "Good health is such that when it lasts, it is disregarded and when it is lost, its value is known.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 20
+  },
+  {
+    "id": 41,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "Health is more precious than any other of Allah's blessings.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 10
+  },
+  {
+    "id": 42,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam Ali",
+    "quote": "When the stomach gets filled with the permissible, the heart becomes blind to righteousness.",
+    "source": "Ghurar al-Hikam wa Durar al-Kalim",
+    "word_count": 14
+  },
+  {
+    "id": 43,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Vigorous exercise invigorates the muscular and nervous system.",
+    "source": "The Canon of Medicine, Book I (trans. O.C. Gruner / Laleh Bakhtiar)",
+    "word_count": 8
+  },
+  {
+    "id": 44,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Exercise may be continued as long as the colour of the skin keeps brightening; when this brightening stops, exercise should be stopped.",
+    "source": "The Canon of Medicine, Book I",
+    "word_count": 22
+  },
+  {
+    "id": 45,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Preparatory massage should be applied before the exercise, gently at first, then gradually, vigorously.",
+    "source": "The Canon of Medicine, Book I",
+    "word_count": 14
+  },
+  {
+    "id": 46,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Medicine deals with the states of health and disease in the human body.",
+    "source": "The Canon of Medicine, Book I (trans. Laleh Bakhtiar)",
+    "word_count": 13
+  },
+  {
+    "id": 47,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Disease is an abnormal state of the body which primarily and independently produces a disturbance in the normal functions of the body.",
+    "source": "The Canon of Medicine, Book I (trans. Laleh Bakhtiar)",
+    "word_count": 22
+  },
+  {
+    "id": 48,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Sina (Avicenna)",
+    "quote": "Medicine considers the human body as to the means by which it is cured and by which it is driven away from health.",
+    "source": "The Canon of Medicine, Book I (trans. O.C. Gruner)",
+    "word_count": 23
+  },
+  {
+    "id": 49,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Qayyim al-Jawziyya",
+    "quote": "Physical activity immunizes the body against most ailments and mood changes.",
+    "source": "Medicine of the Prophet (al-Tibb al-Nabawi)",
+    "word_count": 11
+  },
+  {
+    "id": 50,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Qayyim al-Jawziyya",
+    "quote": "Every organ has its own suitable sport or physical activity.",
+    "source": "Medicine of the Prophet (al-Tibb al-Nabawi)",
+    "word_count": 10
+  },
+  {
+    "id": 51,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Qayyim al-Jawziyya",
+    "quote": "Horse riding, archery, wrestling, and running are sports for the whole body.",
+    "source": "Medicine of the Prophet (al-Tibb al-Nabawi)",
+    "word_count": 12
+  },
+  {
+    "id": 52,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Qayyim al-Jawziyya",
+    "quote": "Being active is one of the greatest means of disease prevention.",
+    "source": "Zad al-Ma'ad (Provisions of the Hereafter)",
+    "word_count": 11
+  },
+  {
+    "id": 53,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Ibn Qayyim al-Jawziyya",
+    "quote": "There are three degrees of eating: out of need, in moderation, and in excess.",
+    "source": "Medicine of the Prophet (trans. Penelope Johnstone)",
+    "word_count": 14
+  },
+  {
+    "id": 54,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam al-Ghazali",
+    "quote": "Balance in the body leads to its health, and an imbalance entails its sickness.",
+    "source": "Ihya Ulum al-Din, Book XXII: On Disciplining the Soul (trans. T.J. Winter)",
+    "word_count": 14
+  },
+  {
+    "id": 55,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam al-Ghazali",
+    "quote": "The belly is the fountainhead of desire and the seabed of sickness and defect.",
+    "source": "Ihya Ulum al-Din, Book XXIII: On Breaking the Two Desires (trans. T.J. Winter)",
+    "word_count": 14
+  },
+  {
+    "id": 56,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam al-Ghazali",
+    "quote": "Know ye that the greatest pain afflicting man is the lust of the stomach.",
+    "source": "Ihya Ulum al-Din, Book XXIII: On Curbing the Two Appetites (trans. Caesar E. Farah)",
+    "word_count": 14
+  },
+  {
+    "id": 57,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam al-Ghazali",
+    "quote": "It is better not to sleep after eating and drinking with satisfaction.",
+    "source": "Ihya Ulum al-Din, Book XXIII: On Breaking the Two Desires",
+    "word_count": 12
+  },
+  {
+    "id": 58,
+    "category": "Islamic Scholars & Historical Figures",
+    "author": "Imam al-Ghazali",
+    "quote": "The lower self is not humbled by anything like hunger.",
+    "source": "Ihya Ulum al-Din, Book XXIII: On Breaking the Two Desires",
+    "word_count": 10
+  },
+  {
+    "id": 59,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "The last three or four reps is what makes the muscle grow.",
+    "source": "Documented training maxim (Muscle & Strength)",
+    "word_count": 12
+  },
+  {
+    "id": 60,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "This area of pain divides the champion from someone else who is not a champion.",
+    "source": "Documented training maxim (Muscle & Strength)",
+    "word_count": 15
+  },
+  {
+    "id": 61,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "There are no shortcuts—everything is reps, reps, reps.",
+    "source": "Total Recall: My Unbelievably True Life Story",
+    "word_count": 9
+  },
+  {
+    "id": 62,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "The resistance that you fight physically in the gym and the resistance that you fight in life can only build a strong character.",
+    "source": "Documented quote (Muscle & Strength)",
+    "word_count": 23
+  },
+  {
+    "id": 63,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "Training gives us an outlet for suppressed energies created by stress and thus tones the spirit just as exercise conditions the body.",
+    "source": "Documented quote (Muscle & Strength)",
+    "word_count": 22
+  },
+  {
+    "id": 64,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "To be successful, you must dedicate yourself 100% to your training, diet and mental approach.",
+    "source": "Documented quote (Muscle & Strength)",
+    "word_count": 15
+  },
+  {
+    "id": 65,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "Pain makes me grow. Growing is what I want. Therefore, for me pain is pleasure.",
+    "source": "Documented training interview (Muscle & Strength)",
+    "word_count": 15
+  },
+  {
+    "id": 66,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "I do the same exercises I did 50 years ago and they still work.",
+    "source": "Documented interview (Muscle & Strength)",
+    "word_count": 14
+  },
+  {
+    "id": 67,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Arnold Schwarzenegger",
+    "quote": "The more miles you ski, the better a skier you become; the more reps you do, the better your body.",
+    "source": "Total Recall: My Unbelievably True Life Story",
+    "word_count": 20
+  },
+  {
+    "id": 68,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "One set at extreme intensity does the muscle-building job.",
+    "source": "Blood and Guts / Muscle & Fitness",
+    "word_count": 9
+  },
+  {
+    "id": 69,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "If you feel you can attempt a second set, then you couldn't have been pulling out all the stops during the first set.",
+    "source": "Blood and Guts / Muscle & Fitness",
+    "word_count": 23
+  },
+  {
+    "id": 70,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "Control the weight and go to failure, and sometimes beyond.",
+    "source": "Blood and Guts / The Barbell",
+    "word_count": 10
+  },
+  {
+    "id": 71,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "Use the weight as a tool to put maximum stress on the working muscle.",
+    "source": "Blood and Guts / The Barbell",
+    "word_count": 14
+  },
+  {
+    "id": 72,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "To force a muscle to grow, it must be taken to total fatigue through heavy, low reps.",
+    "source": "The Barbell / Blood and Guts",
+    "word_count": 17
+  },
+  {
+    "id": 73,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "The path to added muscle is consuming more calories than the amount needed to keep your current body weight unchanged.",
+    "source": "Muscle & Fitness",
+    "word_count": 20
+  },
+  {
+    "id": 74,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "During weight cutting your mind plays tricks on you.",
+    "source": "Blood and Guts",
+    "word_count": 9
+  },
+  {
+    "id": 75,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dorian Yates",
+    "quote": "If those guys with better genes trained as hard and intense as me, I wouldn't stand a chance!",
+    "source": "Documented interview / Blood and Guts",
+    "word_count": 18
+  },
+  {
+    "id": 76,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "You can train hard or you can train long, but you can't do both.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 6",
+    "word_count": 14
+  },
+  {
+    "id": 77,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "Attempting that last seemingly impossible rep causes the body to dip into its reserve ability.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 5",
+    "word_count": 15
+  },
+  {
+    "id": 78,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "It is the body that produces growth—but only if left undisturbed during a sufficient rest period.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 7",
+    "word_count": 17
+  },
+  {
+    "id": 79,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "The workout doesn't produce muscle growth, but merely serves to stimulate the body's growth mechanism into motion.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 7",
+    "word_count": 17
+  },
+  {
+    "id": 80,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "Stress is the common denominator of all adaptive reactions in the body.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 9",
+    "word_count": 12
+  },
+  {
+    "id": 81,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "It's imperative that we pass through the break-over point in intensity by carrying each set to a point of momentary failure.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 11",
+    "word_count": 21
+  },
+  {
+    "id": 82,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "Ending a set just because an arbitrary number of reps has been completed will do little or nothing to stimulate growth.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 11",
+    "word_count": 21
+  },
+  {
+    "id": 83,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "It is while struggling against the heaviest weights a human body can move that the demand for courage is incessant.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 21",
+    "word_count": 20
+  },
+  {
+    "id": 84,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Mike Mentzer",
+    "quote": "If you're stronger the next workout—up in reps, weight, or both—obviously a positive change took place in the muscle.",
+    "source": "High-Intensity Training the Mike Mentzer Way, Ch. 13",
+    "word_count": 21
+  },
+  {
+    "id": 85,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Strength is a skill. Training must be approached as a practice, not a workout.",
+    "source": "The Naked Warrior",
+    "word_count": 14
+  },
+  {
+    "id": 86,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Everything in your body is interrelated and isolation is a myth.",
+    "source": "The Naked Warrior",
+    "word_count": 11
+  },
+  {
+    "id": 87,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Tensing your abs will amplify the intensity of the contraction of any muscle in your body.",
+    "source": "The Naked Warrior",
+    "word_count": 16
+  },
+  {
+    "id": 88,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Strength is not a data point; it's not a number. It's an attitude.",
+    "source": "Kettlebell Simple & Sinister",
+    "word_count": 13
+  },
+  {
+    "id": 89,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "You do not have a weak arm and a strong arm—but a strong and a stronger one.",
+    "source": "Kettlebell Simple & Sinister",
+    "word_count": 18
+  },
+  {
+    "id": 90,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Lift heavy and stay fresh.",
+    "source": "Enter the Kettlebell!",
+    "word_count": 5
+  },
+  {
+    "id": 91,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Mentally stay with the set until the kettlebell is safely parked.",
+    "source": "Enter the Kettlebell!",
+    "word_count": 11
+  },
+  {
+    "id": 92,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Drive your hips explosively, but don't rush the kettlebell.",
+    "source": "Enter the Kettlebell!",
+    "word_count": 9
+  },
+  {
+    "id": 93,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Pavel Tsatsouline",
+    "quote": "Muscular tension drops off as the velocity increases.",
+    "source": "Power to the People!",
+    "word_count": 8
+  },
+  {
+    "id": 94,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "It is a long-established scientific fact that dynamic strength is built on a foundation of slow strength.",
+    "source": "Easy Strength",
+    "word_count": 17
+  },
+  {
+    "id": 95,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "If you want to jump high, you need to squat heavy first.",
+    "source": "Easy Strength",
+    "word_count": 12
+  },
+  {
+    "id": 96,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "A workout should give you more than it takes out of you.",
+    "source": "Easy Strength",
+    "word_count": 12
+  },
+  {
+    "id": 97,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "The hips and shoulders are the connecting links between the powerful core and our whippy, fast friends, the arms and the legs.",
+    "source": "The Hardstyle Kettlebell Challenge",
+    "word_count": 22
+  },
+  {
+    "id": 98,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "If your life is crazy, make your workouts boring. If your life is boring, make your workouts crazy.",
+    "source": "Simplify Your Training (TrainHeroic Interview)",
+    "word_count": 18
+  },
+  {
+    "id": 99,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "Keeping your waist circumference to less than half your height can help increase life expectancy for every person in the world.",
+    "source": "Can You Go?",
+    "word_count": 21
+  },
+  {
+    "id": 100,
+    "category": "Strength & Conditioning Pioneers",
+    "author": "Dan John",
+    "quote": "I'm almost to the point where saying loaded carries should be the foundation of strength training.",
+    "source": "Just Fly Performance Podcast #96",
+    "word_count": 16
+  }
+]

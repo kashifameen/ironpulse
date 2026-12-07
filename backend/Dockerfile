@@ -13,6 +13,8 @@ COPY backend/app /app/app
 COPY backend/scripts /app/scripts
 COPY data/exercises.json /app/data/exercises.json
 COPY data/community_programs.json /app/data/community_programs.json
+COPY web /app/web
+COPY android/mobile/src/main/assets/www /app/cooking
 
 RUN mkdir -p /app/media
 
