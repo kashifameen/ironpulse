@@ -14,8 +14,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 15
-        versionName = "3.5.1"
+        versionCode = 16
+        versionName = "3.6.0"
     }
 
     signingConfigs {
@@ -82,4 +82,6 @@ dependencies {
     // Wear OS Data Layer API
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

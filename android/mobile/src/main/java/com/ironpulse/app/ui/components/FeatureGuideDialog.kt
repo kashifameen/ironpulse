@@ -206,21 +206,25 @@ private val GUIDE_PAGES = listOf(
                 detail = "Visualise which muscle groups are fresh or fatigued, log daily readiness check-ins, track bodyweight trends, measurements, and progress photos.",
             ),
             GuideTip(
-                title = "Wear OS Companion & Fitbit Air MCP",
-                detail = "Sync active sets and rest timers to your Wear OS watch, and connect Fitbit Air via MCP in Settings for sleep, HRV, resting heart rate & readiness scores.",
+                title = "⌚ Smart Watch, Fitbit Air & Health Connect Sync",
+                detail = "Connect Android Health Connect (Fitbit Air, Pixel Watch, Galaxy Watch), Wear OS live Heart Rate & Steps, or Fitbit Air MCP in Settings for 7-day biometric trends, readiness scores, and wearable-adjusted daily calories & hydration.",
             ),
         ),
         proTip = "Tip: Tap \"Repeat Workout\" on any past session in Progress to rerun it with updated progressive overload targets.",
     ),
     GuidePage(
-        shortTab = "Quotes & Help",
-        badge = "FEATURE 6 OF 6 • DISCIPLINE & RE-OPENING GUIDE",
-        title = "100 Curated Quotes & Anytime Help",
-        subtitle = "Stay locked in between sets—and revisit this guide whenever you need a refresher.",
+        shortTab = "Widgets & Help",
+        badge = "FEATURE 6 OF 6 • WIDGETS, DISCIPLINE & HELP",
+        title = "Home Widgets, Reminders & Quotes",
+        subtitle = "Pin instant home-screen trackers, stay locked in between sets—and revisit this guide anytime.",
         icon = Icons.Default.FormatQuote,
         accent = PurpleAccent,
         gradient = QuotePurpleGradient,
         tips = listOf(
+            GuideTip(
+                title = "🧩 Home Screen Widgets & Custom Reminders",
+                detail = "Pin 4 live widgets right from the ⋮ menu → Widgets & Reminders (or Today → Widgets): +250ml/+500ml/+1L Water Tracker, Macros & Workout Today, tap-to-check Daily Reminders & Habits (with optional daily notifications), and live Watch & Fitbit Air Metrics.",
+            ),
             GuideTip(
                 title = "100 Authentic Physical Discipline Quotes",
                 detail = "Tap any quote banner on Today, Workout, or Plans to shuffle 100 concise, primary-source quotes from Classical Stoics, Islamic Scholars & Strength Pioneers.",

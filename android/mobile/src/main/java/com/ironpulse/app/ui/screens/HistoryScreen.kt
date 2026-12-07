@@ -94,10 +94,12 @@ import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
+import com.ironpulse.app.ui.theme.TealBright
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 import com.ironpulse.app.ui.theme.muscleAccentColor
 import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.ProgressPhotoEntry
 import java.io.File
 import java.text.SimpleDateFormat
@@ -120,6 +122,7 @@ fun HistoryScreen(
     val nutritionLogs by vm.nutritionLogs.collectAsState()
     val progressPhotos by vm.progressPhotos.collectAsState()
     val settings by vm.settings.collectAsState()
+    val biometricHistory by vm.biometricHistory.collectAsState()
     val dateFmt = remember { SimpleDateFormat("EEE, MMM d • HH:mm", Locale.getDefault()) }
     val shortDateFmt = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
 
@@ -143,7 +146,7 @@ fun HistoryScreen(
         vm.strengthLevelStatuses()
     }
     val trendPoints = remember(measurements) { vm.weightTrendPoints() }
-    val adaptive = remember(settings, measurements, nutritionLogs) { vm.adaptiveExpenditure() }
+    val adaptive = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.adaptiveExpenditure() }
 
     val loggedExercises = remember(history) {
         history.flatMap { wk -> wk.exercises.map { it.exerciseId to it.exerciseName } }
@@ -187,6 +190,14 @@ fun HistoryScreen(
                         StatCard("Volume", "$totalVolume ${settings.weightUnit}", EmeraldPr, Modifier.weight(1f))
                         StatCard("PRs", "$totalPrs", AmberSecondary, Modifier.weight(1f))
                         StatCard("Streak", "${streaks.weekStreak}w", PurpleAccent, Modifier.weight(1f))
+                    }
+
+                    // 7-Day Watch & Fitbit Air Biometrics Trends Card
+                    if (biometricHistory.isNotEmpty()) {
+                        BiometricTrendsCard(
+                            history = biometricHistory.take(7),
+                            dailyStepGoal = settings.dailyStepGoal,
+                        )
                     }
 
                     // Hevy / Strong Color-Coded Monthly Workout Calendar Grid
@@ -1263,3 +1274,170 @@ private fun StatCard(label: String, value: String, accent: Color, modifier: Modi
         Text(value, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
+
+@Composable
+private fun BiometricTrendsCard(
+    history: List<FitbitAirSnapshot>,
+    dailyStepGoal: Int,
+) {
+    val goal = dailyStepGoal.coerceAtLeast(1000)
+    val stepsList = history.mapNotNull { snap ->
+        listOfNotNull(snap.steps, snap.watchSteps).maxOrNull()?.takeIf { it > 0 }
+    }
+    val avgSteps = stepsList.takeIf { it.isNotEmpty() }?.average()?.toInt()
+    val avgSleep = history.mapNotNull { it.sleepHours }.takeIf { it.isNotEmpty() }?.average()
+    val avgRhr = history.mapNotNull { it.restingHeartRate }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+    val avgHrv = history.mapNotNull { it.hrvMs }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+    val avgReadiness = history.mapNotNull { it.readinessScore }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, TealBright.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "7-Day Watch & Fitbit Air Trends",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                    )
+                    Text(
+                        "Goal: ${String.format(Locale.US, "%,d", goal)} steps/day • ${history.size} synced day${if (history.size == 1) "" else "s"}",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                avgReadiness?.let { r ->
+                    val rColor = when {
+                        r >= 78 -> EmeraldPr
+                        r >= 60 -> AmberSecondary
+                        else -> CoralPrimary
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(rColor.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                            .border(1.dp, rColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("Avg Ready $r", color = rColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Summary strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceElevated, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        avgSteps?.let { String.format(Locale.US, "%,d", it) } ?: "—",
+                        color = CyanAccent,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                    )
+                    Text("Avg Steps", color = TextMuted, fontSize = 10.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        avgSleep?.let { "${"%.1f".format(it)}h" } ?: "—",
+                        color = ElectricBlue,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                    )
+                    Text("Avg Sleep", color = TextMuted, fontSize = 10.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        avgRhr?.let { "$it bpm" } ?: "—",
+                        color = CoralPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                    )
+                    Text("Avg RHR", color = TextMuted, fontSize = 10.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        avgHrv?.let { "${it}ms" } ?: "—",
+                        color = EmeraldPr,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                    )
+                    Text("Avg HRV", color = TextMuted, fontSize = 10.sp)
+                }
+            }
+
+            // Per-day rows
+            history.forEach { snap ->
+                val dayLabel = runCatching {
+                    val d = LocalDate.parse(snap.dateStr)
+                    val dow = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                    val mon = d.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                    "$dow, $mon ${d.dayOfMonth}"
+                }.getOrElse { snap.dateStr.ifBlank { "Today" } }
+
+                val steps = listOfNotNull(snap.steps, snap.watchSteps).maxOrNull()
+                val progress = ((steps ?: 0).toFloat() / goal.toFloat()).coerceIn(0f, 1f)
+                val barColor = if (steps != null && steps >= goal) EmeraldPr else CyanAccent
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceElevated.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(dayLabel, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = steps?.let { "${String.format(Locale.US, "%,d", it)} steps" } ?: "No steps",
+                            color = barColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = barColor,
+                        trackColor = BgDark,
+                    )
+                    val detailParts = listOfNotNull(
+                        snap.sleepHours?.let { "Sleep ${"%.1f".format(it)}h" },
+                        snap.restingHeartRate?.let { "RHR $it" },
+                        snap.hrvMs?.let { "HRV ${it.toInt()}ms" },
+                        snap.readinessScore?.let { "Ready $it/100" },
+                        (snap.activeCaloriesBurned ?: snap.caloriesBurned)?.let { "$it kcal" },
+                    )
+                    if (detailParts.isNotEmpty()) {
+                        Text(
+                            text = detailParts.joinToString(" • "),
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

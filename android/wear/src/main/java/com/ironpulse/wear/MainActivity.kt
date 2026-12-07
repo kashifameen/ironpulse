@@ -2,6 +2,7 @@ package com.ironpulse.wear
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,12 +41,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
@@ -60,42 +64,69 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
+import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearCompleteSetCommand
 import com.ironpulse.shared.WearProtocol
 import com.ironpulse.shared.WearWorkoutSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, SensorEventListener {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val snapshotFlow = MutableStateFlow(WearWorkoutSnapshot())
     private val heartRateFlow = MutableStateFlow<Int?>(null)
+    private val stepsTodayFlow = MutableStateFlow<Int?>(null)
+    val liveHrFlow: StateFlow<Int?> get() = heartRateFlow
     private var lastRestAlertTrigger = 0L
 
     private var sensorManager: SensorManager? = null
     private var heartRateSensor: Sensor? = null
+    private var stepCounterSensor: Sensor? = null
+    private var stepDetectorSensor: Sensor? = null
+    private lateinit var stepTracker: WatchStepTracker
 
-    private val sensorPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) registerHeartRateSensor()
+    // Telemetry push throttle state
+    private var lastPushMs = 0L
+    private var lastPushSteps = -1
+    private var lastPushHr = -1
+
+    private val sensorPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        // Gracefully degrade: register whichever sensors we are now permitted to read.
+        registerSensors()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        stepTracker = WatchStepTracker(applicationContext)
         heartRateSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_HEART_RATE)
-        sensorPermission.launch(Manifest.permission.BODY_SENSORS)
+        stepCounterSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        stepDetectorSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+        stepsTodayFlow.value = stepTracker.lastStepsToday
+        heartRateFlow.value = stepTracker.lastHeartRateBpm
+        runCatching {
+            sensorPermissions.launch(
+                arrayOf(
+                    Manifest.permission.BODY_SENSORS,
+                    Manifest.permission.ACTIVITY_RECOGNITION,
+                )
+            )
+        }
 
         setContent {
             val snap by snapshotFlow.collectAsState()
-            val hr by heartRateFlow.collectAsState()
+            val hr by liveHrFlow.collectAsState()
+            val steps by stepsTodayFlow.collectAsState()
 
             DisposableEffect(snap.isActive) {
                 if (snap.isActive) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -107,6 +138,11 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
                 WearWorkoutApp(
                     snapshot = snap,
                     heartRate = hr,
+                    stepsToday = steps,
+                    onSyncMetrics = {
+                        pushTelemetry(force = true)
+                        vibrateShort()
+                    },
                     onCompleteSet = { weight, reps ->
                         sendToPhone(
                             WearProtocol.MSG_COMPLETE_SET,
@@ -136,33 +172,96 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
 
     override fun onResume() {
         super.onResume()
-        Wearable.getDataClient(this).addListener(this)
-        registerHeartRateSensor()
+        runCatching { Wearable.getDataClient(this).addListener(this) }
+        registerSensors()
     }
 
     override fun onPause() {
         super.onPause()
-        Wearable.getDataClient(this).removeListener(this)
+        runCatching { Wearable.getDataClient(this).removeListener(this) }
         sensorManager?.unregisterListener(this)
     }
 
-    private fun registerHeartRateSensor() {
-        heartRateSensor?.let { sensor ->
-            runCatching {
-                sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun registerSensors() {
+        val sm = sensorManager ?: return
+        if (hasPermission(Manifest.permission.BODY_SENSORS)) {
+            heartRateSensor?.let { sensor ->
+                runCatching { sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL) }
+            }
+        }
+        if (hasPermission(Manifest.permission.ACTIVITY_RECOGNITION)) {
+            val counter = stepCounterSensor
+            if (counter != null) {
+                runCatching { sm.registerListener(this, counter, SensorManager.SENSOR_DELAY_NORMAL) }
+            } else {
+                stepDetectorSensor?.let { sensor ->
+                    runCatching { sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL) }
+                }
             }
         }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event?.sensor?.type == Sensor.TYPE_HEART_RATE) {
-            val bpm = event.values.firstOrNull()?.toInt() ?: return
-            if (bpm in 40..220) {
-                heartRateFlow.value = bpm
-                if (snapshotFlow.value.isActive) {
-                    sendToPhone(WearProtocol.MSG_HEART_RATE, bpm.toString())
+        val e = event ?: return
+        runCatching {
+            when (e.sensor?.type) {
+                Sensor.TYPE_HEART_RATE -> {
+                    val bpm = e.values.firstOrNull()?.toInt() ?: return
+                    if (bpm in 40..220) {
+                        heartRateFlow.value = bpm
+                        stepTracker.saveHeartRate(bpm)
+                        if (snapshotFlow.value.isActive) {
+                            sendToPhone(WearProtocol.MSG_HEART_RATE, bpm.toString())
+                        }
+                        pushTelemetry(force = false)
+                    }
+                }
+                Sensor.TYPE_STEP_COUNTER -> {
+                    val raw = e.values.firstOrNull() ?: return
+                    stepsTodayFlow.value = stepTracker.onStepCounter(raw)
+                    pushTelemetry(force = false)
+                }
+                Sensor.TYPE_STEP_DETECTOR -> {
+                    stepsTodayFlow.value = stepTracker.onStepDetected(1)
+                    pushTelemetry(force = false)
                 }
             }
+        }
+    }
+
+    /**
+     * Pushes HR + steps to the phone (MessageClient + DataClient). Throttled to ~10s, >=25 steps
+     * or >=3 bpm change unless [force]d (manual "Sync Metrics" chip).
+     */
+    private fun pushTelemetry(force: Boolean) {
+        val hr = heartRateFlow.value
+        val steps = stepsTodayFlow.value
+        val now = System.currentTimeMillis()
+        if (!force) {
+            if (hr == null && steps == null) return
+            val timeDue = now - lastPushMs >= 10_000L
+            val stepsDue = steps != null && (lastPushSteps < 0 || steps - lastPushSteps >= 25)
+            val hrDue = hr != null && (lastPushHr < 0 || kotlin.math.abs(hr - lastPushHr) >= 3)
+            if (!(timeDue || stepsDue || hrDue)) return
+        }
+        lastPushMs = now
+        if (steps != null) lastPushSteps = steps
+        if (hr != null) lastPushHr = hr
+
+        val snapshot = WatchBiometricsSnapshot(
+            dateStr = LocalDate.now().toString(),
+            deviceName = Build.MODEL,
+            heartRateBpm = hr,
+            stepsToday = steps,
+            activeCaloriesEst = WatchStepTracker.estimateActiveCalories(steps),
+            syncedAtEpochMs = now,
+        )
+        val appContext = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { pushWatchSnapshot(appContext, snapshot) }
         }
     }
 
@@ -220,6 +319,8 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
 private fun WearWorkoutApp(
     snapshot: WearWorkoutSnapshot,
     heartRate: Int?,
+    stepsToday: Int?,
+    onSyncMetrics: () -> Unit,
     onCompleteSet: (Double, Int) -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
@@ -298,8 +399,18 @@ private fun WearWorkoutApp(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("IRONPULSE", color = blue, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                    heartRate?.let {
-                        Text("♥ $it bpm", color = coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MetricPill(
+                            text = "👟 " + (stepsToday?.toString() ?: "--"),
+                            color = green,
+                        )
+                        MetricPill(
+                            text = "♥ " + (heartRate?.let { "$it" } ?: "--"),
+                            color = coral,
+                        )
                     }
                     val fbReady = snapshot.fitbitReadinessScore
                     val fbRhr = snapshot.fitbitRestingHr
@@ -312,11 +423,22 @@ private fun WearWorkoutApp(
                         )
                     }
                 }
-                Text(
-                    "Start a workout on phone to sync live sets, or use Quick Rest:",
-                    color = Color.LightGray,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center,
+                Chip(
+                    onClick = onSyncMetrics,
+                    label = {
+                        Text(
+                            "Sync Metrics → Phone",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    colors = ChipDefaults.primaryChipColors(backgroundColor = cyan),
+                    modifier = Modifier.fillMaxWidth().height(32.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(60, 90, 120).forEach { sec ->
@@ -542,4 +664,19 @@ private fun WearWorkoutApp(
             )
         }
     }
+}
+
+@Composable
+private fun MetricPill(text: String, color: Color) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF1E293B))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }

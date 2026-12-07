@@ -2,6 +2,7 @@ package com.ironpulse.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,6 +70,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironpulse.app.data.AppUpdateState
 import com.ironpulse.app.ui.components.AppUpdateDialog
@@ -79,6 +85,7 @@ import com.ironpulse.app.ui.screens.MealsScreen
 import com.ironpulse.app.ui.screens.OnboardingScreen
 import com.ironpulse.app.ui.screens.PlanScreen
 import com.ironpulse.app.ui.screens.SettingsScreen
+import com.ironpulse.app.ui.screens.WidgetsAndRemindersScreen
 import com.ironpulse.app.ui.screens.WorkoutScreen
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
@@ -89,10 +96,18 @@ import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
+import com.ironpulse.app.ui.theme.TealBright
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
+import com.ironpulse.app.widget.IronPulseDeepLinks
+import com.ironpulse.app.widget.IronPulseWidgetUpdater
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
+
+    private val _pendingDeepLink = MutableStateFlow<Pair<Long, String>?>(null)
+    private val deepLinkNonce = AtomicLong(0L)
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -100,6 +115,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            consumeDeepLinkIntent(intent)
+        }
         if (
             savedInstanceState == null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -111,9 +129,25 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             IronPulseTheme {
-                IronPulseApp()
+                val pendingDeepLink by _pendingDeepLink.collectAsState()
+                IronPulseApp(
+                    pendingDeepLink = pendingDeepLink,
+                    onConsumeDeepLink = { _pendingDeepLink.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeDeepLinkIntent(intent)
+    }
+
+    private fun consumeDeepLinkIntent(intent: Intent?) {
+        val dest = intent?.getStringExtra(IronPulseDeepLinks.EXTRA_DEEP_LINK)?.takeIf { it.isNotBlank() } ?: return
+        _pendingDeepLink.value = deepLinkNonce.incrementAndGet() to dest
+        intent.removeExtra(IronPulseDeepLinks.EXTRA_DEEP_LINK)
     }
 }
 
@@ -121,13 +155,32 @@ private data class NavTab(val label: String, val icon: ImageVector)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
+private fun IronPulseApp(
+    vm: IronPulseViewModel = viewModel(),
+    pendingDeepLink: Pair<Long, String>? = null,
+    onConsumeDeepLink: () -> Unit = {},
+) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val workout by vm.workout.collectAsState()
     val settings by vm.settings.collectAsState()
     val showFeatureGuide by vm.showFeatureGuide.collectAsState()
     val appUpdateState by vm.appUpdateState.collectAsState()
     val showUpdateDialog by vm.showUpdateDialog.collectAsState()
+
+    // Reload external changes from widgets / background sync / Wear listener whenever the app resumes
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.reloadExternalChanges()
+                runCatching { IronPulseWidgetUpdater.refreshAll(context) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // First-launch profile & goal setup wizard
     if (!settings.hasCompletedOnboarding) {
@@ -139,9 +192,57 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
     var planSubTab by rememberSaveable { mutableIntStateOf(0) }
     var mealsSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWidgetsStudio by rememberSaveable { mutableStateOf(false) }
     var showExercisesOverlay by rememberSaveable { mutableStateOf(false) }
     var showTopSubMenu by remember { mutableStateOf(false) }
     var scannerRequest by rememberSaveable { mutableStateOf<String?>(null) } // "mode:slot"
+
+    // Handle widget deep links cleanly once onboarding is completed
+    LaunchedEffect(pendingDeepLink, settings.hasCompletedOnboarding) {
+        val (_, dest) = pendingDeepLink ?: return@LaunchedEffect
+        if (!settings.hasCompletedOnboarding) return@LaunchedEffect
+        when (dest) {
+            IronPulseDeepLinks.DEST_WORKOUT -> {
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                selectedTab = 1
+            }
+            IronPulseDeepLinks.DEST_MEALS,
+            IronPulseDeepLinks.DEST_HYDRATION -> {
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                mealsSubTab = 0
+                selectedTab = 2
+            }
+            IronPulseDeepLinks.DEST_BARCODE_SCANNER -> {
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                scannerRequest = "0:snacks"
+            }
+            IronPulseDeepLinks.DEST_WIDGETS_STUDIO -> {
+                showSettings = false
+                showExercisesOverlay = false
+                showWidgetsStudio = true
+            }
+            IronPulseDeepLinks.DEST_BIOMETRICS -> {
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                selectedTab = 0
+                vm.syncAllBiometricsNow()
+            }
+            IronPulseDeepLinks.DEST_HOME -> {
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                selectedTab = 0
+            }
+        }
+        onConsumeDeepLink()
+    }
 
     val hasPendingUpdate = appUpdateState is AppUpdateState.Available ||
         appUpdateState is AppUpdateState.Downloading ||
@@ -213,6 +314,16 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                             onDismissRequest = { showTopSubMenu = false },
                             modifier = Modifier.background(SurfaceElevated),
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Widgets & Reminders", color = TealBright, fontWeight = FontWeight.Bold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Widgets, contentDescription = null, tint = TealBright)
+                                },
+                                onClick = {
+                                    showTopSubMenu = false
+                                    showWidgetsStudio = true
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("App Feature Guide", color = EmeraldPr, fontWeight = FontWeight.Bold) },
                                 leadingIcon = {
@@ -316,6 +427,8 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                         selectedTab = 2
                     },
                     onOpenBarcodeScanner = { scannerRequest = "0:snacks" },
+                    onOpenWidgetsStudio = { showWidgetsStudio = true },
+                    onOpenSettings = { showSettings = true },
                 )
                 1 -> WorkoutScreen(vm = vm)
                 2 -> MealsScreen(
@@ -381,6 +494,19 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
         }
     }
 
+    // Full-Screen Home Screen Widgets & Daily Reminders Studio
+    if (showWidgetsStudio) {
+        Dialog(
+            onDismissRequest = { showWidgetsStudio = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            WidgetsAndRemindersScreen(
+                vm = vm,
+                onClose = { showWidgetsStudio = false },
+            )
+        }
+    }
+
     if (showSettings) {
         Dialog(
             onDismissRequest = { showSettings = false },
@@ -396,6 +522,10 @@ private fun IronPulseApp(vm: IronPulseViewModel = viewModel()) {
                 onOpenUpdateDialog = {
                     showSettings = false
                     vm.openUpdateDialog()
+                },
+                onOpenWidgetsStudio = {
+                    showSettings = false
+                    showWidgetsStudio = true
                 },
             )
         }

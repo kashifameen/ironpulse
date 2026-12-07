@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">IronPulse</string>
+
+    <string name="widget_water_label">Water Intake</string>
+    <string name="widget_water_desc">Track daily hydration and log +250ml, +500ml, or +1L right from your home screen.</string>
+
+    <string name="widget_macros_workout_label">Macros &amp; Workout Today</string>
+    <string name="widget_macros_workout_desc">Live calories, protein/carbs/fat, today\'s workout status, barcode scan, and quick launch.</string>
+
+    <string name="widget_habits_label">Daily Reminders &amp; Habits</string>
+    <string name="widget_habits_desc">Tap to check off custom daily reminders like water, creatine, protein, and steps right on your home screen.</string>
+
+    <string name="widget_biometrics_label">Watch &amp; Fitbit Air Metrics</string>
+    <string name="widget_biometrics_desc">Live steps, heart rate, active calories, sleep, and readiness from Wear OS, Health Connect, and Fitbit Air.</string>
 </resources>

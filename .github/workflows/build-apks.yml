@@ -45,7 +45,7 @@ jobs:
           IRONPULSE_KEYSTORE_PASS: ${{ secrets.IRONPULSE_KEYSTORE_PASS }}
           IRONPULSE_KEY_ALIAS: ${{ secrets.IRONPULSE_KEY_ALIAS }}
           IRONPULSE_KEY_PASS: ${{ secrets.IRONPULSE_KEY_PASS }}
-        run: gradle :mobile:testDebugUnitTest :mobile:assembleRelease :wear:assembleRelease --no-daemon
+        run: gradle :mobile:testDebugUnitTest :wear:testDebugUnitTest :mobile:assembleRelease :wear:assembleRelease --no-daemon
 
       - name: Prepare & Verify Signed Release APKs
         run: |
@@ -84,10 +84,17 @@ jobs:
           gh release create "$TAG" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (Barcode Scanner Crash Fixes, CameraX 1.5.3 & Full Automated Test Suite)" \
-            --notes "## What's New in $TAG — Bulletproof Barcode & Nutrition Label OCR Scanner
-          - **Fixed Barcode Scanner Click & Camera Crashes**: Hardened CameraX + ML Kit initialization, upgraded CameraX to **1.5.3** (Android 15/16/17 compatibility & 16KB page-size fixes), guarded \`ProcessCameraProvider.getInstance()\` / \`.get()\`, ML Kit client init, and \`ImageAnalysis\` analyzers against uncaught crashes, fixed \`Dialog\` camera unbind/disposal lifecycle races (\`clearAnalyzer()\` + \`unbind\` before closing ML Kit & executor), switched \`PreviewView\` to \`COMPATIBLE\` (\`TextureView\`) inside Compose \`Dialog\`, added rear-to-front camera fallback, flash/zoom hardware checks, and an inline Retry fallback so Manual Barcode / Photo / Search / Vault always stay usable.
-          - **Fixed Permissions, Audio, Gallery & Edge-Case Crashes**: Added \`ON_RESUME\` camera permission re-check + **Open App Settings** fallback, wrapped permission/gallery pickers safely, fixed \`ToneGenerator\` native \`AudioTrack\` leak, fixed \`initialMode = 3\` (Label OCR) tab mapping, fixed Multi-Scan Basket rapid-remove index safety, and guarded \`NaN\`/\`Infinity\` math inputs across portion scaling, macro bars, Vault Editor, and Quick Macros.
-          - **Fixed Barcode Data, OCR & Multi-DB Pipeline**: Fixed UPC-E 8-digit check-digit acceptance, multi-line ML Kit Nutrition Label OCR + thousands/decimal commas + 0-kcal drinks, null-safe JSON parsing across all 8 food databases, atomic crash-safe \`LocalStore\` writes, Vault+Cache GTIN-equivalent eviction on delete, batched Multi-Scan logging, and resilient FatSecret proxy error handling.
-          - **Verified with 89 Automated Tests**: 76 Android tests (including 14 Robolectric + Jetpack Compose UI click/tab/camera/OCR/basket/vault tests, 15 \`MockWebServer\` multi-DB waterfall tests, 15 barcode/OCR/math engine tests, and 6 \`LocalStore\`/\`ViewModel\` tests) + 13 backend \`pytest\` tests — all passing.
-          - **1-Tap In-App Update**: If you are on \`v3.5.0\`, simply open IronPulse and tap **Update Available (v3.5.1)** (or **⋮ Menu → Check for Updates**) to update automatically in place!"
+            --title "IronPulse $TAG (Interactive Home Screen Widgets, Custom Reminders, Smart Watch & Fitbit Air Sync)" \
+            --notes "## What's New in $TAG — Home Screen Widgets, Custom Reminders & Unified Watch/Fitbit Air Sync
+          - **4 Interactive Home Screen Widgets (with 1-Tap Pinning Studio!)**:
+            - **💧 Water Intake Widget**: Displays today's ml / goal with a live progress bar and direct **\`+250ml\`**, **\`+500ml\`**, **\`+1L\`**, and **\`-250\`** undo buttons right on your home screen — updates IronPulse atomically in real time!
+            - **🔥 Daily Macros & Workout Today Widget**: Shows live calories eaten/remaining, Protein/Carbs/Fat grams, **Workout Done Today** status (Live / Completed / Next Up), live Steps & HR strip, plus 1-tap **Scan Barcode**, **Workout**, and **Refresh** buttons.
+            - **✅ Custom Daily Reminders & Habits Widget**: Create custom reminders for anything you want to remember (Water, Creatine 5g, Protein Shake, Post-Workout Meal, 10k Steps, Evening Walk, Vitamins, or your own custom habits with optional daily notifications + **✓ Mark Done** notification actions) and check them off directly from your home screen with automatic midnight reset!
+            - **❤️ Watch & Fitbit Air Biometrics Widget**: Shows live Steps vs goal, Heart Rate / Resting HR, Active Calories, Sleep, Readiness score, and a direct **\`↻ Sync\`** button.
+            - Open **⋮ Menu → Widgets & Reminders** (or the Today / Settings card) to customize reminders and pin any widget in 1 tap!
+          - **Smart Watch (Wear OS) + Fitbit Air + Android Health Connect Sync**:
+            - **Wear OS Companion Upgrade**: Now tracks daily steps (reboot-safe rolling counter) + live Heart Rate both during workouts and idle, pushes updates to your phone via \`DataClient\` + \`MessageClient\`, and responds to background phone pull requests via \`WearCommandListenerService\`.
+            - **Android Health Connect Integration**: Pulls Steps, Heart Rate, Resting HR, HRV, Active & Total Calories, Sleep, SpO2, and Weight directly from **Fitbit / Fitbit Air / Pixel Watch / Galaxy Watch / Wear OS** right into IronPulse (plus direct Fitbit Air MCP fallback without backend sign-in, and automatic 30-minute WorkManager background sync!).
+            - **Smart Biometrics Across the App**: Unified **Smart Watch & Fitbit Air** card on Today, 7-day biometric trends in Progress, automatic wearable activity calorie & hydration bonus in Daily Fuel / Adaptive TDEE Coach, and deduplicated daily weight auto-logging.
+          - **Verified with 125 Automated Tests**: 105 Android Phone tests (AppWidgets RemoteViews, Compose UI, Health Connect/Fitbit/Watch sync, Barcode Scanner) + 7 Wear OS step-tracker tests + 13 backend \`pytest\` tests — all passing!
+          - **1-Tap In-App Update**: If you're on \`v3.5.0+\`, open IronPulse and tap **Update Available (v3.6.0)** (or **⋮ Menu → Check for Updates**) to install in place!"

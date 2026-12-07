@@ -14,6 +14,36 @@ object WearProtocol {
     const val MSG_FINISH_WORKOUT = "/ironpulse/cmd/finish_workout"
     const val MSG_HEART_RATE = "/ironpulse/telemetry/heart_rate"
     const val MSG_PING = "/ironpulse/ping"
+
+    const val PATH_WATCH_TELEMETRY = "/ironpulse/watch_telemetry"
+    const val MSG_WATCH_TELEMETRY = "/ironpulse/telemetry/biometrics"
+    const val MSG_REQUEST_TELEMETRY = "/ironpulse/cmd/request_telemetry"
+}
+
+@Serializable
+data class WatchBiometricsSnapshot(
+    val dateStr: String = "",
+    val deviceName: String = "Wear OS Watch",
+    val heartRateBpm: Int? = null,
+    val stepsToday: Int? = null,
+    val activeCaloriesEst: Int? = null,
+    val syncedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class CustomDailyReminder(
+    val id: String,
+    val title: String,
+    val emoji: String = "✅",
+    val enabled: Boolean = true,
+    val notifyEnabled: Boolean = false,
+    val notifyHour: Int = 9,
+    val notifyMinute: Int = 0,
+    val sortOrder: Int = 0,
+    val presetKey: String? = null,
+    val completedDates: List<String> = emptyList(),
+) {
+    fun isCompletedOn(dateKey: String): Boolean = dateKey in completedDates
 }
 
 @Serializable
@@ -207,6 +237,14 @@ data class FitbitAirSnapshot(
     val readinessScore: Int? = null,
     val sourceLabel: String = "Fitbit Air (MCP)",
     val syncedAtEpochMs: Long = 0L,
+    val liveHeartRate: Int? = null,
+    val activeCaloriesBurned: Int? = null,
+    val watchDeviceName: String? = null,
+    val watchSteps: Int? = null,
+    val watchHeartRate: Int? = null,
+    val watchSyncedAtEpochMs: Long = 0L,
+    val healthConnectSyncedAtEpochMs: Long = 0L,
+    val mcpSyncedAtEpochMs: Long = 0L,
 )
 
 @Serializable
@@ -319,6 +357,9 @@ data class DailyMacroTargets(
     val waterTargetMl: Int,
     val goalLabel: String,
     val isTrainingDayBoost: Boolean = false,
+    val wearableActivityBonusKcal: Int = 0,
+    val wearableStepsToday: Int? = null,
+    val wearableActiveCalories: Int? = null,
 )
 
 @Serializable
@@ -372,4 +413,8 @@ data class AppSettings(
     val barcodeBeepEnabled: Boolean = true,
     val barcodeVibrateEnabled: Boolean = true,
     val useServerBarcodeProxy: Boolean = true,
+    val dailyStepGoal: Int = 10_000,
+    val healthConnectEnabled: Boolean = false,
+    val useWearableActivityInTdee: Boolean = true,
+    val biometricsAutoSyncEnabled: Boolean = true,
 )

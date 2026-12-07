@@ -23,19 +23,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
@@ -87,7 +94,9 @@ import com.ironpulse.app.ui.theme.TextPrimary
 import com.ironpulse.app.ui.theme.muscleAccentColor
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.WorkoutRoutine
+import java.time.LocalDate
 import java.time.LocalTime
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -98,6 +107,8 @@ fun HomeScreen(
     onOpenDiscoverPrograms: () -> Unit,
     onOpenMeals: (Int) -> Unit = {},
     onOpenBarcodeScanner: () -> Unit = {},
+    onOpenWidgetsStudio: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val activePlan by vm.activePlan.collectAsState()
     val workout by vm.workout.collectAsState()
@@ -106,18 +117,25 @@ fun HomeScreen(
     val checkIns by vm.checkIns.collectAsState()
     val fitbit by vm.fitbitSnapshot.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
+    val biometricHistory by vm.biometricHistory.collectAsState()
+    val dailyReminders by vm.dailyReminders.collectAsState()
+    val connectedWatch by vm.connectedWatch.collectAsState()
+    val healthConnectGranted by vm.healthConnectGranted.collectAsState()
+    val biometricsSyncing by vm.biometricsSyncing.collectAsState()
+    val biometricsSyncStatus by vm.biometricsSyncStatus.collectAsState()
     val nutritionLogs by vm.nutritionLogs.collectAsState()
     val measurements by vm.measurements.collectAsState()
     val appUpdateState by vm.appUpdateState.collectAsState()
     var inspectExercise by remember { mutableStateOf<Exercise?>(null) }
 
-    val macroTargets = remember(settings, measurements, workout.isActive, activePlan) { vm.dailyMacroTargets() }
+    val macroTargets = remember(settings, measurements, workout.isActive, activePlan, fitbit) { vm.dailyMacroTargets() }
     val todayMacros = remember(nutritionLogs) { vm.todayMacroSummary() }
     val todayWater = remember(settings.dailyWaterMlByDate) { vm.todayWaterMl() }
 
     val streaks = remember(history, settings.weeklyWorkoutGoal) { vm.streakStats() }
     val recoveryMap = remember(history) { vm.muscleRecoveryMap() }
     val todayKey = remember { ProgressiveOverloadEngine.dayKeyOf() }
+    val todayDateKey = remember { LocalDate.now().toString() }
     val todayRoutine = remember(activePlan, history) { vm.todayRoutine() }
     val nextRoutine = remember(activePlan, history) { vm.nextSuggestedRoutine() }
     val existingCheckIn = remember(checkIns) { vm.todayCheckIn() }
@@ -390,7 +408,7 @@ fun HomeScreen(
         var selectedHeroRoutineId by remember(activePlan) { mutableStateOf<String?>(null) }
         val defaultHero = todayRoutine ?: nextRoutine
         val heroRoutine = activePlan?.routines?.firstOrNull { it.id == selectedHeroRoutineId } ?: defaultHero
-        val adaptiveCoach = remember(settings, measurements, nutritionLogs) { vm.adaptiveExpenditure() }
+        val adaptiveCoach = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.adaptiveExpenditure() }
 
         Box(
             modifier = Modifier
@@ -705,105 +723,322 @@ fun HomeScreen(
             }
         }
 
-        // Fitbit Air (via MCP) Recovery & Telemetry Card
-        val fbSnap = fitbit
-        if (fbSnap != null || settings.fitbitMcpEnabled) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, TealBright.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
-            ) {
-                Column {
-                    Box(
+        // Compact Daily Reminders & Home Screen Widgets Card
+        val enabledReminders = remember(dailyReminders) {
+            dailyReminders.filter { it.enabled }.sortedBy { it.sortOrder }
+        }
+        val completedRemindersCount = remember(enabledReminders, todayDateKey) {
+            enabledReminders.count { it.isCompletedOn(todayDateKey) }
+        }
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, EmeraldPr.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            Icons.Default.Widgets,
+                            contentDescription = null,
+                            tint = EmeraldPr,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column {
+                            Text(
+                                text = "DAILY REMINDERS & WIDGETS",
+                                color = EmeraldPr,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = if (enabledReminders.isEmpty()) {
+                                    "Add daily habits & home screen widgets"
+                                } else {
+                                    "$completedRemindersCount / ${enabledReminders.size} done today"
+                                },
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenWidgetsStudio,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Widgets →", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (enabledReminders.isNotEmpty()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .background(FitbitGradient),
-                    )
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${fbSnap?.deviceName ?: settings.fitbitPairedDevice} • MCP LIVE",
-                                    color = TealBright,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                                val rScore = fbSnap?.readinessScore
-                                Text(
-                                    text = if (rScore != null) "Recovery Readiness: $rScore / 100" else "Tap Sync to pull Fitbit Air metrics",
-                                    color = when {
-                                        rScore == null -> TextPrimary
-                                        rScore >= 78 -> EmeraldPr
-                                        rScore >= 60 -> AmberSecondary
-                                        else -> CoralPrimary
-                                    },
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            OutlinedButton(onClick = { vm.syncFitbitAirNow() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Sync", fontSize = 12.sp)
-                            }
-                        }
-
-                        if (fbSnap != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                val sl = fbSnap.sleepHours
-                                val hrv = fbSnap.hrvMs
-                                val rhr = fbSnap.restingHeartRate
-                                val st = fbSnap.steps
-                                FitbitMiniStat("Sleep", if (sl != null) "${"%.1f".format(sl)}h" else "—", ElectricBlue)
-                                FitbitMiniStat("HRV", if (hrv != null) "${hrv.toInt()}ms" else "—", EmeraldPr)
-                                FitbitMiniStat("RHR", if (rhr != null) "$rhr bpm" else "—", CoralPrimary)
-                                FitbitMiniStat("Steps", if (st != null) "$st" else "—", CyanAccent)
-                            }
-                            val azm = fbSnap.activeZoneMinutes
-                            val spo2 = fbSnap.spo2Pct
-                            val extras = listOfNotNull(
-                                azm?.let { "AZM: ${it}m" },
-                                spo2?.let { "SpO₂: ${"%.1f".format(it)}%" },
-                                fbSnap.caloriesBurned?.let { "$it kcal" },
-                            ).joinToString(" • ")
-                            if (extras.isNotBlank()) {
-                                Text(extras, color = TextMuted, fontSize = 11.sp)
-                            }
-                        }
-
-                        fitbitStatus?.let { msg ->
-                            Text(msg, color = CyanAccent, fontSize = 11.sp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        enabledReminders.take(4).forEach { rem ->
+                            val isDone = rem.isCompletedOn(todayDateKey)
+                            FilterChip(
+                                selected = isDone,
+                                onClick = { vm.toggleDailyReminder(rem.id) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EmeraldPr.copy(alpha = 0.24f),
+                                    selectedLabelColor = Color.White,
+                                    containerColor = SurfaceElevated,
+                                    labelColor = TextPrimary,
+                                ),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (isDone) EmeraldPr else TextMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "${rem.emoji} ${rem.title}",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isDone) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Coach Insight Card (Fitbit Air + Training Aware!)
-        val insightText = remember(history, streaks, existingCheckIn, fitbit) {
+        // Unified Smart Watch & Fitbit Air Biometrics Card (always visible)
+        val fbSnap = fitbit
+        val displaySteps = remember(fbSnap) {
+            val s1 = fbSnap?.steps
+            val s2 = fbSnap?.watchSteps
+            when {
+                s1 != null && s2 != null -> maxOf(s1, s2)
+                else -> s1 ?: s2
+            }
+        }
+        val liveHr = fbSnap?.liveHeartRate ?: fbSnap?.watchHeartRate
+        val activeBurnKcal = fbSnap?.activeCaloriesBurned ?: fbSnap?.caloriesBurned
+        val stepGoal = settings.dailyStepGoal.coerceAtLeast(1000)
+        val stepsProgress = ((displaySteps ?: 0).toFloat() / stepGoal.toFloat()).coerceIn(0f, 1f)
+        val hasAnyBiometrics = fbSnap != null && (
+            displaySteps != null ||
+                liveHr != null ||
+                fbSnap.restingHeartRate != null ||
+                fbSnap.hrvMs != null ||
+                fbSnap.sleepHours != null ||
+                fbSnap.readinessScore != null ||
+                activeBurnKcal != null
+            )
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, TealBright.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(FitbitGradient),
+                )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Watch, contentDescription = null, tint = TealBright, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "SMART WATCH & FITBIT AIR",
+                                    color = TealBright,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                            val sourceBadge = buildList {
+                                fbSnap?.sourceLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                connectedWatch?.let { add("⌚ $it") }
+                                if (healthConnectGranted && fbSnap?.sourceLabel?.contains("Health Connect", ignoreCase = true) != true) {
+                                    add("Health Connect")
+                                }
+                            }.distinct().joinToString(" • ")
+                            if (sourceBadge.isNotBlank()) {
+                                Text(
+                                    text = sourceBadge,
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val rScore = fbSnap?.readinessScore
+                            Text(
+                                text = when {
+                                    rScore != null -> "Recovery Readiness: $rScore / 100"
+                                    liveHr != null -> "Live Heart Rate: $liveHr bpm"
+                                    hasAnyBiometrics -> "Today's Wearable Activity"
+                                    else -> "Connect Watch or Fitbit Air"
+                                },
+                                color = when {
+                                    rScore == null -> TextPrimary
+                                    rScore >= 78 -> EmeraldPr
+                                    rScore >= 60 -> AmberSecondary
+                                    else -> CoralPrimary
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { vm.syncAllBiometricsNow(triggerWatchPull = true) },
+                            enabled = !biometricsSyncing,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (biometricsSyncing) "Syncing..." else "↻ Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (hasAnyBiometrics) {
+                        // Steps vs dailyStepGoal progress bar + Live HR pill
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (displaySteps != null) {
+                                        "Steps: ${String.format(Locale.US, "%,d", displaySteps)} / ${String.format(Locale.US, "%,d", stepGoal)}"
+                                    } else {
+                                        "Steps Goal: ${String.format(Locale.US, "%,d", stepGoal)}"
+                                    },
+                                    color = CyanAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (liveHr != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .background(CoralPrimary.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Icon(Icons.Default.Favorite, contentDescription = null, tint = CoralPrimary, modifier = Modifier.size(12.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("$liveHr bpm", color = CoralPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { stepsProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = if (stepsProgress >= 1f) EmeraldPr else CyanAccent,
+                                trackColor = SurfaceElevated,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val sl = fbSnap.sleepHours
+                            val hrv = fbSnap.hrvMs
+                            val rhr = fbSnap.restingHeartRate
+                            FitbitMiniStat("Active", activeBurnKcal?.let { "$it kcal" } ?: "—", SunsetOrange)
+                            FitbitMiniStat("RHR", rhr?.let { "$it bpm" } ?: "—", CoralPrimary)
+                            FitbitMiniStat("HRV", hrv?.let { "${it.toInt()}ms" } ?: "—", EmeraldPr)
+                            FitbitMiniStat("Sleep", sl?.let { "${"%.1f".format(it)}h" } ?: "—", ElectricBlue)
+                        }
+
+                        val extras = listOfNotNull(
+                            fbSnap.activeZoneMinutes?.let { "AZM: ${it}m" },
+                            fbSnap.spo2Pct?.let { "SpO₂: ${"%.1f".format(it)}%" },
+                            fbSnap.readinessScore?.let { "Readiness: $it/100" },
+                        ).joinToString(" • ")
+                        if (extras.isNotBlank()) {
+                            Text(extras, color = TextMuted, fontSize = 11.sp)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(SurfaceElevated, RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Sync live Heart Rate, Steps, Active Calories, Sleep & Readiness automatically from Health Connect (Fitbit / Galaxy / Pixel Watch), Fitbit Air MCP, or your Wear OS Watch.",
+                                color = TextMuted,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            Button(
+                                onClick = onOpenSettings,
+                                colors = ButtonDefaults.buttonColors(containerColor = TealBright),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Connect Health Connect / Watch in Settings", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    (biometricsSyncStatus ?: fitbitStatus)?.let { msg ->
+                        Text(msg, color = CyanAccent, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        // Coach Insight Card (Watch + Fitbit Air + Training Aware!)
+        val insightText = remember(history, streaks, existingCheckIn, fitbit, settings.dailyStepGoal) {
             val recentPrs = history.take(3).sumOf { it.prCount }
             val fbReady = fitbit?.readinessScore
             val fbSleep = fitbit?.sleepHours
             val fbHrv = fitbit?.hrvMs
+            val stepsToday = listOfNotNull(fitbit?.steps, fitbit?.watchSteps).maxOrNull()
+            val curLiveHr = fitbit?.liveHeartRate ?: fitbit?.watchHeartRate
+            val rhr = fitbit?.restingHeartRate
+            val goalSteps = settings.dailyStepGoal.coerceAtLeast(1000)
             when {
                 fbReady != null && fbReady < 62 ->
-                    "Fitbit Air shows lower recovery ($fbReady/100" +
+                    "Your wearable shows lower recovery ($fbReady/100" +
                         (fbSleep?.let { ", ${"%.1f".format(it)}h sleep" } ?: "") +
                         "). Focus on clean technique or drop 10% load today."
                 fbReady != null && fbReady >= 82 ->
-                    "Fitbit Air green-lights a big session ($fbReady/100 readiness" +
+                    "Recovery looks dialed in ($fbReady/100 readiness" +
                         (fbHrv?.let { ", HRV ${it.toInt()} ms" } ?: "") +
                         ")! Great day to chase PRs and hit your overload targets."
+                curLiveHr != null && rhr != null && curLiveHr >= rhr + 28 ->
+                    "Elevated heart rate detected ($curLiveHr bpm vs $rhr bpm RHR). Take an extra 30–60s between heavy sets and stay hydrated."
+                stepsToday != null && stepsToday >= goalSteps ->
+                    "Crushing daily movement with ${String.format(Locale.US, "%,d", stepsToday)} steps today! Keep hydration and carbs topped up for recovery."
+                stepsToday != null && stepsToday in 1 until (goalSteps / 3) && LocalTime.now().hour >= 15 ->
+                    "You're at ${String.format(Locale.US, "%,d", stepsToday)} / ${String.format(Locale.US, "%,d", goalSteps)} steps today — a brisk 15-min walk after training boosts recovery and daily burn."
                 existingCheckIn != null && existingCheckIn.energy <= 2 ->
                     "Low energy logged today (${existingCheckIn.energy}/5). Keep compound form sharp and trim 1 accessory set if needed — showing up still wins!"
                 recentPrs > 0 ->

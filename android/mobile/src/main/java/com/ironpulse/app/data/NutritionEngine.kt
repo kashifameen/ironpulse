@@ -3,8 +3,10 @@ package com.ironpulse.app.data
 import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.BodyMeasurement
 import com.ironpulse.shared.DailyMacroTargets
+import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.ScannedFoodProduct
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 data class DailyMacroSummary(
@@ -63,11 +65,17 @@ object NutritionEngine {
     /**
      * Computes Mifflin-St Jeor BMR, TDEE, and daily macro targets aligned to the user's
      * IronPulse profile (weight, height, age, gender, weekly training frequency & goal).
+     *
+     * When [AppSettings.useWearableActivityInTdee] is on and today's [biometrics] are supplied, a
+     * bounded wearable activity bonus is added to the calorie target (only when the user has NOT
+     * set a custom calorie target) and to the water target.
      */
     fun calculateTargets(
         settings: AppSettings,
         latestMeasurement: BodyMeasurement? = null,
         isTrainingDay: Boolean = false,
+        biometrics: FitbitAirSnapshot? = null,
+        todayDateKey: String = LocalDate.now().toString(),
     ): DailyMacroTargets {
         val rawWeight = (latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0).safeFinite(80.0)
         val weightKg = if (settings.weightUnit.equals("lb", ignoreCase = true)) {
@@ -102,7 +110,18 @@ object NutritionEngine {
             else -> Triple(0, "Maintenance", 2.0)
         }
 
-        val defaultCals = (tdee + goalDelta).coerceAtLeast(1400)
+        val useWearable = settings.useWearableActivityInTdee && biometrics != null
+        val (rawCalBonus, waterBonus, wearableSteps) = if (useWearable) {
+            BiometricsMergeEngine.computeWearableActivityAdjustment(biometrics, todayDateKey)
+        } else {
+            Triple(0, 0, 0)
+        }
+        // A user-chosen calorie target is never silently altered by wearable data.
+        val calBonus = if (settings.customCalorieTarget == null) rawCalBonus else 0
+        val biometricsIsToday = useWearable &&
+            (biometrics!!.dateStr.isBlank() || biometrics.dateStr == todayDateKey)
+
+        val defaultCals = (tdee + goalDelta + calBonus).coerceAtLeast(1400)
         val targetCals = settings.customCalorieTarget?.coerceAtLeast(1200) ?: defaultCals
 
         val defaultPro = (weightKg * proteinPerKg).roundToInt().coerceIn(80, 300)
@@ -114,7 +133,8 @@ object NutritionEngine {
         val targetCarbs = (remainingCals / 4.0).roundToInt()
 
         val waterBase = ((weightKg * 35.0) / 250.0).roundToInt() * 250
-        val waterTarget = (waterBase + if (isTrainingDay) 500 else 0).coerceAtLeast(settings.waterGoalMl.coerceAtLeast(2250))
+        val waterTarget = (waterBase + (if (isTrainingDay) 500 else 0) + waterBonus)
+            .coerceAtLeast(settings.waterGoalMl.coerceAtLeast(2250))
 
         return DailyMacroTargets(
             bmr = bmr,
@@ -126,6 +146,9 @@ object NutritionEngine {
             waterTargetMl = waterTarget,
             goalLabel = baseLabel,
             isTrainingDayBoost = isTrainingDay,
+            wearableActivityBonusKcal = calBonus,
+            wearableStepsToday = if (biometricsIsToday && wearableSteps > 0) wearableSteps else null,
+            wearableActiveCalories = if (biometricsIsToday) biometrics?.activeCaloriesBurned else null,
         )
     }
 

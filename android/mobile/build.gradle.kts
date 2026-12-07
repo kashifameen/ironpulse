@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "3.5.1"
+        versionCode = 16
+        versionName = "3.6.0"
     }
 
     signingConfigs {
@@ -111,6 +111,11 @@ dependencies {
     // Wear OS Data Layer API for companion phone <-> watch sync
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    // Health Connect (steps, heart rate, sleep, weight) & WorkManager background biometrics sync
+    implementation("androidx.health.connect:connect-client:1.1.0-beta01")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+    implementation("com.google.guava:guava:33.3.1-android")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(composeBom)

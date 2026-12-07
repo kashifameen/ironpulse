@@ -3,6 +3,7 @@ package com.ironpulse.app.data
 import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.BodyMeasurement
 import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.FitbitAirSnapshot
 import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.SetType
 import java.time.Instant
@@ -83,6 +84,7 @@ object RedditAllStarAnalytics {
         settings: AppSettings,
         measurements: List<BodyMeasurement>,
         nutritionLogs: List<NutritionLogEntry>,
+        biometricsHistory: List<FitbitAirSnapshot> = emptyList(),
     ): AdaptiveExpenditureInsight {
         val baseTargets = NutritionEngine.calculateTargets(
             settings = settings,
@@ -107,7 +109,8 @@ object RedditAllStarAnalytics {
                 formulaTdee = baseTargets.tdee,
                 suggestedCalories = baseTargets.targetCalories,
                 headline = "Adaptive Coach Learning Your Metabolism",
-                detail = "Log bodyweight & meals for 3+ days to unlock MacroFactor-style True Trend Weight and dynamic TDEE coaching.",
+                detail = "Log bodyweight & meals for 3+ days to unlock MacroFactor-style True Trend Weight and dynamic TDEE coaching." +
+                    wearableActivityNote(biometricsHistory),
             )
         }
 
@@ -151,7 +154,8 @@ object RedditAllStarAnalytics {
         }
         val detail = "True Trend: ${ProgressiveOverloadEngine.formatWeight(newest.trendWeight)} ${settings.weightUnit} " +
             "(${sign}${"%.2f".format(weeklyDeltaUnit)} ${settings.weightUnit}/wk) • Real TDEE ~$estimatedTdee kcal → " +
-            "Recommended goal target: $suggestedCals kcal/day."
+            "Recommended goal target: $suggestedCals kcal/day." +
+            wearableActivityNote(biometricsHistory)
 
         return AdaptiveExpenditureInsight(
             hasEnoughData = true,
@@ -164,6 +168,21 @@ object RedditAllStarAnalytics {
             headline = headline,
             detail = detail,
         )
+    }
+
+    /** Average steps / active kcal over the last 7 wearable days, as a sentence suffix ("" when no data). */
+    private fun wearableActivityNote(history: List<FitbitAirSnapshot>): String {
+        if (history.isEmpty()) return ""
+        val recent = history.sortedByDescending { it.dateStr }.take(7)
+        val steps = recent.mapNotNull { day ->
+            listOfNotNull(day.steps, day.watchSteps).maxOrNull()?.takeIf { it > 0 }
+        }
+        val active = recent.mapNotNull { it.activeCaloriesBurned?.takeIf { kcal -> kcal > 0 } }
+        if (steps.isEmpty() && active.isEmpty()) return ""
+        val bits = mutableListOf<String>()
+        if (steps.isNotEmpty()) bits += "${"%,d".format(java.util.Locale.US, steps.average().roundToInt())} steps/day"
+        if (active.isNotEmpty()) bits += "${active.average().roundToInt()} active kcal/day"
+        return " Wearable avg (${maxOf(steps.size, active.size)}d): ${bits.joinToString(" • ")}."
     }
 
     /**

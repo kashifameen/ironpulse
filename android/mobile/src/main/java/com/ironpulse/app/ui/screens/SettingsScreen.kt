@@ -1,5 +1,8 @@
 package com.ironpulse.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,14 +46,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.health.connect.client.PermissionController
 import com.ironpulse.app.IronPulseViewModel
 import com.ironpulse.app.data.AppUpdateState
 import com.ironpulse.app.data.AppUpdater
+import com.ironpulse.app.data.HealthConnectAvailability
+import com.ironpulse.app.data.HealthConnectSyncManager
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
@@ -58,6 +66,7 @@ import com.ironpulse.app.ui.theme.EmeraldPr
 import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
+import com.ironpulse.app.ui.theme.TealBright
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 
@@ -68,16 +77,32 @@ fun SettingsScreen(
     onClose: (() -> Unit)? = null,
     onOpenFeatureGuide: (() -> Unit)? = null,
     onOpenUpdateDialog: (() -> Unit)? = null,
+    onOpenWidgetsStudio: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
     val syncMessage by vm.syncMessage.collectAsState()
     val fitbitStatus by vm.fitbitStatus.collectAsState()
     val fitbitSnapshot by vm.fitbitSnapshot.collectAsState()
+    val healthConnectAvailability by vm.healthConnectAvailability.collectAsState()
+    val healthConnectGranted by vm.healthConnectGranted.collectAsState()
+    val biometricsSyncing by vm.biometricsSyncing.collectAsState()
+    val biometricsSyncStatus by vm.biometricsSyncStatus.collectAsState()
+    val dailyReminders by vm.dailyReminders.collectAsState()
     val barcodeApiStatus by vm.barcodeApiStatus.collectAsState()
     val appUpdateState by vm.appUpdateState.collectAsState()
     val vaultCount = vm.customBarcodedFoods.collectAsState().value.size
     val cacheCount = vm.barcodeCache.collectAsState().value.size
+
+    val hcContract = remember {
+        runCatching { PermissionController.createRequestPermissionResultContract() }.getOrNull()
+    }
+    val hcPermissionLauncher = if (hcContract != null) {
+        rememberLauncherForActivityResult(contract = hcContract) { granted ->
+            vm.onHealthConnectPermissionsResult(granted)
+        }
+    } else null
 
     var serverUrl by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
     var fitbitMcpUrl by remember(settings.fitbitMcpUrl) { mutableStateOf(settings.fitbitMcpUrl) }
@@ -611,28 +636,262 @@ fun SettingsScreen(
             }
         }
 
-        // Wear OS Companion Status
+        // Home Screen Widgets & Daily Reminders Studio Entry Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, EmeraldPr.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Home Screen Widgets & Daily Reminders", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Pin Water (+500ml/+1L), Macros & Workout, Daily Habits (${dailyReminders.count { it.enabled }} active) & Biometrics widgets",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                Button(
+                    onClick = onOpenWidgetsStudio,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Widgets, contentDescription = null, tint = Color.Black)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open Widgets & Reminders Studio", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                }
+            }
+        }
+
+        // Wear OS Companion Status & Live Telemetry Pull
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Wear OS Companion", color = TextPrimary, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wear OS Companion", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = connectedWatch?.let { "Connected: $it" }
+                                ?: "No paired watch detected (install IronPulse Watch APK)",
+                            color = if (connectedWatch != null) EmeraldPr else TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    OutlinedButton(onClick = { vm.refreshConnectedWatch() }) {
+                        Text("Refresh")
+                    }
+                }
+                OutlinedButton(
+                    onClick = { vm.syncAllBiometricsNow(triggerWatchPull = true) },
+                    enabled = !biometricsSyncing,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
                     Text(
-                        text = connectedWatch?.let { "Connected: $it" }
-                            ?: "No paired watch detected (install IronPulse Watch APK)",
-                        color = if (connectedWatch != null) EmeraldPr else TextMuted,
+                        text = if (biometricsSyncing) "Syncing Watch HR & Steps..." else "Pull Watch HR & Steps Now",
+                        color = CyanAccent,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                     )
                 }
-                OutlinedButton(onClick = { vm.refreshConnectedWatch() }) {
-                    Text("Refresh")
+            }
+        }
+
+        // Android Health Connect (Fitbit Air / Pixel Watch / Galaxy Watch)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, TealBright.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val availabilityLabel = when (healthConnectAvailability) {
+                    HealthConnectAvailability.AVAILABLE -> if (healthConnectGranted) "Connected & Granted" else "Available (Not Connected)"
+                    HealthConnectAvailability.NOT_INSTALLED -> "Install Health Connect from Play Store"
+                    HealthConnectAvailability.NOT_SUPPORTED -> "Unsupported on this device"
+                }
+                val availabilityColor = when {
+                    healthConnectAvailability == HealthConnectAvailability.AVAILABLE && healthConnectGranted -> EmeraldPr
+                    healthConnectAvailability == HealthConnectAvailability.AVAILABLE -> CyanAccent
+                    else -> SunsetOrange
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Android Health Connect (Fitbit Air / Pixel Watch / Galaxy Watch)",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Status: $availabilityLabel",
+                        color = availabilityColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Reads Steps, Live & Resting Heart Rate, HRV, Sleep, Active Burn, SpO₂ & Weight straight from Android Health Connect.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                when (healthConnectAvailability) {
+                    HealthConnectAvailability.AVAILABLE -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!healthConnectGranted) {
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUIRED_READ_PERMISSIONS)
+                                        }.onFailure {
+                                            vm.refreshHealthConnectState()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TealBright),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Connect Health Connect", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUIRED_READ_PERMISSIONS)
+                                        }.onFailure {
+                                            vm.refreshHealthConnectState()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Permissions", fontSize = 12.sp)
+                                }
+                            }
+                            Button(
+                                onClick = { vm.syncAllBiometricsNow(triggerWatchPull = true) },
+                                enabled = !biometricsSyncing,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    if (biometricsSyncing) "Syncing..." else "Sync Watch & Fitbit Now",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                    HealthConnectAvailability.NOT_INSTALLED -> {
+                        Button(
+                            onClick = {
+                                val marketUri = Uri.parse("market://details?id=com.google.android.apps.healthdata")
+                                val webUri = Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata")
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, marketUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SunsetOrange),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Install Health Connect (Play Store)", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                    }
+                    HealthConnectAvailability.NOT_SUPPORTED -> {
+                        Text(
+                            "Health Connect requires Android 8+ with Google Play Services. You can still use Wear OS or Fitbit Air MCP below.",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Adjust Daily Calories & Water from Wearable Activity", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Adds bounded active-burn calories & extra hydration on high-step days", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.useWearableActivityInTdee,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(useWearableActivityInTdee = on) } },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Sync Every 30 min", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Keeps widgets, steps & readiness fresh in the background", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.biometricsAutoSyncEnabled,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(biometricsAutoSyncEnabled = on) } },
+                    )
+                }
+
+                Text("Daily Step Goal (${settings.dailyStepGoal / 1000}k steps)", color = TextMuted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "8k" to 8_000,
+                        "10k" to 10_000,
+                        "12k" to 12_000,
+                        "15k" to 15_000,
+                    ).forEach { (label, goal) ->
+                        FilterChip(
+                            selected = settings.dailyStepGoal == goal,
+                            onClick = { vm.updateSettings { it.copy(dailyStepGoal = goal) } },
+                            label = { Text(label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+
+                Text("Daily Water Goal (${"%.1f".format(settings.waterGoalMl / 1000.0)}L)", color = TextMuted, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "2.5L" to 2500,
+                        "3L" to 3000,
+                        "3.5L" to 3500,
+                        "4L" to 4000,
+                    ).forEach { (label, goalMl) ->
+                        FilterChip(
+                            selected = settings.waterGoalMl == goalMl,
+                            onClick = { vm.updateSettings { it.copy(waterGoalMl = goalMl) } },
+                            label = { Text(label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+
+                biometricsSyncStatus?.let { status ->
+                    Text(status, color = CyanAccent, fontSize = 12.sp)
                 }
             }
         }

@@ -129,18 +129,20 @@ fun MealsScreen(
     val measurements by vm.measurements.collectAsState()
     val workout by vm.workout.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
+    val fitbit by vm.fitbitSnapshot.collectAsState()
+    val biometricHistory by vm.biometricHistory.collectAsState()
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var copyBannerMsg by remember { mutableStateOf<String?>(null) }
     var saveMealSlotDialog by remember { mutableStateOf<String?>(null) }
     var saveMealNameDraft by remember { mutableStateOf("") }
 
-    val targets = remember(settings, measurements, workout.isActive, activePlan) { vm.dailyMacroTargets() }
+    val targets = remember(settings, measurements, workout.isActive, activePlan, fitbit) { vm.dailyMacroTargets() }
     val todaySummary = remember(nutritionLogs) { vm.todayMacroSummary() }
     val todayEntries = remember(nutritionLogs) { vm.todayNutritionEntries() }
     val todayWater = remember(settings.dailyWaterMlByDate) { vm.todayWaterMl() }
-    val adaptive = remember(settings, measurements, nutritionLogs) { vm.adaptiveExpenditure() }
-    val fiveWeekProj = remember(settings, measurements, nutritionLogs) { vm.fiveWeekProjection() }
+    val adaptive = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.adaptiveExpenditure() }
+    val fiveWeekProj = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.fiveWeekProjection() }
 
     Column(
         modifier = Modifier
@@ -205,7 +207,7 @@ fun MealsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "DAILY FUEL • ${targets.goalLabel.uppercase()}",
                                     color = CyanAccent,
@@ -218,6 +220,24 @@ fun MealsScreen(
                                     fontSize = 23.sp,
                                     fontWeight = FontWeight.Black,
                                 )
+                                if (targets.wearableActivityBonusKcal != 0) {
+                                    val bonus = targets.wearableActivityBonusKcal
+                                    val sign = if (bonus > 0) "+" else ""
+                                    Spacer(Modifier.height(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .background(BgDark.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                            .border(1.dp, TealBright.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = "⌚ $sign$bonus kcal active bonus",
+                                            color = TealBright,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
                             }
                             Box(
                                 modifier = Modifier
@@ -433,10 +453,26 @@ fun MealsScreen(
                             color = CyanAccent,
                             trackColor = SurfaceElevated,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { vm.addWaterMl(250) }, modifier = Modifier.weight(1f)) { Text("+250 ml", fontSize = 12.sp) }
-                            OutlinedButton(onClick = { vm.addWaterMl(500) }, modifier = Modifier.weight(1f)) { Text("+500 ml", fontSize = 12.sp) }
-                            OutlinedButton(onClick = { vm.addWaterMl(-250) }) { Text("-250", fontSize = 12.sp, color = TextMuted) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { vm.addWaterMl(250) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("+250 ml", fontSize = 11.sp, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { vm.addWaterMl(500) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("+500 ml", fontSize = 11.sp, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { vm.addWaterMl(1000) },
+                                modifier = Modifier.weight(0.9f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("+1L", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyanAccent, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { vm.addWaterMl(-250) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) { Text("-250", fontSize = 11.sp, color = TextMuted, maxLines = 1) }
                         }
                     }
                 }

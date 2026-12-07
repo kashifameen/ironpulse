@@ -6,16 +6,22 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ironpulse.app.data.AchievementBadge
+import com.ironpulse.app.data.ActiveWorkoutBadge
+import com.ironpulse.app.data.ActiveWorkoutWidgetCache
 import com.ironpulse.app.data.AdaptiveExpenditureInsight
 import com.ironpulse.app.data.AppUpdateInfo
 import com.ironpulse.app.data.AppUpdateState
 import com.ironpulse.app.data.AppUpdater
 import com.ironpulse.app.data.BarcodeNormalizer
+import com.ironpulse.app.data.BiometricsMergeEngine
+import com.ironpulse.app.data.BiometricsSyncCoordinator
 import com.ironpulse.app.data.CommunityProgramRepository
 import com.ironpulse.app.data.DailyMacroSummary
 import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.FiveWeekProjection
+import com.ironpulse.app.data.HealthConnectAvailability
+import com.ironpulse.app.data.HealthConnectSyncManager
 import com.ironpulse.app.data.InstallLaunchResult
 import com.ironpulse.app.data.LocalStore
 import java.io.File
@@ -25,17 +31,23 @@ import com.ironpulse.app.data.PlanGenerator
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.data.RecoveryState
 import com.ironpulse.app.data.RedditAllStarAnalytics
+import com.ironpulse.app.data.StoreChange
+import com.ironpulse.app.data.StoreSyncBus
 import com.ironpulse.app.data.StreakStats
 import com.ironpulse.app.data.StrengthLevelStatus
 import com.ironpulse.app.data.WearSyncBridge
 import com.ironpulse.app.data.WeightTrendPoint
+import com.ironpulse.app.service.BiometricsSyncScheduler
+import com.ironpulse.app.service.CustomReminderScheduler
 import com.ironpulse.app.service.MotivationScheduler
 import com.ironpulse.app.service.RestTimerService
+import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.shared.ActiveExerciseLog
 import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.BodyMeasurement
 import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.CustomDailyReminder
 import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.DailyMacroTargets
 import com.ironpulse.shared.Exercise
@@ -48,6 +60,7 @@ import com.ironpulse.shared.RoutineExercise
 import com.ironpulse.shared.SavedCustomMeal
 import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.SetType
+import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearWorkoutSnapshot
 import com.ironpulse.shared.WorkoutPlan
 import com.ironpulse.shared.WorkoutRoutine
@@ -60,6 +73,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -185,10 +199,35 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _fitbitStatus = MutableStateFlow<String?>(null)
     val fitbitStatus: StateFlow<String?> = _fitbitStatus.asStateFlow()
 
+    private val _dailyReminders = MutableStateFlow(store.loadDailyReminders())
+    val dailyReminders: StateFlow<List<CustomDailyReminder>> = _dailyReminders.asStateFlow()
+
+    private val _biometricHistory = MutableStateFlow(store.loadBiometricHistory())
+    val biometricHistory: StateFlow<List<FitbitAirSnapshot>> = _biometricHistory.asStateFlow()
+
+    private val _healthConnectAvailability = MutableStateFlow(HealthConnectSyncManager.checkAvailability(app))
+    val healthConnectAvailability: StateFlow<HealthConnectAvailability> = _healthConnectAvailability.asStateFlow()
+
+    private val _healthConnectGranted = MutableStateFlow(false)
+    val healthConnectGranted: StateFlow<Boolean> = _healthConnectGranted.asStateFlow()
+
+    private val _biometricsSyncing = MutableStateFlow(false)
+    val biometricsSyncing: StateFlow<Boolean> = _biometricsSyncing.asStateFlow()
+
+    private val _biometricsSyncStatus = MutableStateFlow<String?>(null)
+    val biometricsSyncStatus: StateFlow<String?> = _biometricsSyncStatus.asStateFlow()
+
     private var elapsedJob: Job? = null
     private var restJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var barcodeApiTestJob: Job? = null
+    private var biometricsSyncJob: Job? = null
+
+    @Volatile
+    private var lastIdleHrPersistMs: Long = 0L
+
+    @Volatile
+    private var lastAutoBiometricsSyncMs: Long = 0L
 
     private val wearBridge = WearSyncBridge(
         context = app,
@@ -203,7 +242,19 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 if (!it.isActive) it
                 else it.copy(liveHeartRate = bpm, heartRateSamples = it.heartRateSamples + bpm)
             }
+            val now = System.currentTimeMillis()
+            if (bpm in 25..240 && now - lastIdleHrPersistMs >= 15_000L) {
+                lastIdleHrPersistMs = now
+                val watchSnap = WatchBiometricsSnapshot(
+                    dateStr = todayDateKey(),
+                    deviceName = _connectedWatch.value ?: "Wear OS Watch",
+                    heartRateBpm = bpm,
+                    syncedAtEpochMs = now,
+                )
+                persistWatchTelemetryAsync(watchSnap)
+            }
         },
+        onWatchTelemetry = { watch -> handleWatchTelemetry(watch) },
     )
 
     init {
@@ -211,10 +262,80 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         refreshConnectedWatch()
         val s = _settings.value
         if (s.dailyMotivationEnabled) {
-            MotivationScheduler.schedule(app, s.motivationHour, s.motivationMinute)
+            runCatching { MotivationScheduler.schedule(app, s.motivationHour, s.motivationMinute) }
         }
+        runCatching { BiometricsSyncScheduler.schedulePeriodic(app, s.biometricsAutoSyncEnabled) }
+        runCatching { CustomReminderScheduler.rescheduleAll(app, _dailyReminders.value) }
+        refreshHealthConnectState()
+
+        viewModelScope.launch {
+            StoreSyncBus.changes.collect { change ->
+                when (change) {
+                    StoreChange.SETTINGS -> _settings.value = store.loadSettings()
+                    StoreChange.REMINDERS -> _dailyReminders.value = store.loadDailyReminders()
+                    StoreChange.BIOMETRICS -> {
+                        _fitbitSnapshot.value = store.loadFitbitSnapshot()
+                        _biometricHistory.value = store.loadBiometricHistory()
+                    }
+                    StoreChange.MEASUREMENTS -> _measurements.value = store.loadMeasurements()
+                    StoreChange.NUTRITION -> _nutritionLogs.value = store.loadNutritionLogs()
+                    StoreChange.WORKOUT -> _history.value = store.loadHistory()
+                }
+            }
+        }
+
         // Automatically check GitHub Releases for newer signed versions on app launch
         checkForAppUpdate(silent = true)
+    }
+
+    private fun handleWatchTelemetry(watch: WatchBiometricsSnapshot) {
+        val bpm = watch.heartRateBpm?.takeIf { it in 25..240 }
+        if (bpm != null) {
+            lastIdleHrPersistMs = System.currentTimeMillis()
+            _workout.update {
+                if (!it.isActive) it
+                else it.copy(liveHeartRate = bpm)
+            }
+        }
+        persistWatchTelemetryAsync(watch)
+    }
+
+    private fun persistWatchTelemetryAsync(watch: WatchBiometricsSnapshot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val merged = BiometricsMergeEngine.fromWatchTelemetry(watch, _fitbitSnapshot.value)
+                val (saved, history) = store.saveBiometricSnapshotAtomic(merged)
+                _fitbitSnapshot.value = saved
+                _biometricHistory.value = history
+                val app = getApplication<Application>()
+                runCatching {
+                    IronPulseWidgetUpdater.refreshBiometricsWidgets(app)
+                    IronPulseWidgetUpdater.refreshMacrosWidgets(app)
+                }
+            }
+        }
+    }
+
+    /**
+     * Reloads store files that widgets, background WorkManager jobs or the Wear listener may have
+     * updated while the app was backgrounded, refreshes Health Connect status, and triggers a
+     * debounced biometrics auto-sync (at most once every 5 minutes).
+     */
+    fun reloadExternalChanges() {
+        _settings.value = store.loadSettings()
+        _dailyReminders.value = store.loadDailyReminders()
+        _fitbitSnapshot.value = store.loadFitbitSnapshot()
+        _biometricHistory.value = store.loadBiometricHistory()
+        _measurements.value = store.loadMeasurements()
+        _nutritionLogs.value = store.loadNutritionLogs()
+        refreshHealthConnectState()
+
+        val s = _settings.value
+        val now = System.currentTimeMillis()
+        if (s.biometricsAutoSyncEnabled && now - lastAutoBiometricsSyncMs >= AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS) {
+            lastAutoBiometricsSyncMs = now
+            runBiometricsSync(triggerWatchPull = true, silent = true)
+        }
     }
 
     fun openUpdateDialog() {
@@ -443,6 +564,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             settings = _settings.value,
             latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
             isTrainingDay = isTraining,
+            biometrics = _fitbitSnapshot.value,
         )
     }
 
@@ -459,15 +581,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun todayWaterMl(): Int = _settings.value.dailyWaterMlByDate[todayDateKey()] ?: 0
 
     fun addWaterMl(deltaMl: Int) {
-        val key = todayDateKey()
-        updateSettings { s ->
-            val nextVal = ((s.dailyWaterMlByDate[key] ?: 0) + deltaMl).coerceIn(0, 10000)
-            val trimmed = (s.dailyWaterMlByDate + (key to nextVal)).entries
-                .sortedByDescending { it.key }
-                .take(30)
-                .associate { it.key to it.value }
-            s.copy(dailyWaterMlByDate = trimmed)
-        }
+        val (updated, _) = store.addWaterMlAtomic(deltaMl, todayDateKey())
+        _settings.value = updated
+        runCatching { IronPulseWidgetUpdater.refreshWaterWidgets(getApplication()) }
     }
 
     /** MacroFactor: EMA True Weight Trend points. */
@@ -476,7 +592,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** MacroFactor: Adaptive Expenditure (Dynamic TDEE) Weekly Diet Coach Check-In. */
     fun adaptiveExpenditure(): AdaptiveExpenditureInsight =
-        RedditAllStarAnalytics.computeAdaptiveExpenditure(_settings.value, _measurements.value, _nutritionLogs.value)
+        RedditAllStarAnalytics.computeAdaptiveExpenditure(
+            settings = _settings.value,
+            measurements = _measurements.value,
+            nutritionLogs = _nutritionLogs.value,
+            biometricsHistory = _biometricHistory.value,
+        )
 
     /** Apply the MacroFactor adaptive calorie target in 1 tap. */
     fun applyAdaptiveCalorieTarget(newCalories: Int) {
@@ -528,6 +649,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val nextLogs = (copied + _nutritionLogs.value).take(500)
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
         return copied.size
     }
 
@@ -561,6 +683,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val nextLogs = (entries + _nutritionLogs.value).take(500)
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun deleteCustomMeal(mealId: String) {
@@ -700,6 +823,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
         _recentFoods.value = nextRecent
         store.saveRecentFoods(nextRecent)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun testBarcodeApis() {
@@ -740,6 +864,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }).take(25)
         _recentFoods.value = nextRecent
         store.saveRecentFoods(nextRecent)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun logQuickMacros(
@@ -768,6 +893,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun logRecipeFromCleanCooking(
@@ -802,12 +928,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun deleteNutritionEntry(entryId: String) {
         val nextLogs = _nutritionLogs.value.filterNot { it.id == entryId }
         _nutritionLogs.value = nextLogs
         store.saveNutritionLogs(nextLogs)
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     fun cleanCookingProfileJson(): String =
@@ -1140,6 +1268,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         startElapsedClock()
         pushWearSnapshot()
+        syncActiveWorkoutWidgetCache()
     }
 
     fun addExerciseToActiveWorkout(exercise: Exercise) {
@@ -1506,6 +1635,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
         triggerRestSeconds?.let { startRestTimer(it, nextExerciseName) }
         pushWearSnapshot()
+        syncActiveWorkoutWidgetCache()
     }
 
     private fun completeNextPendingSet(weightFromWatch: Double, repsFromWatch: Int) {
@@ -1601,6 +1731,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         _lastFinishedSummary.value = completed
         _workout.value = ActiveWorkoutState()
         pushWearSnapshot()
+        syncActiveWorkoutWidgetCache()
 
         if (_settings.value.autoSyncEnabled && _settings.value.authToken.isNotBlank()) {
             syncNow(silent = true)
@@ -1617,6 +1748,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         sendRestServiceAction(RestTimerService.ACTION_STOP, 0, "")
         _workout.value = ActiveWorkoutState()
         pushWearSnapshot()
+        syncActiveWorkoutWidgetCache()
     }
 
     fun buildWorkoutShareText(wk: CompletedWorkout): String {
@@ -1642,14 +1774,195 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         store.exportHistoryCsv(_history.value, _settings.value.weightUnit)
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_settings.value)
-        store.saveSettings(updated)
+        var prev = _settings.value
+        val updated = store.updateSettingsAtomic { current ->
+            prev = current
+            transform(current)
+        }
         _settings.value = updated
         val ctx = getApplication<Application>()
-        if (updated.dailyMotivationEnabled) {
-            MotivationScheduler.schedule(ctx, updated.motivationHour, updated.motivationMinute)
+
+        if (
+            updated.dailyMotivationEnabled != prev.dailyMotivationEnabled ||
+            updated.motivationHour != prev.motivationHour ||
+            updated.motivationMinute != prev.motivationMinute
+        ) {
+            if (updated.dailyMotivationEnabled) {
+                runCatching { MotivationScheduler.schedule(ctx, updated.motivationHour, updated.motivationMinute) }
+            } else {
+                runCatching { MotivationScheduler.cancel(ctx) }
+            }
+        }
+
+        if (updated.biometricsAutoSyncEnabled != prev.biometricsAutoSyncEnabled) {
+            runCatching { BiometricsSyncScheduler.schedulePeriodic(ctx, updated.biometricsAutoSyncEnabled) }
+        }
+
+        val widgetRelevantChanged =
+            updated.waterGoalMl != prev.waterGoalMl ||
+                updated.dailyWaterMlByDate != prev.dailyWaterMlByDate ||
+                updated.dailyStepGoal != prev.dailyStepGoal ||
+                updated.useWearableActivityInTdee != prev.useWearableActivityInTdee ||
+                updated.customCalorieTarget != prev.customCalorieTarget ||
+                updated.fitnessGoal != prev.fitnessGoal ||
+                updated.weeklyWorkoutGoal != prev.weeklyWorkoutGoal ||
+                updated.weightUnit != prev.weightUnit
+        if (widgetRelevantChanged) {
+            runCatching { IronPulseWidgetUpdater.refreshAll(ctx) }
+        }
+    }
+
+    // ==================== CUSTOM DAILY REMINDERS & HABITS ====================
+
+    fun toggleDailyReminder(id: String) {
+        val updated = store.toggleReminderCompletionAtomic(id, todayDateKey())
+        _dailyReminders.value = updated
+        runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(getApplication()) }
+    }
+
+    fun addCustomReminder(
+        title: String,
+        emoji: String = "✅",
+        notifyEnabled: Boolean = false,
+        notifyHour: Int = 9,
+        notifyMinute: Int = 0,
+        presetKey: String? = null,
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return
+        val current = store.loadDailyReminders()
+        if (presetKey != null && current.any { it.presetKey == presetKey }) return
+        val nextSort = (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val reminder = CustomDailyReminder(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle,
+            emoji = emoji.trim().ifBlank { "✅" },
+            enabled = true,
+            notifyEnabled = notifyEnabled,
+            notifyHour = notifyHour.coerceIn(0, 23),
+            notifyMinute = notifyMinute.coerceIn(0, 59),
+            sortOrder = nextSort,
+            presetKey = presetKey,
+        )
+        val updated = current + reminder
+        store.saveDailyReminders(updated)
+        _dailyReminders.value = updated
+        val app = getApplication<Application>()
+        if (reminder.enabled && reminder.notifyEnabled) {
+            runCatching { CustomReminderScheduler.schedule(app, reminder) }
+        }
+        runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(app) }
+    }
+
+    fun updateCustomReminder(updated: CustomDailyReminder) {
+        val current = store.loadDailyReminders()
+        val normalized = updated.copy(
+            title = updated.title.trim().ifBlank { "Daily Habit" },
+            emoji = updated.emoji.trim().ifBlank { "✅" },
+            notifyHour = updated.notifyHour.coerceIn(0, 23),
+            notifyMinute = updated.notifyMinute.coerceIn(0, 59),
+        )
+        val next = current.map { if (it.id == normalized.id) normalized else it }
+        store.saveDailyReminders(next)
+        _dailyReminders.value = next
+        val app = getApplication<Application>()
+        if (normalized.enabled && normalized.notifyEnabled) {
+            runCatching { CustomReminderScheduler.schedule(app, normalized) }
         } else {
-            MotivationScheduler.cancel(ctx)
+            runCatching { CustomReminderScheduler.cancel(app, normalized.id) }
+        }
+        runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(app) }
+    }
+
+    fun deleteCustomReminder(id: String) {
+        val current = store.loadDailyReminders()
+        val next = current.filterNot { it.id == id }
+            .sortedBy { it.sortOrder }
+            .mapIndexed { idx, item -> item.copy(sortOrder = idx) }
+        store.saveDailyReminders(next)
+        _dailyReminders.value = next
+        val app = getApplication<Application>()
+        runCatching { CustomReminderScheduler.cancel(app, id) }
+        runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(app) }
+    }
+
+    fun moveCustomReminder(id: String, moveUp: Boolean) {
+        val sorted = store.loadDailyReminders().sortedBy { it.sortOrder }.toMutableList()
+        val idx = sorted.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val targetIdx = if (moveUp) idx - 1 else idx + 1
+        if (targetIdx !in sorted.indices) return
+        val item = sorted.removeAt(idx)
+        sorted.add(targetIdx, item)
+        val reindexed = sorted.mapIndexed { i, r -> r.copy(sortOrder = i) }
+        store.saveDailyReminders(reindexed)
+        _dailyReminders.value = reindexed
+        runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(getApplication()) }
+    }
+
+    // ==================== UNIFIED BIOMETRICS & HEALTH CONNECT ====================
+
+    fun refreshHealthConnectState() {
+        val app = getApplication<Application>()
+        _healthConnectAvailability.value = HealthConnectSyncManager.checkAvailability(app)
+        viewModelScope.launch(Dispatchers.IO) {
+            _healthConnectGranted.value = HealthConnectSyncManager.hasCorePermissions(app)
+        }
+    }
+
+    fun onHealthConnectPermissionsResult(granted: Set<String>) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val coreGranted = withContext(Dispatchers.IO) {
+                HealthConnectSyncManager.hasCorePermissions(app)
+            } || granted.any { it.endsWith(".READ_STEPS") || it.endsWith(".READ_HEART_RATE") }
+            _healthConnectGranted.value = coreGranted
+            if (coreGranted) {
+                updateSettings { it.copy(healthConnectEnabled = true) }
+                syncAllBiometricsNow(triggerWatchPull = true)
+            } else if (granted.isNotEmpty()) {
+                _biometricsSyncStatus.value = "Please allow at least Steps or Heart Rate in Health Connect."
+            } else {
+                _biometricsSyncStatus.value = "Health Connect permissions were not granted."
+            }
+        }
+    }
+
+    fun syncAllBiometricsNow(triggerWatchPull: Boolean = true) {
+        runBiometricsSync(triggerWatchPull = triggerWatchPull, silent = false)
+    }
+
+    private fun runBiometricsSync(triggerWatchPull: Boolean, silent: Boolean) {
+        if (biometricsSyncJob?.isActive == true) return
+        biometricsSyncJob = viewModelScope.launch {
+            _biometricsSyncing.value = true
+            if (!silent) {
+                _biometricsSyncStatus.value = "Syncing Watch, Health Connect & Fitbit Air..."
+            }
+            try {
+                val app = getApplication<Application>()
+                val result = BiometricsSyncCoordinator.syncAll(app, triggerWatchPull = triggerWatchPull)
+                lastAutoBiometricsSyncMs = System.currentTimeMillis()
+                result.snapshot?.let { _fitbitSnapshot.value = it }
+                _biometricHistory.value = store.loadBiometricHistory()
+                _measurements.value = store.loadMeasurements()
+                if (!silent || result.syncedSources.isNotEmpty()) {
+                    _biometricsSyncStatus.value = result.summaryMessage
+                    _fitbitStatus.value = result.summaryMessage
+                }
+                pushWearSnapshot()
+                runCatching { IronPulseWidgetUpdater.refreshAll(app) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (!silent) {
+                    val err = "Biometrics sync failed: ${t.message ?: "unexpected error"}"
+                    _biometricsSyncStatus.value = err
+                    _fitbitStatus.value = err
+                }
+            } finally {
+                _biometricsSyncing.value = false
+            }
         }
     }
 
@@ -1707,24 +2020,27 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun syncFitbitAirNow() {
-        viewModelScope.launch {
-            _fitbitStatus.value = "Syncing Fitbit Air via MCP..."
-            val res = store.syncFitbitAirViaMcp(_settings.value)
-            res.onSuccess { snap ->
-                _fitbitSnapshot.value = snap
-                updateSettings { it.copy(fitbitMcpEnabled = true, fitbitPairedDevice = snap.deviceName) }
-                val wt = snap.weightKg
-                if (wt != null && wt > 0.0) {
-                    val unitVal = if (_settings.value.weightUnit == "lb") wt * 2.20462 else wt
-                    logMeasurement(bodyWeight = (unitVal * 10.0).toInt() / 10.0, notes = "Synced from ${snap.deviceName} via MCP")
-                }
-                _fitbitStatus.value = "Synced ${snap.deviceName} (${snap.dateStr})" +
-                    (snap.readinessScore?.let { " • Readiness $it/100" } ?: "")
-                pushWearSnapshot()
-            }.onFailure { err ->
-                _fitbitStatus.value = "Fitbit MCP sync failed: ${err.message}"
-            }
+        val cur = _settings.value
+        if (!cur.fitbitMcpEnabled && (cur.fitbitMcpUrl.isNotBlank() || cur.authToken.isNotBlank())) {
+            updateSettings { it.copy(fitbitMcpEnabled = true) }
         }
+        syncAllBiometricsNow(triggerWatchPull = true)
+    }
+
+    private fun syncActiveWorkoutWidgetCache() {
+        val cur = _workout.value
+        if (cur.isActive) {
+            ActiveWorkoutWidgetCache.update(
+                ActiveWorkoutBadge(
+                    isActive = true,
+                    workoutName = cur.workoutName.ifBlank { "Workout" },
+                    completedSets = cur.completedSetsCount,
+                )
+            )
+        } else {
+            ActiveWorkoutWidgetCache.update(null)
+        }
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
     private fun startElapsedClock() {
@@ -1805,6 +2121,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS = 5 * 60_000L
         internal fun sanitizeProduct(product: ScannedFoodProduct): ScannedFoodProduct {
             val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(5.0, 5000.0)
             return product.copy(

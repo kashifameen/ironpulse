@@ -5,6 +5,7 @@ import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.BodyMeasurement
 import com.ironpulse.shared.CommunityProgram
 import com.ironpulse.shared.CompletedWorkout
+import com.ironpulse.shared.CustomDailyReminder
 import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.FitbitAirSnapshot
@@ -18,13 +19,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,6 +36,7 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class LocalStore(private val context: Context) {
     private val json = Json {
@@ -42,7 +46,18 @@ class LocalStore(private val context: Context) {
         encodeDefaults = true
     }
 
-    private val ioLock = Any()
+    companion object {
+        /** Process-wide lock so ViewModel, widgets, receivers and services never race on the same JSON files. */
+        private val ioLock = Any()
+
+        private const val DAILY_REMINDERS_FILE = "daily_reminders.json"
+        private const val BIOMETRIC_HISTORY_FILE = "biometric_history.json"
+        private const val FITBIT_LATEST_FILE = "fitbit_air_latest.json"
+        private const val MAX_BIOMETRIC_HISTORY_DAYS = 30
+        private const val MAX_WATER_ML_PER_DAY = 10_000
+        private const val MAX_WATER_DATE_KEYS = 30
+        private const val MAX_COMPLETED_DATES = 30
+    }
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -263,7 +278,7 @@ class LocalStore(private val context: Context) {
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("Server error ${resp.code}: $body")
                 val obj = json.parseToJsonElement(body).jsonObject
-                obj["access_token"]?.jsonPrimitive?.content ?: error("Missing access_token")
+                obj["access_token"].str() ?: error("Missing access_token")
             }
         }
     }
@@ -346,13 +361,214 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    // ==================== ATOMIC READ-MODIFY-WRITE HELPERS (widgets, services, ViewModel) ====================
+
+    /** Reads settings, applies [transform] and writes them back while holding the process-wide lock. */
+    fun updateSettingsAtomic(transform: (AppSettings) -> AppSettings): AppSettings =
+        synchronized(ioLock) {
+            val updated = transform(loadSettings())
+            saveSettings(updated)
+            updated
+        }
+
+    /**
+     * Adds [deltaMl] (may be negative) to [dateKey]'s water total, clamped to 0..10000 ml,
+     * pruning to the newest 30 date keys. Returns the updated settings and the day's new ml.
+     */
+    fun addWaterMlAtomic(
+        deltaMl: Int,
+        dateKey: String = LocalDate.now().toString(),
+    ): Pair<AppSettings, Int> = synchronized(ioLock) {
+        val current = loadSettings()
+        val newMl = ((current.dailyWaterMlByDate[dateKey] ?: 0) + deltaMl)
+            .coerceIn(0, MAX_WATER_ML_PER_DAY)
+        val merged = current.dailyWaterMlByDate + (dateKey to newMl)
+        val pruned = merged.entries
+            .sortedByDescending { it.key }
+            .take(MAX_WATER_DATE_KEYS)
+            .associate { it.key to it.value }
+        val updated = current.copy(dailyWaterMlByDate = pruned)
+        saveSettings(updated)
+        updated to newMl
+    }
+
+    // ==================== CUSTOM DAILY REMINDERS / HABITS ====================
+
+    private fun starterReminders(): List<CustomDailyReminder> = listOf(
+        CustomDailyReminder(id = "preset_water", title = "Water Goal", emoji = "💧", sortOrder = 0, presetKey = "water"),
+        CustomDailyReminder(id = "preset_creatine", title = "Creatine 5g", emoji = "⚡", sortOrder = 1, presetKey = "creatine"),
+        CustomDailyReminder(id = "preset_protein_shake", title = "Protein Shake", emoji = "🥤", sortOrder = 2, presetKey = "protein_shake"),
+        CustomDailyReminder(id = "preset_post_workout_meal", title = "Post-Workout Meal", emoji = "🍗", sortOrder = 3, presetKey = "post_workout_meal"),
+        CustomDailyReminder(id = "preset_steps", title = "10,000 Steps", emoji = "👟", sortOrder = 4, presetKey = "steps"),
+    )
+
+    private fun decodeReminders(raw: String): List<CustomDailyReminder> =
+        runCatching { json.decodeFromString<List<CustomDailyReminder>>(raw) }
+            .getOrDefault(emptyList())
+
+    /**
+     * Loads habits from `daily_reminders.json`. The 5 starter habits are seeded ONLY when the
+     * file does not exist yet, so deliberately deleting every habit never re-seeds them.
+     */
+    fun loadDailyReminders(): List<CustomDailyReminder> = synchronized(ioLock) {
+        val f = file(DAILY_REMINDERS_FILE)
+        if (!f.exists()) {
+            val seeded = starterReminders()
+            atomicSave(DAILY_REMINDERS_FILE, seeded)
+            return@synchronized seeded
+        }
+        val raw = readTextSafe(DAILY_REMINDERS_FILE) ?: return@synchronized emptyList()
+        decodeReminders(raw)
+    }
+
+    fun saveDailyReminders(reminders: List<CustomDailyReminder>) {
+        atomicSave(DAILY_REMINDERS_FILE, reminders)
+    }
+
+    private fun trimCompletedDates(dates: List<String>): List<String> =
+        dates.distinct().sortedDescending().take(MAX_COMPLETED_DATES).sorted()
+
+    /** Toggles [reminderId]'s completion for [dateKey] and persists. Returns the updated list. */
+    fun toggleReminderCompletionAtomic(
+        reminderId: String,
+        dateKey: String = LocalDate.now().toString(),
+    ): List<CustomDailyReminder> = synchronized(ioLock) {
+        val current = loadDailyReminders()
+        val updated = current.map { r ->
+            if (r.id != reminderId) r else {
+                val dates = if (r.isCompletedOn(dateKey)) r.completedDates - dateKey else r.completedDates + dateKey
+                r.copy(completedDates = trimCompletedDates(dates))
+            }
+        }
+        if (updated != current) saveDailyReminders(updated)
+        updated
+    }
+
+    /** Marks [reminderId] done for [dateKey] (idempotent, never un-completes). */
+    fun markReminderDoneAtomic(
+        reminderId: String,
+        dateKey: String = LocalDate.now().toString(),
+    ): List<CustomDailyReminder> = synchronized(ioLock) {
+        val current = loadDailyReminders()
+        val updated = current.map { r ->
+            if (r.id != reminderId || r.isCompletedOn(dateKey)) r
+            else r.copy(completedDates = trimCompletedDates(r.completedDates + dateKey))
+        }
+        if (updated != current) saveDailyReminders(updated)
+        updated
+    }
+
+    // ==================== BIOMETRICS (latest snapshot + 30-day history) ====================
+
     fun loadFitbitSnapshot(): FitbitAirSnapshot? {
-        val raw = readTextSafe("fitbit_air_latest.json") ?: return null
+        val raw = readTextSafe(FITBIT_LATEST_FILE) ?: return null
         return runCatching { json.decodeFromString<FitbitAirSnapshot>(raw) }.getOrNull()
     }
 
     fun saveFitbitSnapshot(snapshot: FitbitAirSnapshot) {
-        atomicSave("fitbit_air_latest.json", snapshot)
+        atomicSave(FITBIT_LATEST_FILE, snapshot)
+    }
+
+    /** Daily biometric snapshots, newest first. */
+    fun loadBiometricHistory(): List<FitbitAirSnapshot> {
+        val raw = readTextSafe(BIOMETRIC_HISTORY_FILE) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<FitbitAirSnapshot>>(raw) }
+            .getOrDefault(emptyList())
+            .sortedByDescending { it.dateStr }
+    }
+
+    /** Persists at most the newest 30 days (one entry per [FitbitAirSnapshot.dateStr]). */
+    fun saveBiometricHistory(history: List<FitbitAirSnapshot>) {
+        val capped = history
+            .sortedByDescending { it.dateStr }
+            .distinctBy { it.dateStr }
+            .take(MAX_BIOMETRIC_HISTORY_DAYS)
+        atomicSave(BIOMETRIC_HISTORY_FILE, capped)
+    }
+
+    /**
+     * Merges [snapshot] with the stored snapshot for the same date via [BiometricsMergeEngine],
+     * then writes both `fitbit_air_latest.json` and the upserted 30-day `biometric_history.json`.
+     * Returns the merged snapshot and the full newest-first history.
+     */
+    fun saveBiometricSnapshotAtomic(
+        snapshot: FitbitAirSnapshot,
+    ): Pair<FitbitAirSnapshot, List<FitbitAirSnapshot>> = synchronized(ioLock) {
+        val normalized = if (snapshot.dateStr.isBlank()) {
+            snapshot.copy(dateStr = LocalDate.now().toString())
+        } else snapshot
+
+        val history = loadBiometricHistory()
+        val latest = loadFitbitSnapshot()
+        val existing = history.firstOrNull { it.dateStr == normalized.dateStr }
+            ?: latest?.takeIf { it.dateStr == normalized.dateStr }
+
+        val merged = BiometricsMergeEngine.merge(existing, normalized)
+        val newHistory = (history.filterNot { it.dateStr == merged.dateStr } + merged)
+            .sortedByDescending { it.dateStr }
+            .take(MAX_BIOMETRIC_HISTORY_DAYS)
+
+        // Never let a back-filled older day replace a newer "latest" snapshot.
+        if (latest == null || latest.dateStr <= merged.dateStr) saveFitbitSnapshot(merged)
+        saveBiometricHistory(newHistory)
+        merged to newHistory
+    }
+
+    // ==================== FITBIT AIR MCP ====================
+
+    private fun JsonElement?.str(): String? =
+        (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+    private fun JsonElement?.intVal(): Int? =
+        (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.let { p ->
+            p.intOrNull ?: p.doubleOrNull?.takeIf { it.isFinite() }?.roundToInt()
+        }
+
+    private fun JsonElement?.dblVal(): Double? =
+        (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull?.takeIf { it.isFinite() }
+
+    private fun JsonObject.pick(vararg keys: String): JsonElement? {
+        for (k in keys) {
+            val v = this[k]
+            if (v != null && v !is JsonNull) return v
+        }
+        return null
+    }
+
+    /** Descends into common wrapper keys (`data`, `summary`, ...) until a steps/sleep payload is found. */
+    private fun unwrapMcpPayload(obj: JsonObject): JsonObject {
+        var current = obj
+        repeat(3) {
+            val hasMetrics = current.pick("steps", "step_count", "sleep_hours", "resting_heart_rate", "calories_burned") != null
+            if (hasMetrics) return current
+            val nested = listOf("data", "summary", "daily_summary", "result", "structuredContent")
+                .firstNotNullOfOrNull { key -> current[key] as? JsonObject }
+                ?: return current
+            current = nested
+        }
+        return current
+    }
+
+    private fun snapshotFromMcpJson(rawObj: JsonObject, defaultDevice: String): FitbitAirSnapshot {
+        val obj = unwrapMcpPayload(rawObj)
+        val now = System.currentTimeMillis()
+        return FitbitAirSnapshot(
+            dateStr = obj.pick("date_str", "date", "dateStr").str() ?: LocalDate.now().toString(),
+            deviceName = obj.pick("device_name", "deviceName", "device").str() ?: defaultDevice,
+            steps = obj.pick("steps", "step_count").intVal(),
+            activeZoneMinutes = obj.pick("active_zone_minutes", "activeZoneMinutes").intVal(),
+            caloriesBurned = obj.pick("calories_burned", "caloriesBurned", "calories").intVal(),
+            restingHeartRate = obj.pick("resting_heart_rate", "restingHeartRate", "resting_hr").intVal(),
+            hrvMs = obj.pick("hrv_ms", "hrvMs", "hrv").dblVal(),
+            sleepHours = obj.pick("sleep_hours", "sleepHours").dblVal(),
+            sleepScore = obj.pick("sleep_score", "sleepScore").intVal(),
+            spo2Pct = obj.pick("spo2_pct", "spo2Pct", "spo2").dblVal(),
+            weightKg = obj.pick("weight_kg", "weightKg", "weight").dblVal(),
+            readinessScore = obj.pick("readiness_score", "readinessScore").intVal(),
+            sourceLabel = obj.pick("source_label", "sourceLabel").str() ?: "Fitbit Air (MCP)",
+            syncedAtEpochMs = now,
+            mcpSyncedAtEpochMs = now,
+        )
     }
 
     /**
@@ -384,42 +600,108 @@ class LocalStore(private val context: Context) {
                         val body = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) error("Backend HTTP ${resp.code}: $body")
                         val obj = json.parseToJsonElement(body).jsonObject
-                        val ok = obj["connected"]?.jsonPrimitive?.booleanOrNull == true
-                        if (!ok) error(obj["error"]?.jsonPrimitive?.content ?: "Could not reach MCP server")
-                        val device = obj["paired_device"]?.jsonPrimitive?.content ?: "Fitbit Air"
-                        val count = obj["tools_count"]?.jsonPrimitive?.intOrNull ?: 0
-                        val serverName = obj["server_name"]?.jsonPrimitive?.content ?: "MCP"
+                        val ok = (obj["connected"] as? JsonPrimitive)?.booleanOrNull == true
+                        if (!ok) error(obj["error"].str() ?: "Could not reach MCP server")
+                        val device = obj["paired_device"].str() ?: "Fitbit Air"
+                        val count = obj["tools_count"].intVal() ?: 0
+                        val serverName = obj["server_name"].str() ?: "MCP"
                         return@runCatching device to "Connected to $serverName ($count tools) • Device: $device"
                     }
                 } else {
                     // Direct Streamable HTTP MCP JSON-RPC 2.0 handshake from Android
-                    val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"IronPulse-Android","version":"2.1.0"}}}"""
-                    val req = Request.Builder()
-                        .url(mcpUrl)
-                        .header("Accept", "application/json, text/event-stream")
-                        .apply {
-                            if (settings.fitbitMcpToken.isNotBlank()) {
-                                header("Authorization", "Bearer ${settings.fitbitMcpToken}")
-                            }
-                        }
-                        .post(initBody.toRequestBody("application/json".toMediaType()))
-                        .build()
-                    http.newCall(req).execute().use { resp ->
-                        val body = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) error("Direct MCP HTTP ${resp.code}: $body")
-                        return@runCatching "Fitbit Air" to "Connected directly to MCP endpoint!"
-                    }
+                    mcpInitialize(settings)
+                    return@runCatching "Fitbit Air" to "Connected directly to MCP endpoint!"
                 }
             }
         }
 
-    suspend fun syncFitbitAirViaMcp(settings: AppSettings): Result<FitbitAirSnapshot> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                if (settings.authToken.isBlank()) {
-                    error("Sign in to your IronPulse VPS/Proxmox server in Settings to sync Fitbit Air via MCP.")
+    private fun mcpRequestBuilder(settings: AppSettings, sessionId: String?): Request.Builder =
+        Request.Builder()
+            .url(settings.fitbitMcpUrl.trim())
+            .header("Accept", "application/json, text/event-stream")
+            .apply {
+                if (settings.fitbitMcpToken.isNotBlank()) {
+                    header("Authorization", "Bearer ${settings.fitbitMcpToken}")
                 }
-                // Ensure backend has latest MCP URL saved
+                if (!sessionId.isNullOrBlank()) header("Mcp-Session-Id", sessionId)
+            }
+
+    /** Performs the MCP `initialize` handshake. Returns the optional `Mcp-Session-Id`. */
+    private fun mcpInitialize(settings: AppSettings): String? {
+        val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"IronPulse-Android","version":"2.1.0"}}}"""
+        val req = mcpRequestBuilder(settings, null)
+            .post(initBody.toRequestBody("application/json".toMediaType()))
+            .build()
+        val sessionId = http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Direct MCP HTTP ${resp.code}: $body")
+            resp.header("Mcp-Session-Id") ?: resp.header("mcp-session-id")
+        }
+        // Spec-required follow-up notification; best effort (stateless servers may 202/404/ignore it).
+        runCatching {
+            val note = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
+            val noteReq = mcpRequestBuilder(settings, sessionId)
+                .post(note.toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(noteReq).execute().close()
+        }
+        return sessionId
+    }
+
+    /** Extracts the JSON-RPC response object from a plain JSON body or an SSE `data:` stream. */
+    private fun parseMcpResponseBody(body: String): JsonObject? {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("{")) {
+            return runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+        }
+        val candidates = trimmed.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("data:") }
+            .map { it.removePrefix("data:").trim() }
+            .filter { it.startsWith("{") }
+            .mapNotNull { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            .toList()
+        return candidates.lastOrNull { it["result"] != null || it["error"] != null } ?: candidates.lastOrNull()
+    }
+
+    /** Pulls the daily-summary payload out of a `tools/call` JSON-RPC response. */
+    private fun extractToolPayload(rpc: JsonObject): JsonObject {
+        (rpc["error"] as? JsonObject)?.let { err ->
+            error("MCP error: ${err["message"].str() ?: err.toString()}")
+        }
+        val result = rpc["result"] as? JsonObject ?: rpc
+        (result["isError"] as? JsonPrimitive)?.booleanOrNull?.let { if (it) error("MCP tool returned an error") }
+        (result["structuredContent"] as? JsonObject)?.let { return it }
+        val content = result["content"] as? JsonArray
+        if (content != null) {
+            for (item in content) {
+                val text = (item as? JsonObject)?.get("text").str() ?: continue
+                val parsed = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+        return result
+    }
+
+    private fun fetchViaDirectMcp(settings: AppSettings): FitbitAirSnapshot {
+        val sessionId = mcpInitialize(settings)
+        val callBody = """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"google_health_daily_summary","arguments":{"date":"${LocalDate.now()}"}}}"""
+        val req = mcpRequestBuilder(settings, sessionId)
+            .post(callBody.toRequestBody("application/json".toMediaType()))
+            .build()
+        return http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Direct MCP HTTP ${resp.code}: $body")
+            val rpc = parseMcpResponseBody(body) ?: error("Empty or unparseable MCP response")
+            snapshotFromMcpJson(extractToolPayload(rpc), settings.fitbitPairedDevice.ifBlank { "Fitbit Air" })
+        }
+    }
+
+    private fun fetchViaBackend(settings: AppSettings): FitbitAirSnapshot {
+        // Ensure backend has latest MCP URL saved (best effort)
+        if (settings.fitbitMcpUrl.isNotBlank()) {
+            runCatching {
                 val cfgJson = """{"mcp_server_url":${json.encodeToString(settings.fitbitMcpUrl.trim())},"mcp_auth_token":${json.encodeToString(settings.fitbitMcpToken)},"enabled":true}"""
                 val saveReq = Request.Builder()
                     .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp")
@@ -427,35 +709,57 @@ class LocalStore(private val context: Context) {
                     .put(cfgJson.toRequestBody("application/json".toMediaType()))
                     .build()
                 http.newCall(saveReq).execute().close()
+            }
+        }
+        val syncReq = Request.Builder()
+            .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp/sync")
+            .header("Authorization", "Bearer ${settings.authToken}")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        return http.newCall(syncReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Sync error ${resp.code}: $body")
+            val obj = json.parseToJsonElement(body) as? JsonObject ?: error("Unexpected backend sync response")
+            snapshotFromMcpJson(obj, "Fitbit Air")
+        }
+    }
 
-                val syncReq = Request.Builder()
-                    .url("${settings.serverUrl.trimEnd('/')}/api/v1/integrations/fitbit-mcp/sync")
-                    .header("Authorization", "Bearer ${settings.authToken}")
-                    .post("{}".toRequestBody("application/json".toMediaType()))
-                    .build()
-                http.newCall(syncReq).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error("Sync error ${resp.code}: $body")
-                    val obj = json.parseToJsonElement(body).jsonObject
-                    val snap = FitbitAirSnapshot(
-                        dateStr = obj["date_str"]?.jsonPrimitive?.content ?: LocalDate.now().toString(),
-                        deviceName = obj["device_name"]?.jsonPrimitive?.content ?: "Fitbit Air",
-                        steps = obj["steps"]?.jsonPrimitive?.intOrNull,
-                        activeZoneMinutes = obj["active_zone_minutes"]?.jsonPrimitive?.intOrNull,
-                        caloriesBurned = obj["calories_burned"]?.jsonPrimitive?.intOrNull,
-                        restingHeartRate = obj["resting_heart_rate"]?.jsonPrimitive?.intOrNull,
-                        hrvMs = obj["hrv_ms"]?.jsonPrimitive?.doubleOrNull,
-                        sleepHours = obj["sleep_hours"]?.jsonPrimitive?.doubleOrNull,
-                        sleepScore = obj["sleep_score"]?.jsonPrimitive?.intOrNull,
-                        spo2Pct = obj["spo2_pct"]?.jsonPrimitive?.doubleOrNull,
-                        weightKg = obj["weight_kg"]?.jsonPrimitive?.doubleOrNull,
-                        readinessScore = obj["readiness_score"]?.jsonPrimitive?.intOrNull,
-                        sourceLabel = obj["source_label"]?.jsonPrimitive?.content ?: "Fitbit Air (MCP)",
-                        syncedAtEpochMs = System.currentTimeMillis(),
-                    )
-                    saveFitbitSnapshot(snap)
-                    snap
+    /**
+     * Fetches today's Fitbit Air data WITHOUT persisting it. Prefers the IronPulse backend when
+     * signed in and falls back to a direct MCP JSON-RPC call when the backend fails.
+     */
+    suspend fun fetchFitbitAirSnapshot(settings: AppSettings): Result<FitbitAirSnapshot> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val hasBackend = settings.authToken.isNotBlank() && settings.serverUrl.isNotBlank()
+                val hasDirect = settings.fitbitMcpUrl.isNotBlank()
+                if (!hasBackend && !hasDirect) {
+                    error("Set your Fitbit Air MCP URL (or sign in to your IronPulse server) in Settings to sync Fitbit Air.")
                 }
+
+                var backendFailure: Throwable? = null
+                if (hasBackend) {
+                    val backend = runCatching { fetchViaBackend(settings) }
+                    if (backend.isSuccess) return@runCatching backend.getOrThrow()
+                    backendFailure = backend.exceptionOrNull()
+                    if (!hasDirect) throw backendFailure ?: IllegalStateException("Backend sync failed")
+                }
+
+                val direct = runCatching { fetchViaDirectMcp(settings) }
+                if (direct.isSuccess) return@runCatching direct.getOrThrow()
+                val directError = direct.exceptionOrNull()
+                val detail = backendFailure?.let { "Backend: ${it.message}; direct MCP: ${directError?.message}" }
+                    ?: (directError?.message ?: "Direct MCP sync failed")
+                throw IllegalStateException(detail, directError)
+            }
+        }
+
+    /** Fetches Fitbit Air data (backend, falling back to direct MCP) and persists the merged result. */
+    suspend fun syncFitbitAirViaMcp(settings: AppSettings): Result<FitbitAirSnapshot> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val fetched = fetchFitbitAirSnapshot(settings).getOrThrow()
+                saveBiometricSnapshotAtomic(fetched).first
             }
         }
 }

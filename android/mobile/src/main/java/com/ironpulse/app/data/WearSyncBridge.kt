@@ -1,10 +1,18 @@
 package com.ironpulse.app.data
 
 import android.content.Context
+import android.net.Uri
+import com.google.android.gms.wearable.DataClient
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
+import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
+import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearCompleteSetCommand
 import com.ironpulse.shared.WearProtocol
 import com.ironpulse.shared.WearWorkoutSnapshot
@@ -12,8 +20,30 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+/** Shared decoding of Wear OS biometrics packets (used by the in-app bridge and the background listener service). */
+object WatchTelemetryCodec {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
+
+    /** Decodes a JSON [WatchBiometricsSnapshot] payload; returns null if malformed. */
+    fun decode(text: String): WatchBiometricsSnapshot? =
+        runCatching { json.decodeFromString<WatchBiometricsSnapshot>(text) }.getOrNull()
+
+    /** Decodes a [DataItem] written by the watch at [WearProtocol.PATH_WATCH_TELEMETRY]. */
+    fun decodeDataItem(item: DataItem): WatchBiometricsSnapshot? = runCatching {
+        val payload = DataMapItem.fromDataItem(item).dataMap.getString(WearProtocol.KEY_PAYLOAD)
+        payload?.let { decode(it) }
+    }.getOrNull()
+
+    /** Heart-rate-only message (`MSG_HEART_RATE`) as a minimal snapshot. */
+    fun fromHeartRateText(text: String): WatchBiometricsSnapshot? {
+        val bpm = text.trim().toIntOrNull()?.takeIf { it in 25..240 } ?: return null
+        return WatchBiometricsSnapshot(heartRateBpm = bpm, syncedAtEpochMs = System.currentTimeMillis())
+    }
+}
 
 class WearSyncBridge(
     private val context: Context,
@@ -24,13 +54,20 @@ class WearSyncBridge(
     private val onNextExerciseFromWatch: () -> Unit,
     private val onFinishWorkoutFromWatch: () -> Unit,
     private val onHeartRateFromWatch: (Int) -> Unit,
-) : MessageClient.OnMessageReceivedListener {
+    private val onWatchTelemetry: (WatchBiometricsSnapshot) -> Unit = {},
+) : MessageClient.OnMessageReceivedListener, DataClient.OnDataChangedListener {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    @Volatile
+    private var lastHeartRateTelemetryMs = 0L
 
     fun startListening() {
         runCatching {
             Wearable.getMessageClient(context).addListener(this)
+        }
+        runCatching {
+            Wearable.getDataClient(context).addListener(this)
         }
     }
 
@@ -38,22 +75,71 @@ class WearSyncBridge(
         runCatching {
             Wearable.getMessageClient(context).removeListener(this)
         }
+        runCatching {
+            Wearable.getDataClient(context).removeListener(this)
+        }
     }
 
-    fun pushSnapshot(snapshot: WearWorkoutSnapshot) {
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val req = PutDataMapRequest.create(WearProtocol.PATH_WORKOUT_SNAPSHOT).apply {
-                    dataMap.putString(WearProtocol.KEY_PAYLOAD, json.encodeToString(snapshot))
-                    dataMap.putLong("ts", System.currentTimeMillis())
-                }.asPutDataRequest().setUrgent()
-                Wearable.getDataClient(context).putDataItem(req).await()
+    /** Asks every connected watch to push fresh biometrics now. True if at least one node accepted. */
+    suspend fun requestWatchTelemetry(): Boolean = withTimeoutOrNull(2_500L) {
+        runCatching {
+            val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+            var sent = false
+            for (node in nodes) {
+                val ok = runCatching {
+                    Wearable.getMessageClient(context)
+                        .sendMessage(node.id, WearProtocol.MSG_REQUEST_TELEMETRY, ByteArray(0))
+                        .await()
+                }.isSuccess
+                if (ok) sent = true
+            }
+            sent
+        }.getOrDefault(false)
+    } ?: false
+
+    /** Reads the newest biometrics DataItem the watch has written (works even if the phone app was closed). */
+    suspend fun readLatestWatchTelemetry(): WatchBiometricsSnapshot? = withTimeoutOrNull(2_500L) {
+        runCatching {
+            val uri = Uri.Builder()
+                .scheme(PutDataRequest.WEAR_URI_SCHEME)
+                .path(WearProtocol.PATH_WATCH_TELEMETRY)
+                .build()
+            val buffer = Wearable.getDataClient(context).getDataItems(uri).await()
+            try {
+                buffer.mapNotNull { WatchTelemetryCodec.decodeDataItem(it) }
+                    .maxByOrNull { it.syncedAtEpochMs }
+            } finally {
+                buffer.release()
+            }
+        }.getOrNull()
+    }
+
+    override fun onDataChanged(events: DataEventBuffer) {
+        for (event in events) {
+            if (event.type != DataEvent.TYPE_CHANGED) continue
+            if (event.dataItem.uri.path != WearProtocol.PATH_WATCH_TELEMETRY) continue
+            WatchTelemetryCodec.decodeDataItem(event.dataItem)?.let { snapshot ->
+                runCatching { onWatchTelemetry(snapshot) }
             }
         }
     }
 
-    suspend fun checkConnectedWatchName(): String? {
-        return runCatching {
+    fun pushSnapshot(snapshot: WearWorkoutSnapshot) {
+        scope.launch(Dispatchers.IO) {
+            withTimeoutOrNull(3_000L) {
+                runCatching {
+                    val req = PutDataMapRequest.create(WearProtocol.PATH_WORKOUT_SNAPSHOT).apply {
+                        dataMap.putString(WearProtocol.KEY_PAYLOAD, json.encodeToString(snapshot))
+                        dataMap.putLong("ts", System.currentTimeMillis())
+                    }.asPutDataRequest().setUrgent()
+                    Wearable.getDataClient(context).putDataItem(req).await()
+                }
+            }
+        }
+    }
+
+    suspend fun checkConnectedWatchName(): String? = withTimeoutOrNull(2_500L) {
+        runCatching {
             val nodes = Wearable.getNodeClient(context).connectedNodes.await()
             nodes.firstOrNull()?.displayName
         }.getOrNull()
@@ -76,6 +162,19 @@ class WearSyncBridge(
             WearProtocol.MSG_FINISH_WORKOUT -> onFinishWorkoutFromWatch()
             WearProtocol.MSG_HEART_RATE -> {
                 text.toIntOrNull()?.let { onHeartRateFromWatch(it) }
+                // Throttled so 1 Hz workout heart-rate pings don't hammer disk persistence.
+                val now = System.currentTimeMillis()
+                if (now - lastHeartRateTelemetryMs >= 15_000L) {
+                    WatchTelemetryCodec.fromHeartRateText(text)?.let { snapshot ->
+                        lastHeartRateTelemetryMs = now
+                        runCatching { onWatchTelemetry(snapshot) }
+                    }
+                }
+            }
+            WearProtocol.MSG_WATCH_TELEMETRY -> {
+                WatchTelemetryCodec.decode(text)?.let { snapshot ->
+                    runCatching { onWatchTelemetry(snapshot) }
+                }
             }
         }
     }
