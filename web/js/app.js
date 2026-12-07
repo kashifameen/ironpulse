@@ -328,6 +328,152 @@
     return exercisesCache;
   }
 
+  const BODY_PART_GROUPS = ['All', 'Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core'];
+  const EQUIP_TYPE_GROUPS = ['All', 'Free Weights', 'Machines', 'Cables', 'Bodyweight', 'Bands & Other'];
+
+  const MUSCLE_TO_BODY_PART = {
+    chest: 'Chest',
+    lats: 'Back',
+    'middle back': 'Back',
+    'lower back': 'Back',
+    traps: 'Back',
+    shoulders: 'Shoulders',
+    neck: 'Shoulders',
+    biceps: 'Arms',
+    triceps: 'Arms',
+    forearms: 'Arms',
+    quadriceps: 'Legs',
+    hamstrings: 'Legs',
+    glutes: 'Legs',
+    calves: 'Legs',
+    adductors: 'Legs',
+    abductors: 'Legs',
+    abdominals: 'Core',
+  };
+
+  function getExerciseBodyPart(ex) {
+    const muscles = ex && Array.isArray(ex.primary_muscles) ? ex.primary_muscles : [];
+    for (const m of muscles) {
+      const mapped = MUSCLE_TO_BODY_PART[String(m || '').toLowerCase().trim()];
+      if (mapped) return mapped;
+    }
+    const fallback = String((ex && ex.muscle) || '').toLowerCase().trim();
+    if (MUSCLE_TO_BODY_PART[fallback]) return MUSCLE_TO_BODY_PART[fallback];
+    return 'Other';
+  }
+
+  function getExerciseEquipGroup(ex) {
+    const eq = String((ex && ex.equipment) || '').toLowerCase().trim();
+    if (eq === 'barbell' || eq === 'dumbbell' || eq === 'kettlebells' || eq === 'e-z curl bar') return 'Free Weights';
+    if (eq === 'machine') return 'Machines';
+    if (eq === 'cable') return 'Cables';
+    if (!eq || eq === 'body only' || eq === 'none' || eq === 'bodyweight') return 'Bodyweight';
+    return 'Bands & Other';
+  }
+
+  function formatEquipmentName(ex) {
+    const raw = String((ex && ex.equipment) || '').trim();
+    if (!raw || raw.toLowerCase() === 'none' || raw.toLowerCase() === 'body only') return 'Bodyweight';
+    return raw.replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  function filterAndGroupExercises(list, opts = {}) {
+    const q = String(opts.query || '').trim().toLowerCase();
+    const bodyPart = opts.bodyPart || 'All';
+    const equipType = opts.equipType || 'All';
+    const maxItems = opts.maxItems || 80;
+
+    const matched = list.filter((ex) => {
+      const bp = getExerciseBodyPart(ex);
+      const eqGrp = getExerciseEquipGroup(ex);
+      if (bodyPart !== 'All' && bp !== bodyPart) return false;
+      if (equipType !== 'All' && eqGrp !== equipType) return false;
+      if (!q) return true;
+      return (
+        (ex.name || '').toLowerCase().includes(q) ||
+        bp.toLowerCase().includes(q) ||
+        eqGrp.toLowerCase().includes(q) ||
+        (ex.equipment || '').toLowerCase().includes(q) ||
+        (ex.primary_muscles || []).some((m) => m.toLowerCase().includes(q)) ||
+        (ex.secondary_muscles || []).some((m) => m.toLowerCase().includes(q))
+      );
+    });
+
+    const totalMatched = matched.length;
+    const sliced = matched.slice(0, maxItems);
+
+    const groupMap = new Map();
+    const flatItems = [];
+    sliced.forEach((ex) => {
+      const bp = getExerciseBodyPart(ex);
+      const eqGrp = getExerciseEquipGroup(ex);
+      let groupTitle;
+      if (bodyPart === 'All' && equipType === 'All') {
+        groupTitle = `${bp} • ${eqGrp}`;
+      } else if (bodyPart !== 'All' && equipType === 'All') {
+        groupTitle = eqGrp;
+      } else if (bodyPart === 'All' && equipType !== 'All') {
+        groupTitle = bp;
+      } else {
+        groupTitle = `${bp} • ${eqGrp}`;
+      }
+      if (!groupMap.has(groupTitle)) groupMap.set(groupTitle, []);
+      const idx = flatItems.length;
+      flatItems.push(ex);
+      groupMap.get(groupTitle).push({ ex, idx });
+    });
+
+    const bpOrder = BODY_PART_GROUPS.slice(1);
+    const eqOrder = EQUIP_TYPE_GROUPS.slice(1);
+    const groups = Array.from(groupMap.entries()).sort((a, b) => {
+      const [aBp, aEq] = a[0].split(' • ');
+      const [bBp, bEq] = b[0].split(' • ');
+      const aBpIdx = bpOrder.indexOf(aBp);
+      const bBpIdx = bpOrder.indexOf(bBp);
+      if (aBpIdx !== -1 && bBpIdx !== -1 && aBpIdx !== bBpIdx) return aBpIdx - bBpIdx;
+      const aEqIdx = eqOrder.indexOf(aEq || aBp);
+      const bEqIdx = eqOrder.indexOf(bEq || bBp);
+      if (aEqIdx !== -1 && bEqIdx !== -1 && aEqIdx !== bEqIdx) return aEqIdx - bEqIdx;
+      return a[0].localeCompare(b[0]);
+    });
+
+    return { groups, flatItems, totalMatched };
+  }
+
+  function renderGroupedExerciseHtml(result, opts = {}) {
+    const { groups, totalMatched, flatItems } = result;
+    const actionLabel = opts.actionLabel || '';
+    const actionClass = opts.actionClass || 'badge-emerald';
+    const dataAttr = opts.dataAttr || '';
+
+    if (!groups.length) return '';
+
+    let html = groups.map(([title, items]) => `
+      <div class="ex-group-header">
+        <span>${esc(title)}</span>
+        <span class="ex-group-count">${items.length}</span>
+      </div>
+      ${items.map(({ ex, idx }) => `
+        <div class="list-item" ${dataAttr ? `${dataAttr}="${idx}" style="cursor:pointer"` : ''}>
+          <div>
+            <strong>${esc(ex.name)}</strong>
+            <div class="card-sub">${esc((ex.primary_muscles || []).join(', '))} • ${esc(formatEquipmentName(ex))}</div>
+          </div>
+          ${actionLabel ? `<span class="badge ${actionClass}">${actionLabel}</span>` : `<span class="badge badge-cyan">${esc(getExerciseEquipGroup(ex))}</span>`}
+        </div>
+      `).join('')}
+    `).join('');
+
+    if (totalMatched > flatItems.length) {
+      html += `<p class="card-sub" style="text-align:center;padding:6px 0">Showing ${flatItems.length} of ${totalMatched} matching exercises — pick a body part, equipment type, or search to narrow down.</p>`;
+    }
+    return html;
+  }
+
+  let libBodyPartFilter = 'All';
+  let libEquipFilter = 'All';
+  let libSearchQuery = '';
+
   async function ensureProgramsLoaded() {
     if (programsCache.length) return programsCache;
     try {
@@ -1238,57 +1384,79 @@
     await ensureExercisesLoaded();
     let query = '';
     let alsoUpdatePlan = context === 'plan';
+    const initialBp = getExerciseBodyPart(currentExercise);
+    let bodyPart = BODY_PART_GROUPS.includes(initialBp) ? initialBp : 'All';
+    let equipType = 'All';
 
-    function renderSwap() {
-      const targetMuscle = (currentExercise.muscle || '').toLowerCase();
-      const filtered = exercisesCache
-        .filter((ex) => {
-          if (query) return ex.name.toLowerCase().includes(query.toLowerCase()) || (ex.primary_muscles || []).join(' ').toLowerCase().includes(query.toLowerCase());
-          if (targetMuscle) return (ex.primary_muscles || []).some((m) => m.toLowerCase().includes(targetMuscle));
-          return true;
-        })
-        .slice(0, 25);
-
-      openModal(`
-        <div class="row-between">
-          <div>
-            <div class="card-eyebrow">SWAP EXERCISE</div>
-            <h2 class="card-title">Replace ${esc(currentExercise.name)}</h2>
-          </div>
-          <button class="btn btn-ghost btn-sm" id="modal-close">Cancel</button>
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="card-eyebrow">SWAP EXERCISE</div>
+          <h2 class="card-title">Replace ${esc(currentExercise.name)}</h2>
         </div>
-        ${context === 'workout' ? `
-          <div class="chip-row">
-            <button class="chip ${!alsoUpdatePlan ? 'active' : ''}" id="sw-today">Today Only</button>
-            <button class="chip ${alsoUpdatePlan ? 'active' : ''}" id="sw-plan">Also Update My Plan</button>
-          </div>
-        ` : ''}
-        <input class="input" id="sw-search" value="${esc(query)}" placeholder="Search 876+ exercises (e.g. dumbbell, cable, chest)..." />
-        <div class="stack-sm">
-          ${filtered.map((ex, i) => `
-            <div class="list-item" data-pick-swap="${i}" style="cursor:pointer">
-              <div>
-                <strong>${esc(ex.name)}</strong>
-                <p class="card-sub">${esc((ex.primary_muscles || []).join(', '))} • ${esc(ex.equipment || 'Bodyweight')}</p>
-              </div>
-              <span class="badge badge-amber">Swap</span>
-            </div>
-          `).join('') || '<p class="card-sub">No matching exercises found.</p>'}
+        <button class="btn btn-ghost btn-sm" id="modal-close">Cancel</button>
+      </div>
+      ${context === 'workout' ? `
+        <div class="chip-row">
+          <button class="chip ${!alsoUpdatePlan ? 'active' : ''}" id="sw-today">Today Only</button>
+          <button class="chip ${alsoUpdatePlan ? 'active' : ''}" id="sw-plan">Also Update My Plan</button>
         </div>
-      `, (root) => {
-        root.querySelector('#modal-close').onclick = closeModal;
-        const tBtn = root.querySelector('#sw-today');
-        const pBtn = root.querySelector('#sw-plan');
-        if (tBtn) tBtn.onclick = () => { alsoUpdatePlan = false; renderSwap(); };
-        if (pBtn) pBtn.onclick = () => { alsoUpdatePlan = true; renderSwap(); };
-        const inp = root.querySelector('#sw-search');
-        inp.oninput = () => { query = inp.value; renderSwap(); };
-        inp.focus();
-        inp.setSelectionRange(query.length, query.length);
+      ` : ''}
+      <div>
+        <div class="ex-filter-label">Body Part</div>
+        <div class="chip-scroll" id="sw-bp-chips"></div>
+      </div>
+      <div>
+        <div class="ex-filter-label">Equipment</div>
+        <div class="chip-scroll" id="sw-eq-chips"></div>
+      </div>
+      <input class="input" id="sw-search" value="" placeholder="Search 876+ exercises (e.g. dumbbell, cable, chest)..." />
+      <div id="sw-list" class="stack-sm"></div>
+    `, (root) => {
+      root.querySelector('#modal-close').onclick = closeModal;
+      const tBtn = root.querySelector('#sw-today');
+      const pBtn = root.querySelector('#sw-plan');
+      const bpWrap = root.querySelector('#sw-bp-chips');
+      const eqWrap = root.querySelector('#sw-eq-chips');
+      const inp = root.querySelector('#sw-search');
+      const listEl = root.querySelector('#sw-list');
 
-        root.querySelectorAll('[data-pick-swap]').forEach((el) => {
+      if (tBtn && pBtn) {
+        tBtn.onclick = () => { alsoUpdatePlan = false; tBtn.classList.add('active'); pBtn.classList.remove('active'); };
+        pBtn.onclick = () => { alsoUpdatePlan = true; pBtn.classList.add('active'); tBtn.classList.remove('active'); };
+      }
+
+      const drawChips = () => {
+        bpWrap.innerHTML = BODY_PART_GROUPS.map((bp) =>
+          `<button class="chip ${bodyPart === bp ? 'active' : ''}" data-sw-bp="${esc(bp)}">${esc(bp)}</button>`
+        ).join('');
+        eqWrap.innerHTML = EQUIP_TYPE_GROUPS.map((eq) =>
+          `<button class="chip ${equipType === eq ? 'active' : ''}" data-sw-eq="${esc(eq)}">${esc(eq)}</button>`
+        ).join('');
+        bpWrap.querySelectorAll('[data-sw-bp]').forEach((b) => {
+          b.onclick = () => { bodyPart = b.dataset.swBp; drawChips(); drawList(); };
+        });
+        eqWrap.querySelectorAll('[data-sw-eq]').forEach((b) => {
+          b.onclick = () => { equipType = b.dataset.swEq; drawChips(); drawList(); };
+        });
+      };
+
+      const drawList = () => {
+        const res = filterAndGroupExercises(exercisesCache, {
+          query,
+          bodyPart,
+          equipType,
+          maxItems: 60,
+        });
+        listEl.innerHTML = renderGroupedExerciseHtml(res, {
+          actionLabel: 'Swap',
+          actionClass: 'badge-amber',
+          dataAttr: 'data-pick-swap',
+        }) || '<p class="card-sub">No matching exercises found. Try switching Body Part or Equipment to All.</p>';
+
+        listEl.querySelectorAll('[data-pick-swap]').forEach((el) => {
           el.onclick = () => {
-            const chosen = filtered[Number(el.dataset.pickSwap)];
+            const chosen = res.flatItems[Number(el.dataset.pickSwap)];
             if (!chosen) return;
             const muscle = (chosen.primary_muscles && chosen.primary_muscles[0]) || currentExercise.muscle || '';
             if (context === 'workout' && state.activeWorkout) {
@@ -1316,9 +1484,12 @@
             showToast(`Swapped to ${chosen.name}`);
           };
         });
-      });
-    }
-    renderSwap();
+      };
+
+      inp.oninput = () => { query = inp.value; drawList(); };
+      drawChips();
+      drawList();
+    });
   }
 
   // ==================== TAB RENDERERS ====================
@@ -1667,21 +1838,36 @@
         </section>
       ` : ''}
 
-      ${plansSubTab === 'exercises' ? `
+      ${plansSubTab === 'exercises' ? (() => {
+        const libRes = filterAndGroupExercises(exercisesCache, {
+          query: libSearchQuery,
+          bodyPart: libBodyPartFilter,
+          equipType: libEquipFilter,
+          maxItems: 80,
+        });
+        return `
         <section class="card stack-sm">
-          <input class="input" id="ex-lib-search" placeholder="Search 876+ exercises by name, muscle or equipment..." />
+          <div>
+            <div class="ex-filter-label">Body Part</div>
+            <div class="chip-scroll" id="ex-lib-bp-chips">
+              ${BODY_PART_GROUPS.map((bp) => `<button class="chip ${libBodyPartFilter === bp ? 'active' : ''}" data-lib-bp="${esc(bp)}">${esc(bp)}</button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="ex-filter-label">Equipment</div>
+            <div class="chip-scroll" id="ex-lib-eq-chips">
+              ${EQUIP_TYPE_GROUPS.map((eq) => `<button class="chip ${libEquipFilter === eq ? 'active' : ''}" data-lib-eq="${esc(eq)}">${esc(eq)}</button>`).join('')}
+            </div>
+          </div>
+          <input class="input" id="ex-lib-search" value="${esc(libSearchQuery)}" placeholder="Search 876+ exercises by name, muscle or equipment..." />
           <div id="ex-lib-results" class="stack-sm">
-            ${exercisesCache.slice(0, 30).map((ex) => `
-              <div class="list-item">
-                <div>
-                  <strong>${esc(ex.name)}</strong>
-                  <div class="card-sub">${esc((ex.primary_muscles || []).join(', '))} • ${esc(ex.equipment || 'Bodyweight')}</div>
-                </div>
-              </div>
-            `).join('') || '<p class="card-sub">Loading 876+ exercises...</p>'}
+            ${exercisesCache.length
+              ? (renderGroupedExerciseHtml(libRes) || '<p class="card-sub">No matching exercises found.</p>')
+              : '<p class="card-sub">Loading 876+ exercises...</p>'}
           </div>
         </section>
-      ` : ''}
+      `;
+      })() : ''}
     `;
   }
 
@@ -1853,50 +2039,72 @@
       if (bAddEx) {
         bAddEx.onclick = async () => {
           await ensureExercisesLoaded();
+          let bodyPart = 'All';
+          let equipType = 'All';
           openModal(`
             <div class="row-between"><h2 class="card-title">Add Exercise</h2><button class="btn btn-ghost btn-sm" id="modal-close">Close</button></div>
+            <div>
+              <div class="ex-filter-label">Body Part</div>
+              <div class="chip-scroll" id="add-bp-chips"></div>
+            </div>
+            <div>
+              <div class="ex-filter-label">Equipment</div>
+              <div class="chip-scroll" id="add-eq-chips"></div>
+            </div>
             <input class="input" id="add-ex-q" placeholder="Search 876+ exercises..." />
             <div id="add-ex-list" class="stack-sm"></div>
           `, (root) => {
             root.querySelector('#modal-close').onclick = closeModal;
+            const bpWrap = root.querySelector('#add-bp-chips');
+            const eqWrap = root.querySelector('#add-eq-chips');
             const listEl = root.querySelector('#add-ex-list');
             const inp = root.querySelector('#add-ex-q');
+
+            const drawChips = () => {
+              bpWrap.innerHTML = BODY_PART_GROUPS.map((bp) =>
+                `<button class="chip ${bodyPart === bp ? 'active' : ''}" data-add-bp="${esc(bp)}">${esc(bp)}</button>`
+              ).join('');
+              eqWrap.innerHTML = EQUIP_TYPE_GROUPS.map((eq) =>
+                `<button class="chip ${equipType === eq ? 'active' : ''}" data-add-eq="${esc(eq)}">${esc(eq)}</button>`
+              ).join('');
+              bpWrap.querySelectorAll('[data-add-bp]').forEach((b) => {
+                b.onclick = () => { bodyPart = b.dataset.addBp; drawChips(); draw(); };
+              });
+              eqWrap.querySelectorAll('[data-add-eq]').forEach((b) => {
+                b.onclick = () => { equipType = b.dataset.addEq; drawChips(); draw(); };
+              });
+            };
+
             const draw = () => {
-              const q = inp.value.trim().toLowerCase();
-              const hits = exercisesCache.filter((e) => {
-                if (!q) return true;
-                return (
-                  (e.name || '').toLowerCase().includes(q) ||
-                  (e.equipment || '').toLowerCase().includes(q) ||
-                  (e.primary_muscles || []).some((m) => m.toLowerCase().includes(q)) ||
-                  (e.secondary_muscles || []).some((m) => m.toLowerCase().includes(q))
-                );
-              }).slice(0, 30);
-              const rowsHtml = hits.map((ex, i) => `
-                <div class="list-item" data-pick-add="${i}" style="cursor:pointer">
-                  <div>
-                    <strong>${esc(ex.name)}</strong>
-                    <div class="card-sub">${esc((ex.primary_muscles || []).join(', '))}${ex.equipment ? ' • ' + esc(ex.equipment) : ''}</div>
-                  </div>
-                  <span class="badge badge-emerald">+ Add</span>
-                </div>
-              `).join('');
-              const customHtml = q ? `
+              const rawQ = inp.value.trim();
+              const res = filterAndGroupExercises(exercisesCache, {
+                query: rawQ,
+                bodyPart,
+                equipType,
+                maxItems: 60,
+              });
+              const rowsHtml = renderGroupedExerciseHtml(res, {
+                actionLabel: '+ Add',
+                actionClass: 'badge-emerald',
+                dataAttr: 'data-pick-add',
+              });
+              const customHtml = rawQ ? `
                 <div class="list-item" id="pick-add-custom" style="cursor:pointer;border-style:dashed">
                   <div>
-                    <strong>Add "${esc(inp.value.trim())}"</strong>
+                    <strong>Add "${esc(rawQ)}"</strong>
                     <div class="card-sub">Custom exercise</div>
                   </div>
                   <span class="badge badge-cyan">+ Custom</span>
                 </div>
               ` : '';
               listEl.innerHTML = rowsHtml || (customHtml || '<p class="card-sub">No matching exercises found.</p>');
-              if (rowsHtml && customHtml && hits.length < 5) {
+              if (rowsHtml && customHtml && res.flatItems.length < 5) {
                 listEl.innerHTML += customHtml;
               }
               listEl.querySelectorAll('[data-pick-add]').forEach((row) => {
                 row.onclick = () => {
-                  const chosen = hits[Number(row.dataset.pickAdd)];
+                  const chosen = res.flatItems[Number(row.dataset.pickAdd)];
+                  if (!chosen) return;
                   state.activeWorkout.exercises.push({
                     id: chosen.id,
                     name: chosen.name,
@@ -1926,6 +2134,7 @@
               }
             };
             inp.oninput = draw;
+            drawChips();
             draw();
           });
         };
@@ -1991,18 +2200,37 @@
           }
         };
       });
+      const updateLibResults = () => {
+        const res = filterAndGroupExercises(exercisesCache, {
+          query: libSearchQuery,
+          bodyPart: libBodyPartFilter,
+          equipType: libEquipFilter,
+          maxItems: 80,
+        });
+        const box = main.querySelector('#ex-lib-results');
+        if (box) {
+          box.innerHTML = renderGroupedExerciseHtml(res) || '<p class="card-sub">No exercises matched.</p>';
+        }
+      };
+      main.querySelectorAll('[data-lib-bp]').forEach((b) => {
+        b.onclick = () => {
+          libBodyPartFilter = b.dataset.libBp;
+          main.querySelectorAll('[data-lib-bp]').forEach((x) => x.classList.toggle('active', x.dataset.libBp === libBodyPartFilter));
+          updateLibResults();
+        };
+      });
+      main.querySelectorAll('[data-lib-eq]').forEach((b) => {
+        b.onclick = () => {
+          libEquipFilter = b.dataset.libEq;
+          main.querySelectorAll('[data-lib-eq]').forEach((x) => x.classList.toggle('active', x.dataset.libEq === libEquipFilter));
+          updateLibResults();
+        };
+      });
       const exSearch = main.querySelector('#ex-lib-search');
       if (exSearch) {
         exSearch.oninput = () => {
-          const q = exSearch.value.trim().toLowerCase();
-          const res = exercisesCache.filter((e) =>
-            !q || e.name.toLowerCase().includes(q) || (e.primary_muscles || []).join(' ').toLowerCase().includes(q) || (e.equipment || '').toLowerCase().includes(q)
-          ).slice(0, 40);
-          main.querySelector('#ex-lib-results').innerHTML = res.map((ex) => `
-            <div class="list-item">
-              <div><strong>${esc(ex.name)}</strong><div class="card-sub">${esc((ex.primary_muscles || []).join(', '))} • ${esc(ex.equipment || 'Bodyweight')}</div></div>
-            </div>
-          `).join('') || '<p class="card-sub">No exercises matched.</p>';
+          libSearchQuery = exSearch.value;
+          updateLibResults();
         };
       }
     }
