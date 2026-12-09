@@ -1093,15 +1093,367 @@
               state.history.sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
               saveState();
             }
+            if (typeof syncCloudNutrition === 'function') await syncCloudNutrition();
             closeModal();
             render();
-            showToast('Cloud workouts synced!');
+            showToast('Cloud workouts & meals synced!');
           } catch (e) {
             statusEl.textContent = e.message;
           }
         };
       }
     });
+  }
+
+  async function syncCloudNutrition() {
+    if (!state.auth.token) return 0;
+    try {
+      const rows = await apiFetch('/api/v1/nutrition/logs?days=30');
+      if (!Array.isArray(rows) || !rows.length) return 0;
+      const existingKeys = new Set(
+        state.nutritionLogs.map((e) => e.externalId || e.id)
+      );
+      let added = 0;
+      rows.forEach((r) => {
+        const key = r.external_id || `srv_${r.id}`;
+        if (existingKeys.has(key)) {
+          // Update macros if daily Apple Health summary changed
+          const idx = state.nutritionLogs.findIndex((e) => (e.externalId || e.id) === key);
+          if (idx >= 0) {
+            state.nutritionLogs[idx].calories = Math.round(Number(r.calories) || 0);
+            state.nutritionLogs[idx].protein = Math.round(Number(r.protein_g) || 0);
+            state.nutritionLogs[idx].carbs = Math.round(Number(r.carbs_g) || 0);
+            state.nutritionLogs[idx].fat = Math.round(Number(r.fat_g) || 0);
+          }
+          return;
+        }
+        existingKeys.add(key);
+        state.nutritionLogs.push({
+          id: `srv_${r.id}`,
+          externalId: r.external_id || `srv_${r.id}`,
+          dateKey: r.date_str || todayKey(),
+          mealSlot: r.meal_slot || 'snacks',
+          name: r.name || 'Synced Meal',
+          calories: Math.round(Number(r.calories) || 0),
+          protein: Math.round(Number(r.protein_g) || 0),
+          carbs: Math.round(Number(r.carbs_g) || 0),
+          fat: Math.round(Number(r.fat_g) || 0),
+          source: r.source || 'cloud',
+        });
+        added += 1;
+      });
+      saveState();
+      return added;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function parseMfpCsvLocal(csvText, filename = '', weightUnit = 'kg') {
+    const lines = String(csvText || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length < 2) return { detectedType: 'unknown', nutritionAdded: 0, weightsAdded: 0 };
+    const splitCsvLine = (line) => {
+      const out = [];
+      let cur = '';
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === ',' && !inQ) {
+          out.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
+    const idxOf = (...names) => {
+      for (const n of names) {
+        const exact = headers.indexOf(n);
+        if (exact !== -1) return exact;
+      }
+      for (const n of names) {
+        const partial = headers.findIndex((h) => h.includes(n));
+        if (partial !== -1) return partial;
+      }
+      return -1;
+    };
+    const num = (v) => {
+      const m = String(v || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+      return m ? Number(m[0]) : 0;
+    };
+    const normSlot = (s) => {
+      const low = String(s || '').toLowerCase();
+      if (low.includes('break')) return 'breakfast';
+      if (low.includes('lunch')) return 'lunch';
+      if (low.includes('din') || low.includes('supper')) return 'dinner';
+      return 'snacks';
+    };
+
+    const hasNut = idxOf('calories') !== -1 && (idxOf('protein') !== -1 || idxOf('meal') !== -1) && idxOf('exercise calories') === -1;
+    const hasMeas = !hasNut && idxOf('weight') !== -1;
+
+    if (hasNut) {
+      const iDate = idxOf('date');
+      const iMeal = idxOf('meal');
+      const iCal = idxOf('calories');
+      const iPro = idxOf('protein (g)', 'protein');
+      const iCarb = idxOf('carbohydrates (g)', 'carbs', 'carbohydrate');
+      const iFat = idxOf('fat (g)', 'fat');
+      const existing = new Set(state.nutritionLogs.map((e) => e.externalId || e.id));
+      let added = 0;
+      for (let r = 1; r < lines.length; r++) {
+        const cols = splitCsvLine(lines[r]);
+        const dateKey = (cols[iDate] || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+        const cals = Math.round(num(cols[iCal]));
+        const pro = Math.round(num(cols[iPro]));
+        const carbs = Math.round(num(cols[iCarb]));
+        const fat = Math.round(num(cols[iFat]));
+        if (cals <= 0 && pro <= 0 && carbs <= 0 && fat <= 0) continue;
+        const mealRaw = (cols[iMeal] || 'Meal').trim();
+        const slot = normSlot(mealRaw);
+        const extId = `mfp_local_${dateKey}_${slot}_${cals}_${pro}_${carbs}_${fat}`;
+        if (existing.has(extId)) continue;
+        existing.add(extId);
+        state.nutritionLogs.push({
+          id: extId,
+          externalId: extId,
+          dateKey,
+          mealSlot: slot,
+          name: `MyFitnessPal ${mealRaw}`,
+          calories: cals,
+          protein: pro,
+          carbs,
+          fat,
+          source: 'myfitnesspal_csv',
+        });
+        added += 1;
+      }
+      saveState();
+      return { detectedType: 'nutrition', nutritionAdded: added, weightsAdded: 0 };
+    }
+
+    if (hasMeas) {
+      const iDate = idxOf('date');
+      const iW = idxOf('weight');
+      const useLb = headers.some((h) => h.includes('lb') || h.includes('pound')) || weightUnit === 'lb';
+      let latestKg = null;
+      let count = 0;
+      for (let r = 1; r < lines.length; r++) {
+        const cols = splitCsvLine(lines[r]);
+        const w = num(cols[iW]);
+        if (w > 20) {
+          latestKg = useLb ? Math.round(w * 0.45359237 * 10) / 10 : Math.round(w * 10) / 10;
+          count += 1;
+        }
+      }
+      if (latestKg && count > 0) {
+        state.profile.weightKg = latestKg;
+        saveState();
+      }
+      return { detectedType: 'measurement', nutritionAdded: 0, weightsAdded: count };
+    }
+
+    return { detectedType: 'unknown', nutritionAdded: 0, weightsAdded: 0 };
+  }
+
+  function openMyFitnessPalModal(initialTab = 'csv') {
+    let activeTab = initialTab; // csv | apple | android
+    let ahTokenData = null;
+
+    const renderMfp = () => {
+      const signedIn = Boolean(state.auth.token);
+      openModal(`
+        <div class="row-between">
+          <div>
+            <div class="card-eyebrow">INTEGRATION</div>
+            <h2 class="card-title">MyFitnessPal Sync</h2>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+        </div>
+
+        <div class="btn-grid-3">
+          <button class="btn btn-sm ${activeTab === 'csv' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="csv">CSV Import</button>
+          <button class="btn btn-sm ${activeTab === 'apple' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="apple">iPhone Health</button>
+          <button class="btn btn-sm ${activeTab === 'android' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="android">Android HC</button>
+        </div>
+
+        ${activeTab === 'csv' ? `
+          <div class="card stack-sm" style="background:var(--bg-elevated)">
+            <div class="card-eyebrow">UPLOAD MYFITNESSPAL EXPORT CSV</div>
+            <p class="card-sub">Supports official <strong>Nutrition-Summary</strong>, <strong>Measurement-Summary</strong>, and <strong>Exercise-Summary</strong> CSV files from MyFitnessPal.</p>
+            <div class="row-between" style="gap:8px">
+              <label class="card-sub" for="mfp-unit">Weight unit in CSV:</label>
+              <select class="select" id="mfp-unit" style="width:auto">
+                <option value="kg">Kilograms (kg)</option>
+                <option value="lb">Pounds (lb)</option>
+              </select>
+            </div>
+            <input class="input" type="file" id="mfp-file" accept=".csv,text/csv" />
+            <button class="btn btn-primary btn-full" id="btn-mfp-import">Import Selected CSV</button>
+            <div id="mfp-status" class="card-sub"></div>
+          </div>
+          ${signedIn ? `
+            <button class="btn btn-ghost btn-full" id="btn-mfp-pull-cloud">Pull Synced Cloud Meals (MFP / Health Connect / Apple Health)</button>
+          ` : `
+            <p class="card-sub">Tip: Local CSV import works right now without signing in. Sign in via <strong>⋮ → Cloud Account</strong> to sync imported meals across all your devices.</p>
+          `}
+        ` : ''}
+
+        ${activeTab === 'apple' ? `
+          <div class="card stack-sm" style="background:var(--bg-elevated)">
+            <div class="card-eyebrow">IPHONE APPLE HEALTH → IRONPULSE</div>
+            <p class="card-sub">MyFitnessPal on iPhone automatically writes your daily calories, protein, carbs, fat &amp; weight to <strong>Apple Health</strong>. Use a free 3-step Apple Shortcut to push them here automatically every day.</p>
+            ${signedIn ? `
+              <div class="card-eyebrow">YOUR PERSONAL WEBHOOK URL</div>
+              <input class="input" id="ah-webhook-url" readonly value="${esc(ahTokenData ? ahTokenData.webhook_url : 'Loading webhook URL...')}" />
+              <div class="btn-grid-2">
+                <button class="btn btn-cyan btn-sm" id="btn-copy-ah">Copy Webhook URL</button>
+                <button class="btn btn-ghost btn-sm" id="btn-rotate-ah">Rotate Token</button>
+              </div>
+              <div class="card-sub" style="line-height:1.5">
+                <strong>iPhone Shortcut Setup (1 min):</strong><br/>
+                1. In MyFitnessPal → <em>More → Apps &amp; Devices → Apple Health</em> → enable <strong>Write Nutrition &amp; Weight</strong>.<br/>
+                2. Open iPhone <strong>Shortcuts</strong> → New Shortcut → add <strong>Find Health Samples</strong> for today's <em>Dietary Energy, Protein, Carbohydrates, Total Fat, Weight</em>.<br/>
+                3. Add <strong>Get Contents of URL</strong> → paste your Webhook URL above → Method: <strong>POST</strong> → Body: <strong>JSON</strong> with keys <code>calories</code>, <code>protein_g</code>, <code>carbs_g</code>, <code>fat_g</code>, <code>weight_kg</code>.<br/>
+                4. Optional: Add a <strong>Personal Automation</strong> (Time of Day, e.g. 9 PM) to run it silently every evening!
+              </div>
+            ` : `
+              <p class="card-sub">Sign in to your IronPulse Cloud Account to generate your personal iPhone Shortcut webhook URL.</p>
+              <button class="btn btn-primary btn-full" id="btn-mfp-signin">Sign In to Get Webhook URL</button>
+            `}
+          </div>
+        ` : ''}
+
+        ${activeTab === 'android' ? `
+          <div class="card stack-sm" style="background:var(--bg-elevated)">
+            <div class="card-eyebrow">ANDROID HEALTH CONNECT (AUTOMATIC)</div>
+            <p class="card-sub" style="line-height:1.55">
+              IronPulse Android (v3.7.0+) automatically reads <strong>MyFitnessPal meals, macros, water &amp; weight</strong> directly from <strong>Android Health Connect</strong> every 30 minutes:<br/><br/>
+              1. Open <strong>MyFitnessPal</strong> → <em>More → Apps &amp; Devices → Health Connect</em> → enable <strong>Write Nutrition, Hydration &amp; Weight</strong>.<br/>
+              2. Open <strong>IronPulse Android</strong> → <em>Settings → Health Connect</em> → tap <strong>Grant Permissions</strong> (allow Nutrition, Hydration &amp; Weight).<br/>
+              3. Every meal you log in MyFitnessPal will automatically populate your IronPulse <strong>Meals</strong>, <strong>Home Screen Macros Widget</strong>, and <strong>Web App</strong>!
+            </p>
+          </div>
+        ` : ''}
+      `, (root) => {
+        root.querySelector('#modal-close').onclick = closeModal;
+        root.querySelectorAll('[data-mfp-tab]').forEach((b) => {
+          b.onclick = () => {
+            activeTab = b.dataset.mfpTab;
+            renderMfp();
+          };
+        });
+
+        const btnSignIn = root.querySelector('#btn-mfp-signin');
+        if (btnSignIn) btnSignIn.onclick = () => { closeModal(); openSyncModal(); };
+
+        if (activeTab === 'apple' && signedIn && !ahTokenData) {
+          apiFetch('/api/v1/integrations/apple-health/token')
+            .then((d) => {
+              ahTokenData = d;
+              const urlInp = root.querySelector('#ah-webhook-url');
+              if (urlInp) urlInp.value = d.webhook_url;
+            })
+            .catch(() => {});
+        }
+
+        const btnCopy = root.querySelector('#btn-copy-ah');
+        if (btnCopy) {
+          btnCopy.onclick = async () => {
+            const urlInp = root.querySelector('#ah-webhook-url');
+            if (!urlInp || !urlInp.value.startsWith('http')) return;
+            try {
+              await navigator.clipboard.writeText(urlInp.value);
+              showToast('Webhook URL copied!');
+            } catch (_) {
+              urlInp.select();
+              document.execCommand('copy');
+              showToast('Webhook URL copied!');
+            }
+          };
+        }
+
+        const btnRotate = root.querySelector('#btn-rotate-ah');
+        if (btnRotate) {
+          btnRotate.onclick = async () => {
+            try {
+              ahTokenData = await apiFetch('/api/v1/integrations/apple-health/token/rotate', { method: 'POST' });
+              const urlInp = root.querySelector('#ah-webhook-url');
+              if (urlInp) urlInp.value = ahTokenData.webhook_url;
+              showToast('Webhook token rotated!');
+            } catch (e) {
+              showToast(e.message);
+            }
+          };
+        }
+
+        const btnPull = root.querySelector('#btn-mfp-pull-cloud');
+        if (btnPull) {
+          btnPull.onclick = async () => {
+            const added = await syncCloudNutrition();
+            render();
+            showToast(added ? `Synced ${added} new meals from cloud!` : 'Meals are up to date.');
+          };
+        }
+
+        const btnImport = root.querySelector('#btn-mfp-import');
+        if (btnImport) {
+          btnImport.onclick = async () => {
+            const fileInput = root.querySelector('#mfp-file');
+            const statusEl = root.querySelector('#mfp-status');
+            const unitEl = root.querySelector('#mfp-unit');
+            const file = fileInput && fileInput.files && fileInput.files[0];
+            if (!file) {
+              statusEl.textContent = 'Please select a MyFitnessPal .csv file first.';
+              return;
+            }
+            statusEl.textContent = 'Reading CSV...';
+            try {
+              const csvText = await file.text();
+              const weightUnit = (unitEl && unitEl.value) || 'kg';
+              if (state.auth.token) {
+                const res = await apiFetch('/api/v1/integrations/myfitnesspal/import-csv', {
+                  method: 'POST',
+                  body: JSON.stringify({ csv_text: csvText, filename: file.name, weight_unit: weightUnit }),
+                });
+                await syncCloudNutrition();
+                render();
+                const summary = res.detected_type === 'nutrition'
+                  ? `Imported ${res.nutrition_imported} meals (${res.nutrition_skipped} duplicates skipped).`
+                  : res.detected_type === 'measurement'
+                    ? `Imported ${res.measurements_imported} weight measurements.`
+                    : res.detected_type === 'exercise'
+                      ? `Imported ${res.exercises_imported} exercises.`
+                      : (res.warnings && res.warnings[0]) || 'Unrecognized CSV format.';
+                statusEl.textContent = summary;
+                showToast(summary);
+              } else {
+                const localRes = parseMfpCsvLocal(csvText, file.name, weightUnit);
+                render();
+                const summary = localRes.detectedType === 'nutrition'
+                  ? `Imported ${localRes.nutritionAdded} meals locally!`
+                  : localRes.detectedType === 'measurement'
+                    ? `Imported ${localRes.weightsAdded} weight entries locally!`
+                    : 'Unrecognized CSV. Upload MyFitnessPal Nutrition-Summary or Measurement-Summary CSV.';
+                statusEl.textContent = summary;
+                showToast(summary);
+              }
+            } catch (e) {
+              statusEl.textContent = `Import failed: ${e.message}`;
+            }
+          };
+        }
+      });
+    };
+
+    renderMfp();
   }
 
   function openBarcodeModal(defaultSlot = 'snacks', initialTab = 'scan') {
@@ -1747,6 +2099,7 @@
             <button class="btn btn-ghost btn-sm" data-open-scan="search">Search Food</button>
             <button class="btn btn-ghost btn-sm" data-open-scan="quick">Quick Add</button>
           </div>
+          <button class="btn btn-cyan btn-sm btn-full" id="btn-open-mfp">MyFitnessPal &amp; Apple Health Sync</button>
         </section>
 
         <section class="card stack-sm">
@@ -2148,6 +2501,8 @@
       main.querySelectorAll('[data-open-scan]').forEach((b) => {
         b.onclick = () => openBarcodeModal('snacks', b.dataset.openScan);
       });
+      const btnMfp = main.querySelector('#btn-open-mfp');
+      if (btnMfp) btnMfp.onclick = () => openMyFitnessPalModal('csv');
       main.querySelectorAll('[data-slot-scan]').forEach((b) => {
         b.onclick = () => openBarcodeModal(b.dataset.slotScan, 'scan');
       });
@@ -2310,6 +2665,7 @@
         else if (m === 'ios-install') openIosInstallModal();
         else if (m === 'reminders') openRemindersModal();
         else if (m === 'sync') openSyncModal();
+        else if (m === 'mfp') openMyFitnessPalModal('csv');
         else if (m === 'settings' || m === 'onboarding') openOnboardingModal();
       };
     });
@@ -2326,6 +2682,11 @@
       const qr = await fetch('/data/quotes.json');
       if (qr.ok) quotes = await qr.json();
     } catch (_) {}
+
+    // Pull any synced MyFitnessPal / Health Connect / Apple Health meals if signed in
+    if (state.auth.token) {
+      syncCloudNutrition().then((n) => { if (n > 0) render(); });
+    }
 
     // Handle PWA Home Screen Shortcuts
     const params = new URLSearchParams(window.location.search);

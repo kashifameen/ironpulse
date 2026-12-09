@@ -189,3 +189,34 @@ class FitbitAirMetric(Base):
     source_label = Column(String, default="Fitbit Air (MCP)")
     synced_at = Column(DateTime, default=utc_now)
     raw_summary = Column(JSON, default=dict)
+
+
+class NutritionEntry(Base):
+    __tablename__ = "nutrition_entries"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
+    date_str = Column(String, index=True, nullable=False)  # YYYY-MM-DD
+    meal_slot = Column(String, default="snacks")  # breakfast, lunch, dinner, snacks
+    name = Column(String, nullable=False)
+    brand = Column(String, nullable=True)
+    calories = Column(Float, default=0.0)
+    protein_g = Column(Float, default=0.0)
+    carbs_g = Column(Float, default=0.0)
+    fat_g = Column(Float, default=0.0)
+    fiber_g = Column(Float, nullable=True)
+    sugar_g = Column(Float, nullable=True)
+    sodium_mg = Column(Float, nullable=True)
+    source = Column(String, default="manual")  # myfitnesspal_csv, health_connect, apple_health, manual
+    external_id = Column(String, index=True, nullable=True)
+    logged_at = Column(DateTime, default=utc_now)
+
+
+class UserIntegrationToken(Base):
+    __tablename__ = "user_integration_tokens"
+
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True)
+    apple_health_token = Column(String, unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    last_used_at = Column(DateTime, nullable=True)
+

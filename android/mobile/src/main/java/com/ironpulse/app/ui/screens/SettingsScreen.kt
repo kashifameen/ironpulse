@@ -735,7 +735,7 @@ fun SettingsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "Android Health Connect (Fitbit Air / Pixel Watch / Galaxy Watch)",
+                        "Android Health Connect (MyFitnessPal / Fitbit Air / Watch)",
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                     )
@@ -746,7 +746,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Reads Steps, Live & Resting Heart Rate, HRV, Sleep, Active Burn, SpO₂ & Weight straight from Android Health Connect.",
+                        text = "Reads MyFitnessPal Meals & Macros, Hydration, Steps, Heart Rate, HRV, Sleep, Active Burn, SpO₂ & Weight straight from Health Connect.",
                         color = TextMuted,
                         fontSize = 11.sp,
                     )

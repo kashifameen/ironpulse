@@ -95,10 +95,28 @@ object BiometricsSyncCoordinator {
                 }.getOrDefault(false)
             }
 
-            if (successes.isNotEmpty()) {
-                StoreSyncBus.emit(StoreChange.BIOMETRICS)
+            var nutritionImported = 0
+            if (settings.healthConnectEnabled) {
+                val hcMeals = HealthConnectSyncManager.readTodayNutritionRecords(appContext).getOrDefault(emptyList())
+                if (hcMeals.isNotEmpty()) {
+                    val existing = store.loadNutritionLogs().toMutableList()
+                    val byId = existing.associateBy { it.id }.toMutableMap()
+                    hcMeals.forEach { meal ->
+                        if (byId[meal.id] != meal) {
+                            byId[meal.id] = meal
+                            nutritionImported += 1
+                        }
+                    }
+                    if (nutritionImported > 0) {
+                        store.saveNutritionLogs(byId.values.sortedByDescending { it.loggedAtEpochMs })
+                    }
+                }
+            }
+
+            if (successes.isNotEmpty() || nutritionImported > 0) {
+                if (successes.isNotEmpty()) StoreSyncBus.emit(StoreChange.BIOMETRICS)
                 if (weightLogged) StoreSyncBus.emit(StoreChange.MEASUREMENTS)
-                StoreSyncBus.emit(StoreChange.NUTRITION) // wearable activity can change TDEE / water targets
+                StoreSyncBus.emit(StoreChange.NUTRITION) // wearable activity & HC/MFP meals update macros & water targets
             }
             // Always redraw so "Syncing…" states and stale timestamps clear.
             StoreSyncBus.requestWidgetRefreshAll(appContext)
@@ -107,7 +125,8 @@ object BiometricsSyncCoordinator {
             BiometricsSyncResult(
                 snapshot = finalSnapshot,
                 syncedSources = syncedNames,
-                summaryMessage = buildSummary(syncedNames, finalSnapshot, errors, weightLogged),
+                summaryMessage = buildSummary(syncedNames, finalSnapshot, errors, weightLogged) +
+                    if (nutritionImported > 0) " • $nutritionImported MFP/HC meal${if (nutritionImported == 1) "" else "s"} synced" else "",
                 errorMessages = errors,
             )
         }

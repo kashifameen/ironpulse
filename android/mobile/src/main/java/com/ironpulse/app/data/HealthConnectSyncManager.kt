@@ -7,6 +7,9 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.MealType
+import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -17,6 +20,7 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.ironpulse.shared.FitbitAirSnapshot
+import com.ironpulse.shared.NutritionLogEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Duration
@@ -43,6 +47,8 @@ object HealthConnectSyncManager {
         HealthPermission.getReadPermission(SleepSessionRecord::class),
         HealthPermission.getReadPermission(OxygenSaturationRecord::class),
         HealthPermission.getReadPermission(WeightRecord::class),
+        HealthPermission.getReadPermission(NutritionRecord::class),
+        HealthPermission.getReadPermission(HydrationRecord::class),
     )
 
     val BACKGROUND_READ_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
@@ -67,12 +73,13 @@ object HealthConnectSyncManager {
         return runCatching { HealthConnectClient.getOrCreate(context) }.getOrNull()
     }
 
-    /** True when at least Steps OR Heart Rate read access has been granted. */
+    /** True when at least Steps, Heart Rate, OR Nutrition read access has been granted. */
     suspend fun hasCorePermissions(context: Context): Boolean = runCatching {
         val client = clientOrNull(context) ?: return@runCatching false
         val granted = client.permissionController.getGrantedPermissions()
         HealthPermission.getReadPermission(StepsRecord::class) in granted ||
-            HealthPermission.getReadPermission(HeartRateRecord::class) in granted
+            HealthPermission.getReadPermission(HeartRateRecord::class) in granted ||
+            HealthPermission.getReadPermission(NutritionRecord::class) in granted
     }.getOrDefault(false)
 
     /** True when the app may read Health Connect data while in the background (Android 14+/HC 1.1). */
@@ -209,6 +216,76 @@ object HealthConnectSyncManager {
                 activeCaloriesBurned = activeKcal,
                 healthConnectSyncedAtEpochMs = syncedAt,
             )
+        }
+    }
+
+    /**
+     * Reads today's NutritionRecord entries from Health Connect (e.g. written by MyFitnessPal,
+     * Cronometer, Samsung Health, or Fitbit) and converts them into IronPulse NutritionLogEntry items.
+     */
+    suspend fun readTodayNutritionRecords(
+        context: Context,
+        date: LocalDate = LocalDate.now(),
+    ): Result<List<NutritionLogEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = clientOrNull(context) ?: return@runCatching emptyList()
+            val granted = client.permissionController.getGrantedPermissions()
+            if (HealthPermission.getReadPermission(NutritionRecord::class) !in granted) {
+                return@runCatching emptyList()
+            }
+            val zone = ZoneId.systemDefault()
+            val dayStart = date.atStartOfDay(zone).toInstant()
+            val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant()
+            val records = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = NutritionRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                    ascendingOrder = true,
+                    pageSize = 200,
+                ),
+            ).records
+
+            val dateKey = date.toString()
+            records.mapNotNull { rec ->
+                val kcal = rec.energy?.inKilocalories?.roundToInt()?.coerceAtLeast(0) ?: 0
+                val pro = rec.protein?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                val carbs = rec.totalCarbohydrate?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                val fat = rec.totalFat?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                val fiber = rec.dietaryFiber?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                val sugar = rec.sugar?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                if (kcal <= 0 && pro <= 0.0 && carbs <= 0.0 && fat <= 0.0) return@mapNotNull null
+
+                val originPkg = rec.metadata.dataOrigin.packageName.lowercase()
+                val isMfp = originPkg.contains("myfitnesspal")
+                val mealSlot = when (rec.mealType) {
+                    MealType.MEAL_TYPE_BREAKFAST -> "breakfast"
+                    MealType.MEAL_TYPE_LUNCH -> "lunch"
+                    MealType.MEAL_TYPE_DINNER -> "dinner"
+                    else -> "snacks"
+                }
+                val slotLabel = mealSlot.replaceFirstChar { it.uppercase() }
+                val rawName = rec.name?.trim().orEmpty()
+                val displayName = when {
+                    rawName.isNotBlank() -> rawName
+                    isMfp -> "MyFitnessPal $slotLabel"
+                    else -> "Health Connect $slotLabel"
+                }
+                NutritionLogEntry(
+                    id = "hc_nut_${rec.metadata.id}",
+                    dateKey = dateKey,
+                    mealSlot = mealSlot,
+                    name = displayName,
+                    brand = if (isMfp) "MyFitnessPal" else "Health Connect",
+                    calories = kcal,
+                    proteinGrams = (pro * 10.0).roundToInt() / 10.0,
+                    carbsGrams = (carbs * 10.0).roundToInt() / 10.0,
+                    fatGrams = (fat * 10.0).roundToInt() / 10.0,
+                    fiberGrams = (fiber * 10.0).roundToInt() / 10.0,
+                    sugarGrams = (sugar * 10.0).roundToInt() / 10.0,
+                    source = if (isMfp) "myfitnesspal_hc" else "health_connect",
+                    loggedAtEpochMs = rec.startTime.toEpochMilli(),
+                )
+            }
         }
     }
 }

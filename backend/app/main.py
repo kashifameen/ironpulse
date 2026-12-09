@@ -1,5 +1,6 @@
 import datetime
 import os
+import secrets
 import shutil
 import uuid
 from pathlib import Path
@@ -20,15 +21,21 @@ from app.models import (
     Exercise,
     FitbitAirMetric,
     FitbitMcpConfig,
+    NutritionEntry,
     Routine,
     User,
+    UserIntegrationToken,
     WorkoutPlan,
     WorkoutSession,
     WorkoutSet,
     utc_now,
 )
+from app.myfitnesspal import make_external_id, normalize_date_str, normalize_meal_slot, parse_mfp_csv
 from app.plan_generator import generate_plan_routines
 from app.schemas import (
+    AppleHealthTokenOut,
+    AppleHealthWebhookIn,
+    AppleHealthWebhookOut,
     BodyMeasurementIn,
     BodyMeasurementOut,
     CommunityProgramIn,
@@ -39,6 +46,11 @@ from app.schemas import (
     FitbitMcpConfigIn,
     FitbitMcpConfigOut,
     FitbitMcpTestOut,
+    MfpCsvImportIn,
+    MfpCsvImportOut,
+    NutritionEntryIn,
+    NutritionEntryOut,
+    NutritionSyncIn,
     PlanGenerateRequest,
     ProgressionOut,
     RoutineOut,
@@ -872,6 +884,367 @@ async def proxy_fatsecret_barcode(
     if not result:
         raise HTTPException(status_code=404, detail="Barcode not found in FatSecret")
     return result
+
+
+def _nutrition_to_out(row: NutritionEntry) -> NutritionEntryOut:
+    return NutritionEntryOut(
+        id=row.id,
+        date_str=row.date_str,
+        meal_slot=row.meal_slot or "snacks",
+        name=row.name,
+        brand=row.brand,
+        calories=float(row.calories or 0.0),
+        protein_g=float(row.protein_g or 0.0),
+        carbs_g=float(row.carbs_g or 0.0),
+        fat_g=float(row.fat_g or 0.0),
+        fiber_g=row.fiber_g,
+        sugar_g=row.sugar_g,
+        sodium_mg=row.sodium_mg,
+        source=row.source or "manual",
+        external_id=row.external_id,
+        logged_at=row.logged_at or utc_now(),
+    )
+
+
+def _upsert_nutrition_entry(db: Session, user_id: str, item: Dict[str, Any]) -> tuple[NutritionEntry, bool]:
+    ext_id = item.get("external_id")
+    existing = None
+    if ext_id:
+        existing = (
+            db.query(NutritionEntry)
+            .filter(NutritionEntry.user_id == user_id, NutritionEntry.external_id == ext_id)
+            .first()
+        )
+    if existing:
+        existing.calories = float(item.get("calories") or 0.0)
+        existing.protein_g = float(item.get("protein_g") or 0.0)
+        existing.carbs_g = float(item.get("carbs_g") or 0.0)
+        existing.fat_g = float(item.get("fat_g") or 0.0)
+        if item.get("fiber_g") is not None:
+            existing.fiber_g = item["fiber_g"]
+        if item.get("sugar_g") is not None:
+            existing.sugar_g = item["sugar_g"]
+        if item.get("sodium_mg") is not None:
+            existing.sodium_mg = item["sodium_mg"]
+        return existing, False
+
+    row = NutritionEntry(
+        id=item.get("id") or str(uuid.uuid4()),
+        user_id=user_id,
+        date_str=item["date_str"],
+        meal_slot=normalize_meal_slot(item.get("meal_slot")),
+        name=str(item.get("name") or "Meal")[:200],
+        brand=item.get("brand"),
+        calories=float(item.get("calories") or 0.0),
+        protein_g=float(item.get("protein_g") or 0.0),
+        carbs_g=float(item.get("carbs_g") or 0.0),
+        fat_g=float(item.get("fat_g") or 0.0),
+        fiber_g=item.get("fiber_g"),
+        sugar_g=item.get("sugar_g"),
+        sodium_mg=item.get("sodium_mg"),
+        source=str(item.get("source") or "manual"),
+        external_id=ext_id,
+        logged_at=utc_now(),
+    )
+    db.add(row)
+    return row, True
+
+
+@app.get("/api/v1/nutrition/logs", response_model=List[NutritionEntryOut])
+def list_nutrition_logs(
+    days: int = Query(default=30, ge=1, le=365),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    since_str = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    rows = (
+        db.query(NutritionEntry)
+        .filter(NutritionEntry.user_id == user.id, NutritionEntry.date_str >= since_str)
+        .order_by(NutritionEntry.date_str.desc(), NutritionEntry.logged_at.desc())
+        .limit(500)
+        .all()
+    )
+    return [_nutrition_to_out(r) for r in rows]
+
+
+@app.post("/api/v1/nutrition/logs/sync", response_model=List[NutritionEntryOut])
+def sync_nutrition_logs(
+    payload: NutritionSyncIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    saved: List[NutritionEntry] = []
+    for entry in payload.entries:
+        date_norm = normalize_date_str(entry.date_str)
+        if not date_norm:
+            continue
+        item = entry.model_dump()
+        item["date_str"] = date_norm
+        if not item.get("external_id") and item.get("id"):
+            item["external_id"] = item["id"]
+        row, _ = _upsert_nutrition_entry(db, user.id, item)
+        saved.append(row)
+    db.commit()
+    for row in saved:
+        db.refresh(row)
+    return [_nutrition_to_out(r) for r in saved]
+
+
+@app.post("/api/v1/integrations/myfitnesspal/import-csv", response_model=MfpCsvImportOut)
+def import_myfitnesspal_csv(
+    payload: MfpCsvImportIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    parsed = parse_mfp_csv(
+        csv_text=payload.csv_text,
+        filename=payload.filename,
+        weight_unit=payload.weight_unit or user.weight_unit or "kg",
+    )
+    nutrition_imported = 0
+    nutrition_skipped = 0
+    measurements_imported = 0
+    exercises_imported = 0
+    saved_entries: List[NutritionEntry] = []
+
+    for item in parsed["nutrition"]:
+        row, created = _upsert_nutrition_entry(db, user.id, item)
+        if created:
+            nutrition_imported += 1
+        else:
+            nutrition_skipped += 1
+        saved_entries.append(row)
+
+    for m in parsed["measurements"]:
+        mid = make_external_id("mfp_wt", user.id[:8], m["date_str"])
+        measured_dt = datetime.datetime.strptime(m["date_str"], "%Y-%m-%d")
+        db.merge(
+            BodyMeasurement(
+                id=mid,
+                user_id=user.id,
+                measured_at=measured_dt,
+                body_weight=m["body_weight"],
+                body_fat_pct=m["body_fat_pct"],
+                waist_cm=m["waist_cm"],
+                notes=m["notes"],
+            )
+        )
+        measurements_imported += 1
+
+    for ex in parsed["exercises"]:
+        sid = make_external_id("mfp_ex", user.id[:8], ex["date_str"], ex["name"], ex["duration_seconds"], ex["calories"])
+        existing_sess = db.query(WorkoutSession).filter(WorkoutSession.id == sid, WorkoutSession.user_id == user.id).first()
+        if not existing_sess:
+            started = datetime.datetime.strptime(ex["date_str"], "%Y-%m-%d")
+            sess = WorkoutSession(
+                id=sid,
+                user_id=user.id,
+                name=f"MFP: {ex['name']}",
+                started_at=started,
+                finished_at=started + datetime.timedelta(seconds=ex["duration_seconds"]),
+                duration_seconds=ex["duration_seconds"],
+                total_volume=float(ex["sets"] * ex["reps"] * ex["weight"]) if (ex["sets"] and ex["reps"] and ex["weight"]) else 0.0,
+                notes=f"Imported from MyFitnessPal ({ex['calories']} kcal)",
+            )
+            db.add(sess)
+            exercises_imported += 1
+
+    db.commit()
+    for row in saved_entries:
+        db.refresh(row)
+
+    return MfpCsvImportOut(
+        detected_type=parsed["detected_type"],
+        nutrition_imported=nutrition_imported,
+        nutrition_skipped=nutrition_skipped,
+        measurements_imported=measurements_imported,
+        exercises_imported=exercises_imported,
+        entries=[_nutrition_to_out(r) for r in saved_entries[:100]],
+        warnings=parsed["warnings"],
+    )
+
+
+def _get_or_create_apple_health_token(db: Session, user_id: str, rotate: bool = False) -> UserIntegrationToken:
+    row = db.query(UserIntegrationToken).filter(UserIntegrationToken.user_id == user_id).first()
+    if row and not rotate:
+        return row
+    new_tok = f"ip_ah_{secrets.token_urlsafe(24)}"
+    if row:
+        row.apple_health_token = new_tok
+        row.created_at = utc_now()
+    else:
+        row = UserIntegrationToken(user_id=user_id, apple_health_token=new_tok, created_at=utc_now())
+        db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _build_apple_health_webhook_url(request: Request, token: str) -> str:
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "ironpulse.kashjelly.vip"
+    return f"{scheme}://{host}/api/v1/integrations/apple-health/webhook?token={token}"
+
+
+@app.get("/api/v1/integrations/apple-health/token", response_model=AppleHealthTokenOut)
+def get_apple_health_token(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = _get_or_create_apple_health_token(db, user.id, rotate=False)
+    return AppleHealthTokenOut(
+        token=row.apple_health_token,
+        webhook_url=_build_apple_health_webhook_url(request, row.apple_health_token),
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+    )
+
+
+@app.post("/api/v1/integrations/apple-health/token/rotate", response_model=AppleHealthTokenOut)
+def rotate_apple_health_token(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = _get_or_create_apple_health_token(db, user.id, rotate=True)
+    return AppleHealthTokenOut(
+        token=row.apple_health_token,
+        webhook_url=_build_apple_health_webhook_url(request, row.apple_health_token),
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+    )
+
+
+@app.post("/api/v1/integrations/apple-health/webhook", response_model=AppleHealthWebhookOut)
+def apple_health_webhook(
+    payload: AppleHealthWebhookIn,
+    request: Request,
+    token: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Receives daily nutrition (from MyFitnessPal via Apple Health), weight, and activity from an iPhone Shortcut."""
+    tok = (token or request.headers.get("X-IronPulse-Token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=401, detail="Missing webhook token")
+    tok_row = db.query(UserIntegrationToken).filter(UserIntegrationToken.apple_health_token == tok).first()
+    if not tok_row:
+        raise HTTPException(status_code=401, detail="Invalid webhook token")
+
+    user_id = tok_row.user_id
+    tok_row.last_used_at = utc_now()
+
+    date_str = normalize_date_str(payload.date) or datetime.date.today().isoformat()
+    saved_entries: List[NutritionEntry] = []
+    nutrition_imported = 0
+
+    if payload.meals:
+        for idx, meal in enumerate(payload.meals):
+            if meal.calories <= 0 and meal.protein_g <= 0 and meal.carbs_g <= 0 and meal.fat_g <= 0:
+                continue
+            ext_id = make_external_id("ah_meal", date_str, meal.meal_slot, meal.name, idx)
+            row, created = _upsert_nutrition_entry(
+                db,
+                user_id,
+                {
+                    "date_str": date_str,
+                    "meal_slot": meal.meal_slot,
+                    "name": meal.name,
+                    "brand": payload.source_name,
+                    "calories": meal.calories,
+                    "protein_g": meal.protein_g,
+                    "carbs_g": meal.carbs_g,
+                    "fat_g": meal.fat_g,
+                    "fiber_g": meal.fiber_g,
+                    "sugar_g": meal.sugar_g,
+                    "sodium_mg": meal.sodium_mg,
+                    "source": "apple_health",
+                    "external_id": ext_id,
+                },
+            )
+            saved_entries.append(row)
+            if created:
+                nutrition_imported += 1
+    elif any(v is not None and v > 0 for v in (payload.calories, payload.protein_g, payload.carbs_g, payload.fat_g)):
+        # Single daily summary from Apple Health (idempotent upsert per day)
+        ext_id = f"ah_daily_{date_str}"
+        row, created = _upsert_nutrition_entry(
+            db,
+            user_id,
+            {
+                "date_str": date_str,
+                "meal_slot": "snacks",
+                "name": f"{payload.source_name} Daily Totals",
+                "brand": "Apple Health",
+                "calories": payload.calories or 0.0,
+                "protein_g": payload.protein_g or 0.0,
+                "carbs_g": payload.carbs_g or 0.0,
+                "fat_g": payload.fat_g or 0.0,
+                "fiber_g": payload.fiber_g,
+                "sugar_g": payload.sugar_g,
+                "sodium_mg": payload.sodium_mg,
+                "source": "apple_health",
+                "external_id": ext_id,
+            },
+        )
+        saved_entries.append(row)
+        nutrition_imported += 1 if created else 0
+
+    weight_kg = payload.weight_kg
+    if weight_kg is None and payload.weight_lb is not None:
+        weight_kg = round(payload.weight_lb * 0.45359237, 2)
+    weight_imported = False
+    if weight_kg is not None and 20.0 <= weight_kg <= 400.0:
+        wid = make_external_id("ah_wt", user_id[:8], date_str)
+        db.merge(
+            BodyMeasurement(
+                id=wid,
+                user_id=user_id,
+                measured_at=datetime.datetime.strptime(date_str, "%Y-%m-%d"),
+                body_weight=round(weight_kg, 2),
+                notes=f"Synced from {payload.source_name}",
+            )
+        )
+        weight_imported = True
+
+    biometrics_updated = False
+    if any(v is not None for v in (payload.steps, payload.active_calories, payload.resting_heart_rate, weight_kg)):
+        metric = (
+            db.query(FitbitAirMetric)
+            .filter(FitbitAirMetric.user_id == user_id, FitbitAirMetric.date_str == date_str)
+            .first()
+        )
+        if not metric:
+            metric = FitbitAirMetric(
+                user_id=user_id,
+                date_str=date_str,
+                device_name="Apple Health",
+                source_label=payload.source_name,
+            )
+            db.add(metric)
+        if payload.steps is not None:
+            metric.steps = payload.steps
+        if payload.active_calories is not None:
+            metric.calories_burned = payload.active_calories
+        if payload.resting_heart_rate is not None:
+            metric.resting_heart_rate = payload.resting_heart_rate
+        if weight_kg is not None:
+            metric.weight_kg = round(weight_kg, 2)
+        metric.synced_at = utc_now()
+        biometrics_updated = True
+
+    db.commit()
+    for row in saved_entries:
+        db.refresh(row)
+
+    return AppleHealthWebhookOut(
+        status="ok",
+        date_str=date_str,
+        nutrition_imported=nutrition_imported,
+        weight_imported=weight_imported,
+        biometrics_updated=biometrics_updated,
+        entries=[_nutrition_to_out(r) for r in saved_entries],
+    )
 
 
 @app.post("/mcp")

@@ -240,3 +240,106 @@ class FitbitMcpTestOut(BaseModel):
     status_note: Optional[str] = None
     error: Optional[str] = None
 
+
+class NutritionEntryIn(BaseModel):
+    id: Optional[str] = None
+    date_str: str  # YYYY-MM-DD
+    meal_slot: str = "snacks"
+    name: str
+    brand: Optional[str] = None
+    calories: float = 0.0
+    protein_g: float = 0.0
+    carbs_g: float = 0.0
+    fat_g: float = 0.0
+    fiber_g: Optional[float] = None
+    sugar_g: Optional[float] = None
+    sodium_mg: Optional[float] = None
+    source: str = "manual"
+    external_id: Optional[str] = None
+
+
+class NutritionEntryOut(BaseModel):
+    id: str
+    date_str: str
+    meal_slot: str
+    name: str
+    brand: Optional[str] = None
+    calories: float
+    protein_g: float
+    carbs_g: float
+    fat_g: float
+    fiber_g: Optional[float] = None
+    sugar_g: Optional[float] = None
+    sodium_mg: Optional[float] = None
+    source: str
+    external_id: Optional[str] = None
+    logged_at: datetime.datetime
+
+
+class NutritionSyncIn(BaseModel):
+    entries: List[NutritionEntryIn] = []
+
+
+class MfpCsvImportIn(BaseModel):
+    csv_text: str
+    filename: str = "myfitnesspal.csv"
+    weight_unit: str = "kg"  # kg or lb
+
+
+class MfpCsvImportOut(BaseModel):
+    detected_type: str  # nutrition, measurement, exercise, unknown
+    nutrition_imported: int = 0
+    nutrition_skipped: int = 0
+    measurements_imported: int = 0
+    exercises_imported: int = 0
+    entries: List[NutritionEntryOut] = []
+    warnings: List[str] = []
+
+
+class AppleHealthTokenOut(BaseModel):
+    token: str
+    webhook_url: str
+    created_at: datetime.datetime
+    last_used_at: Optional[datetime.datetime] = None
+
+
+class AppleHealthMealIn(BaseModel):
+    name: str = "Apple Health / MyFitnessPal"
+    meal_slot: str = "snacks"
+    calories: float = 0.0
+    protein_g: float = 0.0
+    carbs_g: float = 0.0
+    fat_g: float = 0.0
+    fiber_g: Optional[float] = None
+    sugar_g: Optional[float] = None
+    sodium_mg: Optional[float] = None
+
+
+class AppleHealthWebhookIn(BaseModel):
+    date: Optional[str] = None  # YYYY-MM-DD (defaults to today UTC)
+    calories: Optional[float] = None
+    protein_g: Optional[float] = None
+    carbs_g: Optional[float] = None
+    fat_g: Optional[float] = None
+    fiber_g: Optional[float] = None
+    sugar_g: Optional[float] = None
+    sodium_mg: Optional[float] = None
+    water_ml: Optional[int] = None
+    weight_kg: Optional[float] = None
+    weight_lb: Optional[float] = None
+    steps: Optional[int] = None
+    active_calories: Optional[int] = None
+    resting_heart_rate: Optional[int] = None
+    source_name: str = "MyFitnessPal (Apple Health)"
+    meals: List[AppleHealthMealIn] = []
+
+
+class AppleHealthWebhookOut(BaseModel):
+    status: str = "ok"
+    date_str: str
+    nutrition_imported: int = 0
+    weight_imported: bool = False
+    biometrics_updated: bool = False
+    entries: List[NutritionEntryOut] = []
+
+
