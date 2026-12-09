@@ -97,6 +97,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,6 +111,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -116,6 +120,8 @@ import coil.compose.AsyncImage
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -449,9 +455,53 @@ fun BarcodeScannerDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    var useLiveCameraViewfinder by remember { mutableStateOf(false) }
+
+    fun launchGoogleNativeScanner() {
+        errorMsg = null
+        runCatching {
+            val options = GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(
+                    Barcode.FORMAT_EAN_13,
+                    Barcode.FORMAT_EAN_8,
+                    Barcode.FORMAT_UPC_A,
+                    Barcode.FORMAT_UPC_E,
+                    Barcode.FORMAT_CODE_128,
+                    Barcode.FORMAT_ITF,
+                )
+                .enableAutoZoom()
+                .build()
+            val gmsScanner = GmsBarcodeScanning.getClient(context, options)
+            gmsScanner.startScan()
+                .addOnSuccessListener { barcode ->
+                    val raw = barcode.rawValue?.trim().orEmpty()
+                    if (raw.isNotBlank()) {
+                        manualBarcode = BarcodeNormalizer.cleanDigits(raw)
+                        lookupBarcode(raw, fromCamera = true)
+                    } else {
+                        errorMsg = "No barcode detected — try again or type the barcode below."
+                    }
+                }
+                .addOnCanceledListener {
+                    // User backed out of Google scanner cleanly
+                }
+                .addOnFailureListener { err ->
+                    errorMsg = "Google Native Scanner unavailable (${err.localizedMessage ?: "Play Services"}). Try Built-in Viewfinder, From Photo, or type the barcode below."
+                }
+        }.onFailure { err ->
+            errorMsg = "Could not start Google Scanner (${err.localizedMessage ?: "unavailable"}). Try Built-in Viewfinder or From Photo."
+        }
+    }
+
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+            .background(BgDark)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
         Column(
             modifier = Modifier
@@ -944,6 +994,54 @@ fun BarcodeScannerDialog(
                                                     },
                                                 )
                                             }
+                                        } else if (!useLiveCameraViewfinder) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(SurfaceDark)
+                                                    .padding(18.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.QrCodeScanner,
+                                                    contentDescription = null,
+                                                    tint = EmeraldPr,
+                                                    modifier = Modifier.size(48.dp),
+                                                )
+                                                Spacer(Modifier.height(10.dp))
+                                                Text(
+                                                    "Instant Barcode Scanner",
+                                                    color = TextPrimary,
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    "Uses Google's native hardware scanner with auto-zoom & torch — fast and crash-free on Samsung & Pixel.",
+                                                    color = TextMuted,
+                                                    fontSize = 12.sp,
+                                                )
+                                                Spacer(Modifier.height(16.dp))
+                                                Button(
+                                                    onClick = { launchGoogleNativeScanner() },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                ) {
+                                                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.Black)
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text("Scan Barcode Now", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                                }
+                                                Spacer(Modifier.height(8.dp))
+                                                OutlinedButton(
+                                                    onClick = { useLiveCameraViewfinder = true },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ) {
+                                                    Text("Use Built-in Live Viewfinder", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
                                         } else {
                                             CameraBarcodePreview(
                                                 torchEnabled = torchOn,
@@ -955,7 +1053,7 @@ fun BarcodeScannerDialog(
                                             )
                                         }
 
-                                        if (barcodeCameraError == null) {
+                                        if (barcodeCameraError == null && (barcodePreviewContent != null || useLiveCameraViewfinder)) {
                                             // Animated Scanning Laser Viewfinder
                                             val infiniteTransition = rememberInfiniteTransition(label = "scan_laser")
                                             val laserProgress by infiniteTransition.animateFloat(
@@ -2075,7 +2173,7 @@ private fun CameraBarcodePreview(
                 factory = { ctx ->
                     val previewView = try {
                         PreviewView(ctx).apply {
-                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                         }
                     } catch (_: Throwable) {
                         reportCameraError("Camera preview unavailable on this device. You can still type a barcode, scan from a photo, search, or use your Vault.")

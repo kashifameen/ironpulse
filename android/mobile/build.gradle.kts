@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "3.6.0"
+        versionCode = 17
+        versionName = "3.7.0"
     }
 
     signingConfigs {
@@ -100,6 +100,7 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     // Coil for animated GIFs, exercise demos & scanned food product photos
     implementation("io.coil-kt:coil-compose:2.7.0")

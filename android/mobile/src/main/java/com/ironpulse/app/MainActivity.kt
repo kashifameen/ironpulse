@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.ironpulse.app.data.CrashReporter.install(this)
         if (savedInstanceState == null) {
             consumeDeepLinkIntent(intent)
         }
@@ -270,6 +271,7 @@ private fun IronPulseApp(
         NavTab("Progress", Icons.Default.Insights),
     )
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = BgDark,
         topBar = {
@@ -551,5 +553,6 @@ private fun IronPulseApp(
             onInstallNow = { vm.installDownloadedUpdate() },
             onDismiss = { vm.dismissUpdateDialog() },
         )
+    }
     }
 }
