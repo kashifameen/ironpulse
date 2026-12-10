@@ -14,7 +14,7 @@ def test_pwa_root_and_ios_meta_served():
     assert "/icons/apple-touch-icon.png" in res.text
 
 
-def test_pwa_manifest_service_worker_icons_and_quotes():
+def test_pwa_manifest_service_worker_and_icons():
     manifest = client.get("/manifest.json")
     assert manifest.status_code == 200
     body = manifest.json()
@@ -29,10 +29,6 @@ def test_pwa_manifest_service_worker_icons_and_quotes():
     icon = client.get("/icons/apple-touch-icon.png")
     assert icon.status_code == 200
     assert icon.content[:4] == b"\x89PNG"
-
-    quotes = client.get("/data/quotes.json")
-    assert quotes.status_code == 200
-    assert len(quotes.json()) == 100
 
 
 def test_clean_cooking_embedded_served_and_health_intact():

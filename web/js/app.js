@@ -86,7 +86,6 @@
       measurements: [],
       fitbit: null,
       fitbitHistory: [],
-      quoteOffset: 0,
     };
   }
 
@@ -113,7 +112,6 @@
   let currentTab = 'today';
   let mealsSubTab = 'tracker'; // tracker | cooking
   let plansSubTab = 'plan'; // plan | discover | exercises
-  let quotes = [];
   let exercisesCache = [];
   let programsCache = [];
   let deferredInstallPrompt = null;
@@ -250,19 +248,6 @@
     });
     saveState();
     render();
-  }
-
-  function getDailyQuote() {
-    if (!quotes.length) {
-      return {
-        quote: 'Train the body with consistency; strength is built in the reps nobody sees.',
-        author: 'IronPulse',
-        category: 'Physical Discipline',
-      };
-    }
-    const dayIdx = Math.floor(Date.now() / 86400000);
-    const idx = (dayIdx + (state.quoteOffset || 0)) % quotes.length;
-    return quotes[idx];
   }
 
   function checkHalalIngredients(text) {
@@ -1854,7 +1839,6 @@
     const remCals = targets.calories - summary.calories;
     const t = todayKey();
     const doneHabits = state.reminders.filter((r) => (r.completedDates || []).includes(t)).length;
-    const quote = getDailyQuote();
     const todayDoneWk = state.history.find((h) => h.dateKey === t);
     const nextRoutine = state.plan.routines[0];
     const showInstallBanner = !isStandaloneMode() && (isIosSafari() || deferredInstallPrompt);
@@ -1973,16 +1957,6 @@
             <div class="metric-tile"><div class="metric-label">Readiness</div><div class="metric-val tabular">${state.fitbit.readiness_score || '—'}</div></div>
           </div>
         ` : `<p class="card-sub">Sign in to your IronPulse account to pull Fitbit Air steps, resting HR, HRV, sleep &amp; readiness directly over HTTPS.</p>`}
-      </section>
-
-      <!-- 100 Curated Physical Discipline Quotes -->
-      <section class="card quote-card" id="quote-card">
-        <div class="row-between">
-          <div class="card-eyebrow" style="color:var(--accent-amber)">${esc(quote.category || 'DAILY DISCIPLINE')}</div>
-          <span style="font-size:11px;color:var(--text-muted)">Tap for next</span>
-        </div>
-        <p class="quote-text">“${esc(quote.quote)}”</p>
-        <div class="quote-author">— ${esc(quote.author)}</div>
       </section>
     `;
   }
@@ -2334,8 +2308,6 @@
       }
       const bFit = main.querySelector('#btn-today-fitbit-sync');
       if (bFit) bFit.onclick = syncFitbitNow;
-      const qCard = main.querySelector('#quote-card');
-      if (qCard) qCard.onclick = () => { state.quoteOffset = (state.quoteOffset || 0) + 1; saveState(); render(); };
     }
 
     if (currentTab === 'workout') {
@@ -2676,12 +2648,6 @@
         render();
       };
     });
-
-    // Load 100 curated quotes
-    try {
-      const qr = await fetch('/data/quotes.json');
-      if (qr.ok) quotes = await qr.json();
-    } catch (_) {}
 
     // Pull any synced MyFitnessPal / Health Connect / Apple Health meals if signed in
     if (state.auth.token) {

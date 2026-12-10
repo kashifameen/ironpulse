@@ -107,15 +107,6 @@
         </service>
 
         <receiver
-            android:name=".service.DailyMotivationReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.ironpulse.DAILY_MOTIVATION" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
             android:name=".service.CustomReminderReceiver"
             android:exported="false">
             <intent-filter>

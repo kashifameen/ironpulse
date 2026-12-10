@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ironpulse.app.IronPulseViewModel
-import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.ui.components.SwapExerciseDialog
 import com.ironpulse.app.ui.theme.AmberSecondary
 import com.ironpulse.app.ui.theme.BgDark
@@ -124,10 +123,7 @@ fun PlanScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var importStatus by remember { mutableStateOf<String?>(null) }
-    var quoteOffset by remember { mutableIntStateOf(0) }
-    val planCurated = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset + 3) }
-    val planQuote = planCurated.text
-    val planQuoteAuthor = planCurated.attribution
+
 
     // Discover filters
     var discoverFilter by remember { mutableStateOf("all") }
@@ -185,40 +181,6 @@ fun PlanScreen(
             ) {
                 when (subTab) {
                     0 -> {
-                    // Vibrant Plan Motivation Quote Card (tap to shuffle!)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(QuotePurpleGradient)
-                            .border(1.dp, MagentaAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                            .clickable { quoteOffset++ }
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(planCurated.badge, color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = "\"$planQuote\"",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Medium,
-                                    lineHeight = 18.sp,
-                                )
-                                Text("— $planQuoteAuthor", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
-                            }
-                            Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr, modifier = Modifier.size(18.dp))
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
                     // MY ACTIVE PLAN
                     activePlan?.let { plan ->
                         Box(

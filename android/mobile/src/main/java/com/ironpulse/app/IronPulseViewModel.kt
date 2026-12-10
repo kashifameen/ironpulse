@@ -39,7 +39,6 @@ import com.ironpulse.app.data.WearSyncBridge
 import com.ironpulse.app.data.WeightTrendPoint
 import com.ironpulse.app.service.BiometricsSyncScheduler
 import com.ironpulse.app.service.CustomReminderScheduler
-import com.ironpulse.app.service.MotivationScheduler
 import com.ironpulse.app.service.RestTimerService
 import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.shared.ActiveExerciseLog
@@ -261,9 +260,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         wearBridge.startListening()
         refreshConnectedWatch()
         val s = _settings.value
-        if (s.dailyMotivationEnabled) {
-            runCatching { MotivationScheduler.schedule(app, s.motivationHour, s.motivationMinute) }
-        }
+
         runCatching { BiometricsSyncScheduler.schedulePeriodic(app, s.biometricsAutoSyncEnabled) }
         runCatching { CustomReminderScheduler.rescheduleAll(app, _dailyReminders.value) }
         refreshHealthConnectState()
@@ -1782,18 +1779,6 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         _settings.value = updated
         val ctx = getApplication<Application>()
 
-        if (
-            updated.dailyMotivationEnabled != prev.dailyMotivationEnabled ||
-            updated.motivationHour != prev.motivationHour ||
-            updated.motivationMinute != prev.motivationMinute
-        ) {
-            if (updated.dailyMotivationEnabled) {
-                runCatching { MotivationScheduler.schedule(ctx, updated.motivationHour, updated.motivationMinute) }
-            } else {
-                runCatching { MotivationScheduler.cancel(ctx) }
-            }
-        }
-
         if (updated.biometricsAutoSyncEnabled != prev.biometricsAutoSyncEnabled) {
             runCatching { BiometricsSyncScheduler.schedulePeriodic(ctx, updated.biometricsAutoSyncEnabled) }
         }
@@ -1966,9 +1951,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun sendTestMotivationNow() {
-        MotivationScheduler.sendTestNow(getApplication())
-    }
+
 
     fun authenticateServer(email: String, password: String, username: String, isRegister: Boolean) {
         viewModelScope.launch {

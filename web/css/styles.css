@@ -483,27 +483,6 @@ html, body {
   text-decoration: line-through;
 }
 
-/* Quote Card */
-.quote-card {
-  background: linear-gradient(145deg, #161f30 0%, #101723 100%);
-  border: 1px solid var(--border-strong);
-  cursor: pointer;
-}
-
-.quote-text {
-  margin: 8px 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.48;
-  color: var(--text-primary);
-}
-
-.quote-author {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--accent-amber);
-}
-
 /* Inputs */
 .field-label {
   display: block;

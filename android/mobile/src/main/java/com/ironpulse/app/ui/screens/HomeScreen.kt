@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
 import com.ironpulse.app.data.AppUpdateState
 import com.ironpulse.app.data.AppUpdater
-import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.components.MuscleRecoveryHeatmap
 import com.ironpulse.app.ui.theme.AmberSecondary
@@ -140,10 +139,7 @@ fun HomeScreen(
     val nextRoutine = remember(activePlan, history) { vm.nextSuggestedRoutine() }
     val existingCheckIn = remember(checkIns) { vm.todayCheckIn() }
 
-    var quoteOffset by remember { mutableIntStateOf(0) }
-    val homeCurated = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset) }
-    val quote = homeCurated.text
-    val quoteTag = homeCurated.attribution
+
 
     var showCheckInForm by remember { mutableStateOf(false) }
     var energy by remember(existingCheckIn) { mutableIntStateOf(existingCheckIn?.energy ?: 4) }
@@ -675,50 +671,6 @@ fun HomeScreen(
                             Text("500 Recipes", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
-                }
-            }
-        }
-
-        // Vibrant Daily Islamic Gym Motivation Quote Card (tap to shuffle 50+ quotes!)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(QuotePurpleGradient)
-                .border(1.dp, MagentaAccent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                .clickable { quoteOffset++ }
-                .padding(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${homeCurated.badge} • DAILY DISCIPLINE",
-                        color = GoldPr,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = "\"$quote\"",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 21.sp,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "— $quoteTag",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                IconButton(onClick = { quoteOffset++ }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr)
                 }
             }
         }

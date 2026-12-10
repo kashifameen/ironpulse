@@ -214,9 +214,9 @@ private val GUIDE_PAGES = listOf(
     ),
     GuidePage(
         shortTab = "Widgets & Help",
-        badge = "FEATURE 6 OF 6 • WIDGETS, DISCIPLINE & HELP",
-        title = "Home Widgets, Reminders & Quotes",
-        subtitle = "Pin instant home-screen trackers, stay locked in between sets—and revisit this guide anytime.",
+        badge = "FEATURE 6 OF 6 • WIDGETS & HELP",
+        title = "Home Widgets, Reminders & Help",
+        subtitle = "Pin instant home-screen trackers, set custom reminders, and revisit this guide anytime.",
         icon = Icons.Default.FormatQuote,
         accent = PurpleAccent,
         gradient = QuotePurpleGradient,
@@ -224,14 +224,6 @@ private val GUIDE_PAGES = listOf(
             GuideTip(
                 title = "🧩 Home Screen Widgets & Custom Reminders",
                 detail = "Pin 4 live widgets right from the ⋮ menu → Widgets & Reminders (or Today → Widgets): +250ml/+500ml/+1L Water Tracker, Macros & Workout Today, tap-to-check Daily Reminders & Habits (with optional daily notifications), and live Watch & Fitbit Air Metrics.",
-            ),
-            GuideTip(
-                title = "100 Authentic Physical Discipline Quotes",
-                detail = "Tap any quote banner on Today, Workout, or Plans to shuffle 100 concise, primary-source quotes from Classical Stoics, Islamic Scholars & Strength Pioneers.",
-            ),
-            GuideTip(
-                title = "Daily Gym Motivation Reminders",
-                detail = "Turn on scheduled notifications in Settings to get a daily training reminder tailored to your split and streak.",
             ),
             GuideTip(
                 title = "⬇️ Built-In In-App Auto-Updater",

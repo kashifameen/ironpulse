@@ -53,7 +53,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironpulse.app.IronPulseViewModel
-import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.BorderSubtle
@@ -150,9 +149,7 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
     var experienceLevel by remember { mutableStateOf(settings.experienceLevel) }
     var autoBuildPlan by remember { mutableStateOf(true) }
 
-    val welcomeCurated = remember { MotivationLibrary.curatedQuoteForToday(0) }
-    val welcomeQuote = welcomeCurated.text
-    val welcomeAuthor = welcomeCurated.attribution
+
 
     Column(
         modifier = Modifier
@@ -391,28 +388,6 @@ fun OnboardingScreen(vm: IronPulseViewModel) {
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     )
-                }
-            }
-
-            // Motivational Quote Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(QuotePurpleGradient)
-                    .border(1.dp, MagentaAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${welcomeCurated.badge} • DAY ONE", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        text = "\"$welcomeQuote\"",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 19.sp,
-                    )
-                    Text("— $welcomeAuthor", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
                 }
             }
 

@@ -1,11 +1,10 @@
-const CACHE_NAME = 'ironpulse-pwa-v4';
+const CACHE_NAME = 'ironpulse-pwa-v5';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
   '/css/styles.css',
   '/js/app.js',
-  '/data/quotes.json',
   '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png'

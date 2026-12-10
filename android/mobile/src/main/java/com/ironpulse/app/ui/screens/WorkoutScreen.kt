@@ -82,7 +82,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ironpulse.app.IronPulseViewModel
-import com.ironpulse.app.data.MotivationLibrary
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.ui.components.PlateCalculatorDialog
@@ -140,11 +139,6 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     var inspectMode by remember { mutableStateOf<WorkoutInspectMode?>(null) }
     var editNoteIndex by remember { mutableStateOf<Int?>(null) }
     var holdTimerExerciseName by remember { mutableStateOf<String?>(null) }
-    var quoteOffset by remember { mutableIntStateOf(0) }
-
-    val curatedQuote = remember(quoteOffset) { MotivationLibrary.curatedQuoteForToday(quoteOffset + 7) }
-    val quote = curatedQuote.text
-    val quoteAuthor = curatedQuote.attribution
 
     // Auto-dismiss live PR celebration banner after 7 seconds
     LaunchedEffect(prBanner) {
@@ -191,37 +185,6 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(8.dp))
-
-            // Vibrant Pre-Workout Quote Banner
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(QuotePurpleGradient)
-                    .border(1.dp, MagentaAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                    .clickable { quoteOffset++ }
-                    .padding(18.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("${curatedQuote.badge} • PRE-WORKOUT", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                        Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = "\"$quote\"",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 22.sp,
-                    )
-                    Text("— $quoteAuthor", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
 
             // RP Hypertrophy / JEFIT 1-Tap Mesocycle Deload Week Toggle
             Row(
@@ -485,42 +448,8 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Mid-workout motivation quote banner (tap to shuffle!)
-                    item(key = "mid_workout_quote") {
+                    item(key = "mid_workout_tip") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(QuotePurpleGradient)
-                                    .border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                    .clickable { quoteOffset++ }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = curatedQuote.badge,
-                                        color = GoldPr,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                    Text(
-                                        text = "\"$quote\"",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontStyle = FontStyle.Italic,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "— $quoteAuthor (tap to shuffle)",
-                                        color = Color.White.copy(alpha = 0.7f),
-                                        fontSize = 10.sp,
-                                    )
-                                }
-                                Icon(Icons.Default.Refresh, contentDescription = "Next quote", tint = GoldPr, modifier = Modifier.size(16.dp))
-                            }
                             if (workout.exercises.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
@@ -624,9 +553,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                 val progress = if (workout.restTotalSeconds > 0) {
                     workout.restRemainingSeconds.toFloat() / workout.restTotalSeconds.toFloat()
                 } else 0f
-                val hype = remember(workout.restTotalSeconds, workout.completedSetsCount) {
-                    MotivationLibrary.restHypeFor(workout.completedSetsCount)
-                }
+                val hype = "Recover for your next set"
 
                 Box(
                     modifier = Modifier
@@ -1458,7 +1385,7 @@ private fun WorkoutSummaryDialog(
     onSaveAsRoutine: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val cheer = remember(completed.id) { MotivationLibrary.randomFinishCheer() }
+    val cheer = "Session saved to your training log."
     val estCalories = ((completed.durationSeconds / 60.0) * 6.5).toInt().coerceAtLeast(15)
     var savedRoutine by remember(completed.id) { mutableStateOf(false) }
 
