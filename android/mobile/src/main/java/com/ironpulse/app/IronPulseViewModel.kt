@@ -112,6 +112,28 @@ data class ActiveWorkoutState(
 }
 
 class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
+    /**
+     * File writes run on one background thread, in the order they were requested, so the screen
+     * never waits on disk. The scope outlives the ViewModel so a queued write still lands.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val writeScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+    )
+    @Volatile private var lastWrite: kotlinx.coroutines.Job? = null
+
+    private fun persist(block: () -> Unit) {
+        lastWrite = writeScope.launch {
+            runCatching(block).onFailure { android.util.Log.e("IronPulse", "Background save failed", it) }
+        }
+    }
+
+    /** Waits for queued writes; for code that reads the files straight after (backup, unit switch, tests). */
+    internal fun flushWrites() {
+        val job = lastWrite ?: return
+        if (!job.isCompleted) kotlinx.coroutines.runBlocking { job.join() }
+    }
+
 
     private val repo = ExerciseRepository(app)
     private val programRepo = CommunityProgramRepository(app)
@@ -136,7 +158,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         store.loadActivePlan() ?: programRepo.adoptProgram(
             programRepo.loadBundled().firstOrNull { it.id == "classic_bro_split_5day" }
                 ?: programRepo.loadBundled().first()
-        ).also { store.saveActivePlan(it) }
+        ).also { plan -> persist { store.saveActivePlan(plan) } }
     )
     val activePlan: StateFlow<WorkoutPlan?> = _activePlan.asStateFlow()
 
@@ -574,11 +596,15 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dailyMacroTargets(): DailyMacroTargets {
         val isTraining = _workout.value.isActive || todayRoutine() != null
+        val settings = _settings.value
+        val adaptive = if (settings.adaptiveAutoUpdate) adaptiveExpenditure().takeIf { it.hasEnoughData } else null
         return NutritionEngine.calculateTargets(
-            settings = _settings.value,
+            settings = settings,
             latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
             isTrainingDay = isTraining,
             biometrics = _fitbitSnapshot.value,
+            adaptiveCalories = adaptive?.suggestedCalories,
+            trainingDaysPerWeek = _activePlan.value?.trainingDays?.size ?: 0,
         )
     }
 
@@ -593,6 +619,19 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         NutritionEngine.summarizeDay(_nutritionLogs.value, todayDateKey())
 
     fun todayWaterMl(): Int = _settings.value.dailyWaterMlByDate[todayDateKey()] ?: 0
+
+    fun nutritionEntriesFor(dateKey: String): List<NutritionLogEntry> =
+        _nutritionLogs.value.filter { it.dateKey == dateKey }
+
+    fun macroSummaryFor(dateKey: String): DailyMacroSummary =
+        NutritionEngine.summarizeDay(_nutritionLogs.value, dateKey)
+
+    fun waterMlFor(dateKey: String): Int = _settings.value.dailyWaterMlByDate[dateKey] ?: 0
+
+    fun weeklyNutritionStats(endDateKey: String = todayDateKey()): com.ironpulse.app.data.WeeklyNutritionStats {
+        val t = dailyMacroTargets()
+        return NutritionEngine.weeklyStats(_nutritionLogs.value, endDateKey, t.targetCalories, t.targetProteinGrams)
+    }
 
     fun addWaterMl(deltaMl: Int) {
         val (updated, _) = store.addWaterMlAtomic(deltaMl, todayDateKey())
@@ -614,8 +653,18 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
 
     /** Apply the MacroFactor adaptive calorie target in 1 tap. */
+    /** Turns on the adaptive target: it keeps following the weight trend instead of freezing [newCalories]. */
+    @Suppress("UNUSED_PARAMETER")
     fun applyAdaptiveCalorieTarget(newCalories: Int) {
-        updateSettings { it.copy(customCalorieTarget = newCalories.coerceIn(1200, 5000)) }
+        updateSettings { it.copy(customCalorieTarget = null, adaptiveAutoUpdate = true) }
+    }
+
+    fun setAdaptiveAutoUpdate(enabled: Boolean) {
+        updateSettings { it.copy(adaptiveAutoUpdate = enabled) }
+    }
+
+    fun setTrainingDayCarbCycling(enabled: Boolean) {
+        updateSettings { it.copy(trainingDayCarbCycling = enabled) }
     }
 
     /** MyFitnessPal: 5-week projected weight ("If every day were like today..."). */
@@ -677,7 +726,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         val next = (listOf(meal) + _customMeals.value).take(30)
         _customMeals.value = next
-        store.saveCustomMeals(next)
+        persist { store.saveCustomMeals(next) }
         return true
     }
 
@@ -699,7 +748,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCustomMeal(mealId: String) {
         val next = _customMeals.value.filterNot { it.id == mealId }
         _customMeals.value = next
-        store.saveCustomMeals(next)
+        persist { store.saveCustomMeals(next) }
     }
 
     /** Hevy / LoseIt: Save a private timestamped Progress Photo inside Body Tracker. */
@@ -716,7 +765,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         val next = (listOf(entry) + _progressPhotos.value).take(60)
         _progressPhotos.value = next
-        store.saveProgressPhotos(next)
+        persist { store.saveProgressPhotos(next) }
     }
 
     fun deleteProgressPhoto(photoId: String) {
@@ -724,7 +773,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         removed?.let { runCatching { java.io.File(it.filePath).delete() } }
         val next = _progressPhotos.value.filterNot { it.id == photoId }
         _progressPhotos.value = next
-        store.saveProgressPhotos(next)
+        persist { store.saveProgressPhotos(next) }
     }
 
     suspend fun lookupFoodBarcode(
@@ -762,9 +811,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 BarcodeNormalizer.matchesSameGtin(it.barcode, cleanProd.barcode)
             }).take(300)
             _barcodeCache.value = next
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { store.saveBarcodeCache(_barcodeCache.value) }
-            }
+            persist { store.saveBarcodeCache(_barcodeCache.value) }
         }
     }
 
@@ -783,7 +830,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             }
         }).take(250)
         _customBarcodedFoods.value = next
-        store.saveCustomBarcodedFoods(next)
+        persist { store.saveCustomBarcodedFoods(next) }
         if (savedDigits.length >= 6) {
             cacheBarcodedProduct(saved)
         }
@@ -796,10 +843,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             cache = _barcodeCache.value,
         )
         _customBarcodedFoods.value = nextVault
-        store.saveCustomBarcodedFoods(nextVault)
+        persist { store.saveCustomBarcodedFoods(nextVault) }
         if (nextCache.size != _barcodeCache.value.size) {
             _barcodeCache.value = nextCache
-            store.saveBarcodeCache(nextCache)
+            persist { store.saveBarcodeCache(nextCache) }
         }
     }
 
@@ -830,7 +877,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             }).take(25)
         }
         _recentFoods.value = nextRecent
-        store.saveRecentFoods(nextRecent)
+        persist { store.saveRecentFoods(nextRecent) }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
@@ -869,7 +916,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             it.barcode == cleanProd.barcode && it.name.equals(cleanProd.name, ignoreCase = true)
         }).take(25)
         _recentFoods.value = nextRecent
-        store.saveRecentFoods(nextRecent)
+        persist { store.saveRecentFoods(nextRecent) }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
@@ -997,7 +1044,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         val nextCustom = listOf(custom) + _customExercises.value
         _customExercises.value = nextCustom
-        store.saveCustomExercises(nextCustom)
+        persist { store.saveCustomExercises(nextCustom) }
         _allExercises.value = (bundledExercises + nextCustom).sortedBy { it.name }
         return custom
     }
@@ -1075,7 +1122,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val entry = DailyCheckIn(key, energy, sleep, soreness, bodyWeight)
         val updated = listOf(entry) + _checkIns.value.filterNot { it.dateKey == key }
         _checkIns.value = updated
-        store.saveCheckIns(updated)
+        persist { store.saveCheckIns(updated) }
         if (bodyWeight != null && bodyWeight > 0.0) {
             logMeasurement(bodyWeight = bodyWeight, notes = "Daily check-in")
         }
@@ -1103,7 +1150,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         val updated = listOf(entry) + _measurements.value
         _measurements.value = updated
-        store.saveMeasurements(updated)
+        persist { store.saveMeasurements(updated) }
         if (_settings.value.autoSyncEnabled && _settings.value.authToken.isNotBlank()) {
             syncNow(silent = true)
         }
@@ -1124,14 +1171,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             equipmentProfile = equipmentProfile,
             experienceLevel = experienceLevel,
         )
-        store.saveActivePlan(plan)
+        persist { store.saveActivePlan(plan) }
         _activePlan.value = plan
         updateSettings { it.copy(weeklyWorkoutGoal = plan.daysPerWeek) }
     }
 
     fun adoptCommunityProgram(program: CommunityProgram, customDays: List<String>? = null) {
         val plan = programRepo.adoptProgram(program, customDays)
-        store.saveActivePlan(plan)
+        persist { store.saveActivePlan(plan) }
         _activePlan.value = plan
         updateSettings { it.copy(weeklyWorkoutGoal = plan.daysPerWeek) }
     }
@@ -1157,63 +1204,86 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun importPlanJson(rawJson: String): Result<WorkoutPlan> {
         val res = programRepo.importPlanJson(rawJson)
         res.onSuccess { plan ->
-            store.saveActivePlan(plan)
+            persist { store.saveActivePlan(plan) }
             _activePlan.value = plan
         }
         return res
     }
 
-    fun addExerciseToRoutine(routineId: String, exercise: Exercise) {
+    /** Applies [transform] to one routine of the active plan, marks the plan as hand-edited and saves it. */
+    private fun editRoutine(routineId: String, transform: (WorkoutRoutine) -> WorkoutRoutine) {
         val plan = _activePlan.value ?: return
+        val routines = plan.routines.map { r -> if (r.id == routineId) transform(r) else r }
+        val weekOrder = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+        val days = routines.map { it.dayOfWeek }.filter { it in weekOrder }.distinct().sortedBy { weekOrder.indexOf(it) }
         val updated = plan.copy(
-            routines = plan.routines.map { r ->
-                if (r.id != routineId) r
-                else r.copy(
-                    exercises = r.exercises + RoutineExercise(
-                        exerciseId = exercise.id,
-                        exerciseName = exercise.name,
-                        targetSets = 3,
-                        targetReps = "8-12",
-                        restSeconds = _settings.value.defaultRestSeconds,
-                    )
-                )
-            }
+            customized = true,
+            routines = routines,
+            trainingDays = days.ifEmpty { plan.trainingDays },
+            daysPerWeek = if (days.isEmpty()) plan.daysPerWeek else days.size,
         )
-        store.saveActivePlan(updated)
         _activePlan.value = updated
+        persist { store.saveActivePlan(updated) }
     }
 
-    fun swapExerciseInRoutine(routineId: String, exerciseIndex: Int, replacement: Exercise) {
-        val plan = _activePlan.value ?: return
-        val updated = plan.copy(
-            routines = plan.routines.map { r ->
-                if (r.id != routineId) r
-                else r.copy(
-                    exercises = r.exercises.mapIndexed { idx, old ->
-                        if (idx != exerciseIndex) old
-                        else old.copy(
-                            exerciseId = replacement.id,
-                            exerciseName = replacement.name,
-                            notes = _settings.value.exerciseNotes[replacement.id].orEmpty(),
-                        )
-                    }
-                )
-            }
+    fun addExerciseToRoutine(routineId: String, exercise: Exercise) = editRoutine(routineId) { r ->
+        r.copy(
+            exercises = r.exercises + RoutineExercise(
+                exerciseId = exercise.id,
+                exerciseName = exercise.name,
+                targetSets = 3,
+                targetReps = "8-12",
+                restSeconds = _settings.value.defaultRestSeconds,
+            ),
         )
-        store.saveActivePlan(updated)
-        _activePlan.value = updated
     }
 
-    fun removeExerciseFromRoutine(routineId: String, exerciseIndex: Int) {
-        val plan = _activePlan.value ?: return
-        val updated = plan.copy(
-            routines = plan.routines.map { r ->
-                if (r.id != routineId) r
-                else r.copy(exercises = r.exercises.filterIndexed { i, _ -> i != exerciseIndex })
-            }
+    fun swapExerciseInRoutine(routineId: String, exerciseIndex: Int, replacement: Exercise) = editRoutine(routineId) { r ->
+        r.copy(
+            exercises = r.exercises.mapIndexed { idx, old ->
+                if (idx != exerciseIndex) old
+                else old.copy(
+                    exerciseId = replacement.id,
+                    exerciseName = replacement.name,
+                    notes = _settings.value.exerciseNotes[replacement.id].orEmpty(),
+                )
+            },
         )
-        store.saveActivePlan(updated)
-        _activePlan.value = updated
+    }
+
+    fun removeExerciseFromRoutine(routineId: String, exerciseIndex: Int) = editRoutine(routineId) { r ->
+        r.copy(exercises = r.exercises.filterIndexed { i, _ -> i != exerciseIndex })
+    }
+
+    /** Sets, reps, rest and notes for one exercise in a routine, clamped to sane ranges. */
+    fun updateRoutineExercise(
+        routineId: String,
+        exerciseIndex: Int,
+        sets: Int,
+        reps: String,
+        restSeconds: Int,
+        notes: String,
+    ) = editRoutine(routineId) { r ->
+        r.copy(
+            exercises = r.exercises.mapIndexed { idx, old ->
+                if (idx != exerciseIndex) old
+                else old.copy(
+                    targetSets = sets.coerceIn(1, 10),
+                    targetReps = reps.trim().ifBlank { old.targetReps }.take(12),
+                    restSeconds = restSeconds.coerceIn(15, 600),
+                    notes = notes.take(500),
+                )
+            },
+        )
+    }
+
+    fun moveRoutineExercise(routineId: String, from: Int, to: Int) = editRoutine(routineId) { r ->
+        if (from !in r.exercises.indices || to !in r.exercises.indices || from == to) r
+        else r.copy(exercises = r.exercises.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun updateRoutineDetails(routineId: String, name: String, dayOfWeek: String) = editRoutine(routineId) { r ->
+        r.copy(name = name.trim().ifBlank { r.name }.take(60), dayOfWeek = dayOfWeek)
     }
 
     /** Starts a routine and auto-populates EVERY set with previous history + smart progressive overload targets! */
@@ -1616,7 +1686,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             },
         )
         val updated = plan.copy(routines = plan.routines + newRoutine)
-        store.saveActivePlan(updated)
+        persist { store.saveActivePlan(updated) }
         _activePlan.value = updated
     }
 
@@ -1817,8 +1887,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 .filter { ex -> ex.sets.isNotEmpty() },
         )
         val newHistory = listOf(completed) + _history.value
-        store.saveHistory(newHistory)
-        store.clearActiveWorkout()
+        persist { store.saveHistory(newHistory) }
+        persist { store.clearActiveWorkout() }
         _history.value = newHistory
         _lastFinishedSummary.value = completed
         exportWorkoutToHealthConnect(completed)
@@ -1860,7 +1930,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         restJob?.cancel()
         sendRestServiceAction(RestTimerService.ACTION_STOP, 0, "")
         _workout.value = ActiveWorkoutState()
-        store.clearActiveWorkout()
+        persist { store.clearActiveWorkout() }
         pushWearSnapshot()
         syncActiveWorkoutWidgetCache()
     }
@@ -1888,7 +1958,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCompletedWorkout(workoutId: String) {
         val next = _history.value.filterNot { it.id == workoutId }
         if (next.size == _history.value.size) return
-        store.saveHistory(next)
+        persist { store.saveHistory(next) }
         _history.value = next
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
@@ -1897,6 +1967,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun setWeightUnit(unit: String) {
         val before = _settings.value.weightUnit
         if (before.equals(unit, ignoreCase = true)) return
+        flushWrites()
         val updated = store.convertWeightUnit(unit)
         val f = if (updated.weightUnit == "lb") LocalStore.KG_TO_LB else 1.0 / LocalStore.KG_TO_LB
         fun c(v: Double): Double = (v * f * 100.0).roundToInt() / 100.0
@@ -1915,10 +1986,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Full JSON backup of all user data (secrets stripped). */
-    fun exportBackupJson(): String = store.exportAllData()
+    fun exportBackupJson(): String {
+        flushWrites()
+        return store.exportAllData()
+    }
 
     /** Restores a JSON backup and reloads every screen's state. */
     fun importBackupJson(text: String): Result<Int> = runCatching {
+        flushWrites()
         val count = store.importAllData(text)
         _settings.value = store.loadSettings()
         store.loadActivePlan()?.let { _activePlan.value = it }
@@ -2006,7 +2081,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             presetKey = presetKey,
         )
         val updated = current + reminder
-        store.saveDailyReminders(updated)
+        persist { store.saveDailyReminders(updated) }
         _dailyReminders.value = updated
         val app = getApplication<Application>()
         if (reminder.enabled && reminder.notifyEnabled) {
@@ -2024,7 +2099,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             notifyMinute = updated.notifyMinute.coerceIn(0, 59),
         )
         val next = current.map { if (it.id == normalized.id) normalized else it }
-        store.saveDailyReminders(next)
+        persist { store.saveDailyReminders(next) }
         _dailyReminders.value = next
         val app = getApplication<Application>()
         if (normalized.enabled && normalized.notifyEnabled) {
@@ -2040,7 +2115,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val next = current.filterNot { it.id == id }
             .sortedBy { it.sortOrder }
             .mapIndexed { idx, item -> item.copy(sortOrder = idx) }
-        store.saveDailyReminders(next)
+        persist { store.saveDailyReminders(next) }
         _dailyReminders.value = next
         val app = getApplication<Application>()
         runCatching { CustomReminderScheduler.cancel(app, id) }
@@ -2056,7 +2131,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val item = sorted.removeAt(idx)
         sorted.add(targetIdx, item)
         val reindexed = sorted.mapIndexed { i, r -> r.copy(sortOrder = i) }
-        store.saveDailyReminders(reindexed)
+        persist { store.saveDailyReminders(reindexed) }
         _dailyReminders.value = reindexed
         runCatching { IronPulseWidgetUpdater.refreshHabitsWidgets(getApplication()) }
     }
@@ -2222,7 +2297,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private fun restoreActiveWorkout() {
         val saved = runCatching { store.loadActiveWorkout() }.getOrNull() ?: return
         if (!saved.isActive || saved.startedAtEpochMs <= 0L) {
-            store.clearActiveWorkout()
+            persist { store.clearActiveWorkout() }
             return
         }
         _workout.value = saved.copy(

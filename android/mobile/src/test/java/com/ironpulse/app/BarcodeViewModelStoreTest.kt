@@ -201,6 +201,7 @@ class BarcodeViewModelStoreTest {
 
         assertTrue(vm.customBarcodedFoods.value.none { it.name == "My Vault Whey Isolate" })
         assertTrue(vm.barcodeCache.value.none { it.name == "My Vault Whey Isolate" })
+        vm.flushWrites() // saves now run on a background writer
         assertTrue(store.loadCustomBarcodedFoods().none { it.name == "My Vault Whey Isolate" })
         assertTrue(store.loadBarcodeCache().none { it.name == "My Vault Whey Isolate" })
 

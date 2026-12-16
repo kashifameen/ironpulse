@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -123,6 +125,13 @@ fun PlanScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var importStatus by remember { mutableStateOf<String?>(null) }
+    var editExercise by remember { mutableStateOf<Pair<String, Int>?>(null) } // routineId, exercise index
+    var editRoutineId by remember { mutableStateOf<String?>(null) }
+    var pendingReplace by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // A hand-edited plan is only replaced after the user confirms.
+    val confirmReplace: (() -> Unit) -> Unit = { action ->
+        if (activePlan?.customized == true) pendingReplace = action else action()
+    }
 
 
     // Discover filters
@@ -314,10 +323,16 @@ fun PlanScreen(
 
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            "Tap any exercise or ⓘ for How-To guide • Tap Swap to replace in plan",
-                                            color = TextMuted,
+                                            if (isEditing) "Tap an exercise to change sets, reps & rest • arrows reorder"
+                                            else "Tap any exercise or ⓘ for How-To guide • Tap Swap to replace in plan",
+                                            color = if (isEditing) CyanAccent else TextMuted,
                                             fontSize = 11.sp,
                                         )
+                                        if (isEditing) {
+                                            TextButton(onClick = { editRoutineId = routine.id }) {
+                                                Text("Rename / change day", color = CyanAccent, fontSize = 12.sp)
+                                            }
+                                        }
                                         Spacer(Modifier.height(4.dp))
                                         routine.exercises.forEachIndexed { idx, item ->
                                             val target = PlanSwapTarget(routine.id, idx, item.exerciseId, item.exerciseName)
@@ -332,7 +347,8 @@ fun PlanScreen(
                                                     .background(SurfaceElevated, RoundedCornerShape(10.dp))
                                                     .border(1.dp, itemAccent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                                                     .clickable {
-                                                        inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target)
+                                                        if (isEditing) editExercise = routine.id to idx
+                                                        else inspectMode = PlanInspectMode.RoutineItem(resolvedEx, target)
                                                     }
                                                     .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -403,6 +419,20 @@ fun PlanScreen(
                                                         }
                                                     }
                                                     if (isEditing) {
+                                                        IconButton(
+                                                            onClick = { vm.moveRoutineExercise(routine.id, idx, idx - 1) },
+                                                            enabled = idx > 0,
+                                                            modifier = Modifier.size(28.dp),
+                                                        ) {
+                                                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move up", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                                        }
+                                                        IconButton(
+                                                            onClick = { vm.moveRoutineExercise(routine.id, idx, idx + 1) },
+                                                            enabled = idx < routine.exercises.lastIndex,
+                                                            modifier = Modifier.size(28.dp),
+                                                        ) {
+                                                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move down", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                                        }
                                                         IconButton(
                                                             onClick = { vm.removeExerciseFromRoutine(routine.id, idx) },
                                                             modifier = Modifier.size(30.dp),
@@ -641,13 +671,15 @@ fun PlanScreen(
                             Spacer(Modifier.height(16.dp))
                             Button(
                                 onClick = {
-                                    vm.generateAndSavePlan(
-                                        goal = goal,
-                                        splitType = splitType,
-                                        trainingDays = selectedDays,
-                                        equipmentProfile = equipment,
-                                    )
-                                    subTab = 0
+                                    confirmReplace {
+                                        vm.generateAndSavePlan(
+                                            goal = goal,
+                                            splitType = splitType,
+                                            trainingDays = selectedDays,
+                                            equipmentProfile = equipment,
+                                        )
+                                        subTab = 0
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(12.dp),
@@ -776,9 +808,11 @@ fun PlanScreen(
 
                 Button(
                     onClick = {
-                        vm.adoptCommunityProgram(prog, chosenDays)
-                        previewProgram = null
-                        subTab = 0
+                        confirmReplace {
+                            vm.adoptCommunityProgram(prog, chosenDays)
+                            previewProgram = null
+                            subTab = 0
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                     modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -881,13 +915,15 @@ fun PlanScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    val res = vm.importPlanJson(importText)
-                    res.onSuccess {
-                        showImportDialog = false
-                        importText = ""
-                        importStatus = null
-                    }.onFailure { err ->
-                        importStatus = "Invalid JSON: ${err.message}"
+                    confirmReplace {
+                        val res = vm.importPlanJson(importText)
+                        res.onSuccess {
+                            showImportDialog = false
+                            importText = ""
+                            importStatus = null
+                        }.onFailure { err ->
+                            importStatus = "Invalid JSON: ${err.message}"
+                        }
                     }
                 }) { Text("Import") }
             },
@@ -895,5 +931,114 @@ fun PlanScreen(
                 TextButton(onClick = { showImportDialog = false }) { Text("Cancel") }
             },
         )
+    }
+
+    pendingReplace?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingReplace = null },
+            title = { Text("Replace your edited plan?") },
+            text = { Text("You've customised your current plan. The new plan replaces it, including your sets, reps and exercise changes. Tip: export it first from My Plan.") },
+            confirmButton = {
+                TextButton(onClick = { pendingReplace = null; action() }) { Text("Replace", color = CoralPrimary) }
+            },
+            dismissButton = { TextButton(onClick = { pendingReplace = null }) { Text("Keep my plan") } },
+        )
+    }
+
+    editExercise?.let { (routineId, idx) ->
+        val item = activePlan?.routines?.firstOrNull { it.id == routineId }?.exercises?.getOrNull(idx)
+        if (item == null) {
+            editExercise = null
+        } else {
+            RoutineExerciseEditDialog(
+                item = item,
+                onDismiss = { editExercise = null },
+                onSave = { sets, reps, rest, notes ->
+                    vm.updateRoutineExercise(routineId, idx, sets, reps, rest, notes)
+                    editExercise = null
+                },
+            )
+        }
+    }
+
+    editRoutineId?.let { rid ->
+        val routine = activePlan?.routines?.firstOrNull { it.id == rid }
+        if (routine == null) {
+            editRoutineId = null
+        } else {
+            var name by remember(rid) { mutableStateOf(routine.name) }
+            var day by remember(rid) { mutableStateOf(routine.dayOfWeek) }
+            AlertDialog(
+                onDismissRequest = { editRoutineId = null },
+                title = { Text("Edit workout day") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN").forEach { d ->
+                                FilterChip(selected = day == d, onClick = { day = d }, label = { Text(d, fontSize = 11.sp) })
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { vm.updateRoutineDetails(rid, name, day); editRoutineId = null }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { editRoutineId = null }) { Text("Cancel") } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoutineExerciseEditDialog(
+    item: com.ironpulse.shared.RoutineExercise,
+    onDismiss: () -> Unit,
+    onSave: (sets: Int, reps: String, restSeconds: Int, notes: String) -> Unit,
+) {
+    var sets by remember(item) { mutableIntStateOf(item.targetSets.coerceIn(1, 10)) }
+    var reps by remember(item) { mutableStateOf(item.targetReps) }
+    var rest by remember(item) { mutableIntStateOf(item.restSeconds.coerceIn(15, 600)) }
+    var notes by remember(item) { mutableStateOf(item.notes) }
+    val repsValid = Regex("""^\d{1,3}(\s*-\s*\d{1,3})?$""").matches(reps.trim())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(item.exerciseName) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Stepper("Sets", "$sets", onMinus = { sets = (sets - 1).coerceAtLeast(1) }, onPlus = { sets = (sets + 1).coerceAtMost(10) })
+                OutlinedTextField(
+                    value = reps,
+                    onValueChange = { reps = it.take(9) },
+                    label = { Text("Reps (e.g. 5 or 8-12)") },
+                    isError = !repsValid,
+                    singleLine = true,
+                )
+                Stepper(
+                    "Rest",
+                    if (rest >= 60) "${rest / 60}:${(rest % 60).toString().padStart(2, '0')}" else "${rest}s",
+                    onMinus = { rest = (rest - 15).coerceAtLeast(15) },
+                    onPlus = { rest = (rest + 15).coerceAtMost(600) },
+                )
+                OutlinedTextField(value = notes, onValueChange = { notes = it.take(500) }, label = { Text("Notes") }, maxLines = 3)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(sets, reps.replace(" ", ""), rest, notes) }, enabled = repsValid) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, color = TextPrimary, modifier = Modifier.weight(1f))
+        TextButton(onClick = onMinus) { Text("−", fontSize = 20.sp) }
+        Text(value, color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        TextButton(onClick = onPlus) { Text("+", fontSize = 20.sp) }
     }
 }

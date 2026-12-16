@@ -142,9 +142,14 @@ fun MealsScreen(
     var saveMealNameDraft by remember { mutableStateOf("") }
 
     val targets = remember(settings, measurements, workout.isActive, activePlan, fitbit) { vm.dailyMacroTargets() }
-    val todaySummary = remember(nutritionLogs) { vm.todayMacroSummary() }
-    val todayEntries = remember(nutritionLogs) { vm.todayNutritionEntries() }
-    val todayWater = remember(settings.dailyWaterMlByDate) { vm.todayWaterMl() }
+    val realTodayKey = vm.todayDateKey()
+    var selectedDateKey by remember { mutableStateOf(realTodayKey) }
+    val isToday = selectedDateKey == realTodayKey
+    // "today*" names below now mean "the selected day"; adding food stays on today.
+    val todaySummary = remember(nutritionLogs, selectedDateKey) { vm.macroSummaryFor(selectedDateKey) }
+    val todayEntries = remember(nutritionLogs, selectedDateKey) { vm.nutritionEntriesFor(selectedDateKey) }
+    val todayWater = remember(settings.dailyWaterMlByDate, selectedDateKey) { vm.waterMlFor(selectedDateKey) }
+    val weekStats = remember(nutritionLogs, settings, measurements, selectedDateKey) { vm.weeklyNutritionStats(selectedDateKey) }
     val adaptive = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.adaptiveExpenditure() }
     val fiveWeekProj = remember(settings, measurements, nutritionLogs, biometricHistory) { vm.fiveWeekProjection() }
 
@@ -172,7 +177,8 @@ fun MealsScreen(
                 label = { Text("📊 Macro Tracker", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                 modifier = Modifier.weight(1f),
             )
-            FilterChip(
+            // Clean Cooking lives in Labs; a deep link straight to it still works.
+            if (settings.labsEnabled || subTab == 1) FilterChip(
                 selected = subTab == 1,
                 onClick = { subTab = 1 },
                 colors = FilterChipDefaults.filterChipColors(
@@ -193,6 +199,24 @@ fun MealsScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                DayNavigator(
+                    dateKey = selectedDateKey,
+                    isToday = isToday,
+                    onPrev = { selectedDateKey = java.time.LocalDate.parse(selectedDateKey).minusDays(1).toString() },
+                    onNext = {
+                        val next = java.time.LocalDate.parse(selectedDateKey).plusDays(1).toString()
+                        if (next <= realTodayKey) selectedDateKey = next
+                    },
+                    onToday = { selectedDateKey = realTodayKey },
+                )
+                WeeklyFoodCard(weekStats, targets.targetCalories, targets.targetProteinGrams)
+                if (!isToday) {
+                    Text(
+                        "Viewing a past day. New food is always logged to today.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
                 // Hero Daily Calories & Macro Progress Card
                 val calPct = (todaySummary.calories.toFloat() / targets.targetCalories.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                 val remainingCals = targets.targetCalories - todaySummary.calories
@@ -213,7 +237,11 @@ fun MealsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "DAILY FUEL • ${targets.goalLabel.uppercase()}",
+                                    text = "DAILY FUEL • ${targets.goalLabel.uppercase()}" + when (targets.dayType) {
+                                        "training" -> " • TRAINING DAY"
+                                        "rest" -> " • REST DAY"
+                                        else -> ""
+                                    },
                                     color = CyanAccent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -372,7 +400,18 @@ fun MealsScreen(
                         }
                         Text(adaptive.headline, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Text(adaptive.detail, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                        if (adaptive.hasEnoughData && adaptive.suggestedCalories != targets.targetCalories) {
+                        if (settings.adaptiveAutoUpdate) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    if (targets.adaptiveApplied) "Adaptive target on: your calories follow your weight trend."
+                                    else "Adaptive target on: it kicks in once there's enough weight and food data.",
+                                    color = PurpleAccent,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { vm.setAdaptiveAutoUpdate(false) }) { Text("Turn off", fontSize = 12.sp) }
+                            }
+                        } else if (adaptive.hasEnoughData && adaptive.suggestedCalories != targets.targetCalories) {
                             Button(
                                 onClick = { vm.applyAdaptiveCalorieTarget(adaptive.suggestedCalories) },
                                 colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
@@ -380,7 +419,7 @@ fun MealsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    "Apply Adaptive Target (${adaptive.suggestedCalories} kcal/day)",
+                                    "Use Adaptive Target (${adaptive.suggestedCalories} kcal/day, keeps updating)",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
@@ -391,7 +430,7 @@ fun MealsScreen(
                 }
 
                 // 1-Tap Jump to Clean Cooking 500 High-Protein Halal Recipes
-                Row(
+                if (settings.labsEnabled) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
@@ -478,7 +517,7 @@ fun MealsScreen(
                             color = CyanAccent,
                             trackColor = SurfaceElevated,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (isToday) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = { vm.addWaterMl(250) },
                                 modifier = Modifier.weight(1f),
@@ -571,11 +610,13 @@ fun MealsScreen(
                                             Icon(Icons.Default.BookmarkAdd, contentDescription = "Save as Custom Meal", tint = GoldPr, modifier = Modifier.size(19.dp))
                                         }
                                     }
-                                    IconButton(onClick = { onOpenScanner(0, slotKey) }, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan", tint = CyanAccent, modifier = Modifier.size(19.dp))
-                                    }
-                                    IconButton(onClick = { onOpenScanner(2, slotKey) }, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Default.Add, contentDescription = "Add", tint = EmeraldPr, modifier = Modifier.size(20.dp))
+                                    if (isToday && (!mfpIsSource || settings.labsEnabled)) {
+                                        IconButton(onClick = { onOpenScanner(0, slotKey) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan", tint = CyanAccent, modifier = Modifier.size(19.dp))
+                                        }
+                                        IconButton(onClick = { onOpenScanner(2, slotKey) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Default.Add, contentDescription = "Add", tint = EmeraldPr, modifier = Modifier.size(20.dp))
+                                        }
                                     }
                                 }
                             }
@@ -985,3 +1026,54 @@ private fun openMyFitnessPal(context: android.content.Context) {
     launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(launch) }
 }
+
+@Composable
+private fun DayNavigator(dateKey: String, isToday: Boolean, onPrev: () -> Unit, onNext: () -> Unit, onToday: () -> Unit) {
+    val date = runCatching { java.time.LocalDate.parse(dateKey) }.getOrElse { java.time.LocalDate.now() }
+    val label = when {
+        isToday -> "Today"
+        date == java.time.LocalDate.now().minusDays(1) -> "Yesterday"
+        else -> date.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.getDefault()))
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        TextButton(onClick = onPrev) { Text("‹", fontSize = 22.sp, color = CyanAccent) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            if (!isToday) TextButton(onClick = onToday) { Text("Today", color = CyanAccent, fontSize = 12.sp) }
+        }
+        TextButton(onClick = onNext, enabled = !isToday) { Text("›", fontSize = 22.sp, color = if (isToday) TextMuted else CyanAccent) }
+    }
+}
+
+@Composable
+private fun WeeklyFoodCard(stats: com.ironpulse.app.data.WeeklyNutritionStats, targetCalories: Int, targetProtein: Int) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, CyanAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("LAST 7 DAYS", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            if (stats.daysLogged == 0) {
+                Text("No food logged in this week yet.", color = TextMuted, fontSize = 12.sp)
+            } else {
+                Text(
+                    "Avg ${stats.avgCalories} / $targetCalories kcal • ${stats.avgProteinGrams} / ${targetProtein}g protein",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "${stats.daysLogged}/7 days logged • ${stats.daysOnCalorieTarget} on calorie target • ${stats.daysProteinHit} hit protein",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+    }
+}
+
