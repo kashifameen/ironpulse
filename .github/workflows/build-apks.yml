@@ -119,13 +119,16 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (MyFitnessPal sync, no more lost workouts, smarter weight suggestions)" \
+            --title "IronPulse $TAG (routine editor, weekly review, protein check, training/rest-day targets)" \
             --notes "## What's New in $TAG
-          - **MyFitnessPal food sync**: food you log in MyFitnessPal appears in IronPulse automatically through Health Connect (every 30 minutes, on open, or with Sync). Edits and deletes in MyFitnessPal carry over. Choose the source in Settings: MyFitnessPal, any Health Connect app, or IronPulse only.
-          - **Workouts go to MyFitnessPal**: finished lifting sessions are sent to Health Connect with estimated calories (toggle in Settings). Grant the new Health Connect write permissions when asked.
-          - **No more lost workouts**: an in-progress workout survives the app being closed; starting a new one asks first; finishing asks for confirmation.
-          - **Your data is safer**: damaged data files are set aside instead of wiped, the 500-entry food limit is gone, and Settings has Backup & Restore to a file.
-          - **Smarter weight suggestions**: only working sets count, no more deload spiral, new exercises start blank, and targets round to plates you can load. PRs are marked once per exercise and never on your first session.
-          - **kg/lb switch converts your history**, past workouts can be deleted, and typing 100+25 in a weight field works.
-          - **Watch**: completes the exact set shown, steps in 5 lb / 2.5 kg, and asks before finishing.
+          - **Edit your routines**: change sets, reps, rest and notes for any exercise, reorder exercises, and rename a day or move it to another weekday (Plan, then Edit). A plan you've edited asks before anything replaces it.
+          - **This Week card**: workouts vs plan, PRs, average calories and protein, weight trend, your best-improving lift, and one suggested next step. Also sent as a notification on Sunday evenings.
+          - **Hard sets per muscle**: see how many working sets each muscle got in the last 7 days against a 10-20 set guide; Plan flags muscles that are falling short.
+          - **Evening protein check**: a notification at your chosen time if you're short on protein, using your MyFitnessPal food.
+          - **Post-workout fuel**: the workout summary tells you how much protein to aim for next, with a shortcut to MyFitnessPal.
+          - **Training & rest day targets** (optional): more carbs on training days, fewer on rest days, same weekly total.
+          - **Adaptive calories that stay adaptive**: applying the adaptive target now keeps following your weight trend.
+          - **Past days on Meals**: step back through earlier days, plus a last-7-days summary.
+          - **Smoother app**: saving no longer blocks the screen.
+          - **Labs**: extras that aren't food or training (in-app food search while MyFitnessPal is your source, Clean Cooking, Fitbit MCP) are hidden; turn them back on in Settings, Coaching, Labs.
           - **Update**: open IronPulse and tap **Update Available** (or **Menu → Check for Updates**) to install in place."
