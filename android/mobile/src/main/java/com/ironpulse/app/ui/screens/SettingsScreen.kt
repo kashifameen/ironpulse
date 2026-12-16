@@ -3,6 +3,7 @@ package com.ironpulse.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +108,37 @@ fun SettingsScreen(
             vm.onHealthConnectPermissionsResult(granted)
         }
     } else null
+
+    val backupScope = rememberCoroutineScope()
+    var backupStatus by remember { mutableStateOf<String?>(null) }
+    val corruptFiles = remember { vm.corruptDataFiles() }
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        backupScope.launch {
+            backupStatus = withContext(Dispatchers.IO) {
+                runCatching {
+                    val data = vm.exportBackupJson()
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                        ?: error("Could not open file")
+                    "✅ Backup saved (${data.length / 1024} KB)"
+                }.getOrElse { "❌ Backup failed: ${it.message}" }
+            }
+        }
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        backupScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+            }
+            backupStatus = if (text == null) "❌ Could not read file" else {
+                vm.importBackupJson(text).fold(
+                    onSuccess = { "✅ Restored $it data files" },
+                    onFailure = { "❌ Restore failed: ${it.message}" },
+                )
+            }
+        }
+    }
 
     var serverUrl by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
     var fitbitMcpUrl by remember(settings.fitbitMcpUrl) { mutableStateOf(settings.fitbitMcpUrl) }
@@ -685,7 +721,7 @@ fun SettingsScreen(
                                 Button(
                                     onClick = {
                                         runCatching {
-                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUIRED_READ_PERMISSIONS)
+                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUESTED_PERMISSIONS)
                                         }.onFailure {
                                             vm.refreshHealthConnectState()
                                         }
@@ -700,7 +736,7 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     onClick = {
                                         runCatching {
-                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUIRED_READ_PERMISSIONS)
+                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUESTED_PERMISSIONS)
                                         }.onFailure {
                                             vm.refreshHealthConnectState()
                                         }
@@ -752,6 +788,46 @@ fun SettingsScreen(
                             fontSize = 11.sp,
                         )
                     }
+                }
+
+                // Food diary ownership (MyFitnessPal by default)
+                Text("Food diary source", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        com.ironpulse.shared.FoodSource.MYFITNESSPAL to "MyFitnessPal",
+                        com.ironpulse.shared.FoodSource.ANY to "Any HC app",
+                        com.ironpulse.shared.FoodSource.IRONPULSE to "IronPulse only",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = settings.foodSource == key,
+                            onClick = { vm.updateSettings { it.copy(foodSource = key) } },
+                            label = { Text(label, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Text(
+                    when (settings.foodSource) {
+                        com.ironpulse.shared.FoodSource.MYFITNESSPAL ->
+                            "Log food in MyFitnessPal. IronPulse mirrors the last 7 days every 30 min (edits & deletes included) and ignores other apps so nothing is counted twice."
+                        com.ironpulse.shared.FoodSource.ANY -> "Mirrors meals from every app writing nutrition to Health Connect."
+                        else -> "No food import — use IronPulse's own scanner and search."
+                    },
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Send workouts to Health Connect", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("MyFitnessPal then adds your lifting calories as exercise", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.exportWorkoutsToHealthConnect,
+                        onCheckedChange = { on -> vm.updateSettings { it.copy(exportWorkoutsToHealthConnect = on) } },
+                    )
                 }
 
                 Row(
@@ -923,12 +999,12 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.weightUnit == "kg",
-                        onClick = { vm.updateSettings { it.copy(weightUnit = "kg") } },
+                        onClick = { vm.setWeightUnit("kg") },
                         label = { Text("Kilograms (kg)") },
                     )
                     FilterChip(
                         selected = settings.weightUnit == "lb",
-                        onClick = { vm.updateSettings { it.copy(weightUnit = "lb") } },
+                        onClick = { vm.setWeightUnit("lb") },
                         label = { Text("Pounds (lb)") },
                     )
                 }
@@ -986,6 +1062,42 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.vibrationAlertsEnabled,
                         onCheckedChange = { on -> vm.updateSettings { it.copy(vibrationAlertsEnabled = on) } },
+                    )
+                }
+            }
+        }
+
+        // Backup & Restore (local JSON file — works without any server)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Backup & Restore", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text(
+                    "Save every workout, plan, food log and measurement to one file (Drive, email, USB). " +
+                        "API keys and passwords are never included.",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { backupExportLauncher.launch("ironpulse-backup-${java.time.LocalDate.now()}.json") },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Export") }
+                    OutlinedButton(
+                        onClick = { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Restore") }
+                }
+                backupStatus?.let { Text(it, color = ElectricBlue, fontSize = 12.sp) }
+                if (corruptFiles.isNotEmpty()) {
+                    Text(
+                        "⚠ ${corruptFiles.size} damaged data file(s) were preserved instead of being overwritten: " +
+                            corruptFiles.joinToString(", ") + ". Export a backup and contact support if data looks missing.",
+                        color = SunsetOrange,
+                        fontSize = 12.sp,
                     )
                 }
             }

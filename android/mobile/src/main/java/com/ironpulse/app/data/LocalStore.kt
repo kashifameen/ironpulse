@@ -39,7 +39,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 class LocalStore(private val context: Context) {
-    private val json = Json {
+    @PublishedApi
+    internal val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
         prettyPrint = false
@@ -48,15 +49,32 @@ class LocalStore(private val context: Context) {
 
     companion object {
         /** Process-wide lock so ViewModel, widgets, receivers and services never race on the same JSON files. */
-        private val ioLock = Any()
+        @PublishedApi
+        internal val ioLock = Any()
 
         private const val DAILY_REMINDERS_FILE = "daily_reminders.json"
+        private const val ACTIVE_WORKOUT_FILE = "active_workout.json"
+        private const val BACKUP_FORMAT = "ironpulse-backup"
+        const val KG_TO_LB = 2.2046226218
+        private val BACKUP_FILES = listOf(
+            "settings.json", "active_plan.json", "workout_history.json", "custom_exercises.json",
+            "body_measurements.json", "daily_checkins.json", "nutrition_logs.json", "recent_foods.json",
+            "custom_barcoded_foods.json", "custom_meals.json", "progress_photos.json",
+            "daily_reminders.json", "biometric_history.json",
+        )
         private const val BIOMETRIC_HISTORY_FILE = "biometric_history.json"
         private const val FITBIT_LATEST_FILE = "fitbit_air_latest.json"
         private const val MAX_BIOMETRIC_HISTORY_DAYS = 30
         private const val MAX_WATER_ML_PER_DAY = 10_000
         private const val MAX_WATER_DATE_KEYS = 30
         private const val MAX_COMPLETED_DATES = 30
+
+        /** Files whose on-disk copy failed to decode; their `.bak` is protected from being overwritten. */
+        @PublishedApi
+        internal val quarantined: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+        @PublishedApi
+        internal val corruptFilesFound: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     }
 
     private val http = OkHttpClient.Builder()
@@ -64,7 +82,8 @@ class LocalStore(private val context: Context) {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private fun file(name: String) = File(context.filesDir, name)
+    @PublishedApi
+    internal fun file(name: String) = File(context.filesDir, name)
 
     private fun atomicWrite(fileName: String, content: String) {
         synchronized(ioLock) {
@@ -77,12 +96,59 @@ class LocalStore(private val context: Context) {
                     fos.flush()
                     runCatching { fos.fd.sync() }
                 }
+                // Keep the last known-good copy so a bad write or decode can always be recovered.
+                if (target.exists() && target.length() > 0 && !quarantined.contains(fileName)) {
+                    runCatching { target.copyTo(file("$fileName.bak"), overwrite = true) }
+                }
+                quarantined.remove(fileName)
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true)
                     tmp.delete()
                 }
             }
         }
+    }
+
+    /**
+     * Decodes [fileName]. Never silently turns a damaged file into "no data":
+     * - missing file -> null (first run)
+     * - decode failure -> the file is copied to `<name>.corrupt-<epochMs>` (kept forever) and
+     *   the rolling `.bak` copy is tried instead. Only if both fail is null returned, and the
+     *   damaged original is still preserved on disk for recovery/export.
+     */
+    internal inline fun <reified T> loadJson(fileName: String): T? = synchronized(ioLock) {
+        val f = file(fileName)
+        if (!f.exists()) return@synchronized decodeBackup<T>(fileName)
+        val raw = runCatching { f.readText() }.getOrNull()
+        val decoded = raw?.let { text -> runCatching { json.decodeFromString<T>(text) }.getOrNull() }
+        if (decoded != null) return@synchronized decoded
+        if (raw.isNullOrBlank() && raw != null) return@synchronized decodeBackup<T>(fileName)
+        quarantine(fileName)
+        decodeBackup<T>(fileName)
+    }
+
+    @PublishedApi
+    internal inline fun <reified T> decodeBackup(fileName: String): T? {
+        val bak = file("$fileName.bak")
+        if (!bak.exists()) return null
+        return runCatching { json.decodeFromString<T>(bak.readText()) }.getOrNull()
+    }
+
+    @PublishedApi
+    internal fun quarantine(fileName: String) {
+        runCatching {
+            val src = file(fileName)
+            val dest = file("$fileName.corrupt-${System.currentTimeMillis()}")
+            src.copyTo(dest, overwrite = false)
+            // The .bak must not be replaced by the corrupt file on the next save.
+            quarantined.add(fileName)
+            corruptFilesFound.add(dest.name)
+        }
+    }
+
+    /** Names of damaged data files preserved this process (surfaced in Settings). */
+    fun corruptFiles(): List<String> = synchronized(ioLock) {
+        context.filesDir.listFiles { f -> f.name.contains(".corrupt-") }?.map { it.name }?.sorted().orEmpty()
     }
 
     private inline fun <reified T> atomicSave(fileName: String, value: T) {
@@ -97,9 +163,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadSettings(): AppSettings {
-        val raw = readTextSafe("settings.json") ?: return AppSettings()
-        return runCatching { json.decodeFromString<AppSettings>(raw) }
-            .getOrDefault(AppSettings())
+        return (loadJson<AppSettings>("settings.json") ?: AppSettings())
     }
 
     fun saveSettings(settings: AppSettings) {
@@ -107,18 +171,142 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadActivePlan(): WorkoutPlan? {
-        val raw = readTextSafe("active_plan.json") ?: return null
-        return runCatching { json.decodeFromString<WorkoutPlan>(raw) }.getOrNull()
+        return loadJson<WorkoutPlan>("active_plan.json")
     }
 
     fun saveActivePlan(plan: WorkoutPlan) {
         atomicSave("active_plan.json", plan)
     }
 
+    /**
+     * Full user-data backup as one JSON document. Secrets (auth tokens, API keys, passwords)
+     * are stripped from settings so the file is safe to keep in Drive/email.
+     */
+    fun exportAllData(): String = synchronized(ioLock) {
+        val files = buildMap<String, JsonElement> {
+            for (name in BACKUP_FILES) {
+                val raw = readTextSafe(name) ?: continue
+                val element = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: continue
+                put(name, if (name == "settings.json") stripSecrets(element) else element)
+            }
+        }
+        val doc = JsonObject(
+            mapOf(
+                "format" to JsonPrimitive(BACKUP_FORMAT),
+                "version" to JsonPrimitive(1),
+                "exportedAt" to JsonPrimitive(Instant.now().toString()),
+                "files" to JsonObject(files),
+            ),
+        )
+        json.encodeToString(JsonElement.serializer(), doc)
+    }
+
+    /**
+     * Restores a backup made by [exportAllData]. Every file is validated before anything is
+     * written; current files are kept as `.bak`. Secrets already on this device are preserved.
+     * Returns the number of files restored, or throws with a readable message.
+     */
+    fun importAllData(backupJson: String): Int = synchronized(ioLock) {
+        val root = runCatching { json.parseToJsonElement(backupJson).jsonObject }
+            .getOrElse { throw IllegalArgumentException("Not a valid IronPulse backup file") }
+        require((root["format"] as? JsonPrimitive)?.contentOrNull == BACKUP_FORMAT) { "Not an IronPulse backup file" }
+        val files = (root["files"] as? JsonObject) ?: throw IllegalArgumentException("Backup contains no data")
+        val toWrite = linkedMapOf<String, String>()
+        for ((name, element) in files) {
+            if (name !in BACKUP_FILES) continue
+            val text = if (name == "settings.json") {
+                val currentSettings = loadSettings()
+                val restored = json.decodeFromString<AppSettings>(element.toString())
+                json.encodeToString(
+                    restored.copy(
+                        authToken = currentSettings.authToken,
+                        fitbitMcpToken = currentSettings.fitbitMcpToken,
+                        usdaApiKey = currentSettings.usdaApiKey,
+                        fatSecretClientId = currentSettings.fatSecretClientId,
+                        fatSecretClientSecret = currentSettings.fatSecretClientSecret,
+                        nutritionixAppId = currentSettings.nutritionixAppId,
+                        nutritionixAppKey = currentSettings.nutritionixAppKey,
+                        edamamAppId = currentSettings.edamamAppId,
+                        edamamAppKey = currentSettings.edamamAppKey,
+                        upcItemDbApiKey = currentSettings.upcItemDbApiKey,
+                    ),
+                )
+            } else element.toString()
+            toWrite[name] = text
+        }
+        require(toWrite.isNotEmpty()) { "Backup contains no IronPulse data" }
+        // Validate the important typed files decode before touching disk.
+        toWrite["workout_history.json"]?.let { json.decodeFromString<List<CompletedWorkout>>(it) }
+        toWrite["nutrition_logs.json"]?.let { json.decodeFromString<List<NutritionLogEntry>>(it) }
+        toWrite["body_measurements.json"]?.let { json.decodeFromString<List<BodyMeasurement>>(it) }
+        toWrite["active_plan.json"]?.let { json.decodeFromString<WorkoutPlan>(it) }
+        toWrite.forEach { (name, text) -> atomicWrite(name, text) }
+        toWrite.size
+    }
+
+    private fun stripSecrets(element: JsonElement): JsonElement {
+        val obj = element as? JsonObject ?: return element
+        return JsonObject(
+            obj.filterKeys { key ->
+                val k = key.lowercase()
+                !(k.contains("token") || k.contains("secret") || k.contains("apikey") ||
+                    k.contains("appkey") || k.contains("password") || k.endsWith("appid") || k.endsWith("clientid"))
+            },
+        )
+    }
+
+    /**
+     * Switches kg <-> lb by converting every stored weight, instead of just relabelling numbers
+     * (which turned 100 kg into "100 lb" and fed lb increments into kg history). Body/lifting
+     * weights are kept to 0.01 precision so switching back and forth doesn't drift.
+     */
+    fun convertWeightUnit(toUnit: String): AppSettings = synchronized(ioLock) {
+        val settings = loadSettings()
+        val from = settings.weightUnit.lowercase()
+        val to = toUnit.lowercase()
+        if (from == to || to !in setOf("kg", "lb")) return@synchronized settings
+        val f = if (to == "lb") KG_TO_LB else 1.0 / KG_TO_LB
+        fun c(v: Double): Double = (v * f * 100.0).roundToInt() / 100.0
+        fun c(v: Double?): Double? = v?.let { c(it) }
+
+        saveHistory(
+            loadHistory().map { wk ->
+                wk.copy(
+                    totalVolume = c(wk.totalVolume),
+                    exercises = wk.exercises.map { ex ->
+                        ex.copy(sets = ex.sets.map { st -> st.copy(weight = c(st.weight), previousWeight = c(st.previousWeight)) })
+                    },
+                )
+            },
+        )
+        saveMeasurements(loadMeasurements().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        saveCheckIns(loadCheckIns().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        saveProgressPhotos(loadProgressPhotos().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        val updated = settings.copy(
+            weightUnit = to,
+            startingBodyWeight = c(settings.startingBodyWeight),
+            goalBodyWeight = c(settings.goalBodyWeight),
+        )
+        saveSettings(updated)
+        updated
+    }
+
+    fun loadActiveWorkout(): com.ironpulse.app.ActiveWorkoutState? =
+        loadJson<com.ironpulse.app.ActiveWorkoutState>(ACTIVE_WORKOUT_FILE)
+
+    fun saveActiveWorkout(state: com.ironpulse.app.ActiveWorkoutState) {
+        atomicSave(ACTIVE_WORKOUT_FILE, state)
+    }
+
+    fun clearActiveWorkout() {
+        synchronized(ioLock) {
+            runCatching { file(ACTIVE_WORKOUT_FILE).delete() }
+            runCatching { file("$ACTIVE_WORKOUT_FILE.bak").delete() }
+        }
+    }
+
     fun loadHistory(): List<CompletedWorkout> {
-        val raw = readTextSafe("workout_history.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<CompletedWorkout>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<CompletedWorkout>>("workout_history.json") ?: emptyList())
     }
 
     fun saveHistory(history: List<CompletedWorkout>) {
@@ -126,9 +314,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadCustomExercises(): List<Exercise> {
-        val raw = readTextSafe("custom_exercises.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<Exercise>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<Exercise>>("custom_exercises.json") ?: emptyList())
     }
 
     fun saveCustomExercises(exercises: List<Exercise>) {
@@ -136,9 +322,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadMeasurements(): List<BodyMeasurement> {
-        val raw = readTextSafe("body_measurements.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<BodyMeasurement>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<BodyMeasurement>>("body_measurements.json") ?: emptyList())
     }
 
     fun saveMeasurements(measurements: List<BodyMeasurement>) {
@@ -146,9 +330,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadCheckIns(): List<DailyCheckIn> {
-        val raw = readTextSafe("daily_checkins.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<DailyCheckIn>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<DailyCheckIn>>("daily_checkins.json") ?: emptyList())
     }
 
     fun saveCheckIns(checkIns: List<DailyCheckIn>) {
@@ -156,19 +338,28 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadNutritionLogs(): List<NutritionLogEntry> {
-        val raw = readTextSafe("nutrition_logs.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<NutritionLogEntry>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<NutritionLogEntry>>("nutrition_logs.json") ?: emptyList())
     }
 
     fun saveNutritionLogs(entries: List<NutritionLogEntry>) {
         atomicSave("nutrition_logs.json", entries)
     }
 
+    /**
+     * Atomic read-modify-write of the food log. Always applies [transform] to what is on disk
+     * (not a possibly stale in-memory copy) under the process-wide IO lock, so the UI, the
+     * Health Connect/MyFitnessPal import worker and the recipe bridge can't overwrite each other.
+     * There is deliberately no size cap: food history feeds adaptive targets and trends.
+     */
+    fun updateNutritionLogs(transform: (List<NutritionLogEntry>) -> List<NutritionLogEntry>): List<NutritionLogEntry> =
+        synchronized(ioLock) {
+            val next = transform(loadNutritionLogs())
+            saveNutritionLogs(next)
+            next
+        }
+
     fun loadRecentFoods(): List<ScannedFoodProduct> {
-        val raw = readTextSafe("recent_foods.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<ScannedFoodProduct>>("recent_foods.json") ?: emptyList())
     }
 
     fun saveRecentFoods(items: List<ScannedFoodProduct>) {
@@ -176,9 +367,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadCustomBarcodedFoods(): List<ScannedFoodProduct> {
-        val raw = readTextSafe("custom_barcoded_foods.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<ScannedFoodProduct>>("custom_barcoded_foods.json") ?: emptyList())
     }
 
     fun saveCustomBarcodedFoods(items: List<ScannedFoodProduct>) {
@@ -186,9 +375,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadBarcodeCache(): List<ScannedFoodProduct> {
-        val raw = readTextSafe("barcode_cache.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<ScannedFoodProduct>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<ScannedFoodProduct>>("barcode_cache.json") ?: emptyList())
     }
 
     fun saveBarcodeCache(items: List<ScannedFoodProduct>) {
@@ -196,9 +383,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadCustomMeals(): List<SavedCustomMeal> {
-        val raw = readTextSafe("custom_meals.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<SavedCustomMeal>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<SavedCustomMeal>>("custom_meals.json") ?: emptyList())
     }
 
     fun saveCustomMeals(meals: List<SavedCustomMeal>) {
@@ -206,9 +391,7 @@ class LocalStore(private val context: Context) {
     }
 
     fun loadProgressPhotos(): List<ProgressPhotoEntry> {
-        val raw = readTextSafe("progress_photos.json") ?: return emptyList()
-        return runCatching { json.decodeFromString<List<ProgressPhotoEntry>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<ProgressPhotoEntry>>("progress_photos.json") ?: emptyList())
     }
 
     fun saveProgressPhotos(photos: List<ProgressPhotoEntry>) {
@@ -224,21 +407,8 @@ class LocalStore(private val context: Context) {
         target.absolutePath
     }.getOrNull()
 
-    fun best1RmByExercise(history: List<CompletedWorkout>): Map<String, Double> {
-        val map = mutableMapOf<String, Double>()
-        for (wk in history) {
-            for (ex in wk.exercises) {
-                for (s in ex.sets) {
-                    if (s.completed && s.weight > 0 && s.reps > 0) {
-                        val est1Rm = ProgressiveOverloadEngine.estimate1Rm(s.weight, s.reps)
-                        val prev = map[ex.exerciseId] ?: 0.0
-                        if (est1Rm > prev) map[ex.exerciseId] = est1Rm
-                    }
-                }
-            }
-        }
-        return map
-    }
+    fun best1RmByExercise(history: List<CompletedWorkout>): Map<String, Double> =
+        ProgressiveOverloadEngine.bestE1RmByExercise(history)
 
     fun exportHistoryCsv(history: List<CompletedWorkout>, weightUnit: String): String {
         val sb = StringBuilder()
@@ -461,8 +631,7 @@ class LocalStore(private val context: Context) {
     // ==================== BIOMETRICS (latest snapshot + 30-day history) ====================
 
     fun loadFitbitSnapshot(): FitbitAirSnapshot? {
-        val raw = readTextSafe(FITBIT_LATEST_FILE) ?: return null
-        return runCatching { json.decodeFromString<FitbitAirSnapshot>(raw) }.getOrNull()
+        return loadJson<FitbitAirSnapshot>(FITBIT_LATEST_FILE)
     }
 
     fun saveFitbitSnapshot(snapshot: FitbitAirSnapshot) {
@@ -471,9 +640,7 @@ class LocalStore(private val context: Context) {
 
     /** Daily biometric snapshots, newest first. */
     fun loadBiometricHistory(): List<FitbitAirSnapshot> {
-        val raw = readTextSafe(BIOMETRIC_HISTORY_FILE) ?: return emptyList()
-        return runCatching { json.decodeFromString<List<FitbitAirSnapshot>>(raw) }
-            .getOrDefault(emptyList())
+        return (loadJson<List<FitbitAirSnapshot>>(BIOMETRIC_HISTORY_FILE) ?: emptyList())
             .sortedByDescending { it.dateStr }
     }
 

@@ -84,6 +84,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.shared.FoodSource
 import com.ironpulse.app.MainActivity
 import com.ironpulse.app.R
 import com.ironpulse.app.service.CookingTimerService
@@ -131,6 +132,9 @@ fun MealsScreen(
     val activePlan by vm.activePlan.collectAsState()
     val fitbit by vm.fitbitSnapshot.collectAsState()
     val biometricHistory by vm.biometricHistory.collectAsState()
+    val foodSyncStatus by vm.foodSyncStatus.collectAsState()
+    val mfpIsSource = settings.foodSource == FoodSource.MYFITNESSPAL && settings.healthConnectEnabled
+    val mealsContext = LocalContext.current
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var copyBannerMsg by remember { mutableStateOf<String?>(null) }
@@ -275,6 +279,27 @@ fun MealsScreen(
                             Text("Protein Ratio: $proteinPctOfCals% of kcal", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
+                        if (mfpIsSource) {
+                            // MyFitnessPal owns the diary: log there, IronPulse mirrors it via Health Connect.
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { openMyFitnessPal(mealsContext) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text("Log in MyFitnessPal", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { vm.syncFoodDiary() },
+                                    modifier = Modifier.height(46.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text("Sync", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                            foodSyncStatus?.let { Text(it, color = CyanAccent, fontSize = 11.sp) }
+                        } else
                         // Action Buttons Row: Barcode Scan, Search Food, Copy Yesterday, Quick Add
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -575,8 +600,18 @@ fun MealsScreen(
                                                 fontSize = 11.sp,
                                             )
                                         }
-                                        IconButton(onClick = { vm.deleteNutritionEntry(item.id) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CoralPrimary, modifier = Modifier.size(16.dp))
+                                        if (item.isImported) {
+                                            Text(
+                                                if (item.source == "myfitnesspal_hc") "MFP" else "HC",
+                                                color = CyanAccent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                            )
+                                        } else {
+                                            IconButton(onClick = { vm.deleteNutritionEntry(item.id) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CoralPrimary, modifier = Modifier.size(16.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -940,4 +975,13 @@ private class IronPulseCleanCookingBridge(
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
         }
     }
+}
+
+/** Opens MyFitnessPal's diary, or its Play Store page if it isn't installed. */
+private fun openMyFitnessPal(context: android.content.Context) {
+    val pkg = com.ironpulse.app.data.HealthConnectSyncManager.MYFITNESSPAL_PACKAGE
+    val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+        ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$pkg"))
+    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(launch) }
 }

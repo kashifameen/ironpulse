@@ -87,8 +87,11 @@ object NutritionEngine {
         val heightCm = (settings.userHeightCm ?: 176).coerceIn(130, 225)
         val age = (settings.userAge ?: 28).coerceIn(14, 95)
 
-        // Activity multiplier scales cleanly with weekly workout goal if user kept default
+        // An activity level the user explicitly picked wins; only the untouched default (1.55)
+        // is inferred from the weekly workout goal.
+        val chosenActivity = settings.activityLevel.safeFinite(1.55)
         val activity = when {
+            kotlin.math.abs(chosenActivity - 1.55) > 1e-6 -> chosenActivity.coerceIn(1.1, 2.5)
             settings.weeklyWorkoutGoal >= 6 -> 1.725
             settings.weeklyWorkoutGoal >= 4 -> 1.55
             settings.weeklyWorkoutGoal >= 2 -> 1.375

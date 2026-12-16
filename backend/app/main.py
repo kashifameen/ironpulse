@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
+from fastapi.security import HTTPAuthorizationCredentials
 from app.config import settings
 from app.database import Base, engine, get_db
 from app.fitbit_mcp import FitbitAirMcpClient
@@ -72,7 +73,8 @@ app = FastAPI(title="IronPulse Workout API", version="2.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    # Auth is a Bearer header, never cookies: wildcard origins + credentials is unnecessary risk.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -532,8 +534,13 @@ def save_workout(
         for st in payload.sets
         if st.completed and st.set_type != "warmup"
     )
+    session_id = payload.id or str(uuid.uuid4())
+    existing = db.get(WorkoutSession, session_id)
+    if existing is not None and existing.user_id != user.id:
+        # Never let a client-chosen id overwrite another user's workout.
+        raise HTTPException(status_code=409, detail="Workout id already in use")
     session = WorkoutSession(
-        id=payload.id or str(uuid.uuid4()),
+        id=session_id,
         user_id=user.id,
         routine_id=payload.routine_id,
         name=payload.name,
@@ -837,13 +844,32 @@ def list_fitbit_air_metrics(
     return [_fitbit_metric_to_out(m) for m in rows]
 
 
+def _fatsecret_credentials(request: Request, db: Session, require_login: bool = True) -> tuple[str, str]:
+    """Caller-supplied FatSecret keys are always allowed; the server's own keys need a login."""
+    client_id = (request.headers.get("X-FatSecret-Client-Id") or "").strip()
+    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or "").strip()
+    if client_id and client_secret:
+        return client_id, client_secret
+    server_id = (settings.fatsecret_client_id or "").strip()
+    server_secret = (settings.fatsecret_client_secret or "").strip()
+    if not server_id or not server_secret:
+        return "", ""
+    if not require_login:
+        return server_id, server_secret
+    auth_header = request.headers.get("Authorization") or ""
+    scheme, _, token = auth_header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(status_code=401, detail="Sign in to use the server's FatSecret access")
+    get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token.strip()), db)
+    return server_id, server_secret
+
+
 @app.get("/api/v1/nutrition/fatsecret/status")
-async def fatsecret_proxy_status(request: Request):
+async def fatsecret_proxy_status(request: Request, db: Session = Depends(get_db)):
     """Returns FatSecret OAuth2 proxy connectivity & active scopes without exposing secrets."""
     from app.barcode_proxy import get_fatsecret_status
 
-    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
-    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    client_id, client_secret = _fatsecret_credentials(request, db, require_login=False)
     return await get_fatsecret_status(client_id, client_secret)
 
 
@@ -852,12 +878,12 @@ async def proxy_fatsecret_search(
     request: Request,
     q: str = Query(..., min_length=2),
     limit: int = Query(default=6, ge=1, le=12),
+    db: Session = Depends(get_db),
 ):
     """Static-IP VPS proxy for FatSecret 1.9M-food database search with full food/v4 servings."""
     from app.barcode_proxy import search_fatsecret_foods
 
-    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
-    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    client_id, client_secret = _fatsecret_credentials(request, db)
     if not client_id or not client_secret:
         raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
 
@@ -870,12 +896,12 @@ async def proxy_fatsecret_barcode(
     barcode: str,
     request: Request,
     region: str = Query(default="GB"),
+    db: Session = Depends(get_db),
 ):
     """Static-IP VPS proxy for FatSecret Platform OAuth2 barcode lookup (direct + basic-scope UPC bridge)."""
     from app.barcode_proxy import lookup_fatsecret_barcode, normalize_region
 
-    client_id = (request.headers.get("X-FatSecret-Client-Id") or settings.fatsecret_client_id or "").strip()
-    client_secret = (request.headers.get("X-FatSecret-Client-Secret") or settings.fatsecret_client_secret or "").strip()
+    client_id, client_secret = _fatsecret_credentials(request, db)
     if not client_id or not client_secret:
         raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
 
@@ -928,8 +954,12 @@ def _upsert_nutrition_entry(db: Session, user_id: str, item: Dict[str, Any]) -> 
             existing.sodium_mg = item["sodium_mg"]
         return existing, False
 
+    row_id = item.get("id") or str(uuid.uuid4())
+    clash = db.get(NutritionEntry, row_id)
+    if clash is not None and clash.user_id != user_id:
+        row_id = str(uuid.uuid4())  # client ids are not trusted as global primary keys
     row = NutritionEntry(
-        id=item.get("id") or str(uuid.uuid4()),
+        id=row_id,
         user_id=user_id,
         date_str=item["date_str"],
         meal_slot=normalize_meal_slot(item.get("meal_slot")),

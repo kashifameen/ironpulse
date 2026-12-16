@@ -1006,7 +1006,8 @@
       ` : `
         <p class="card-sub">Sign in with your IronPulse account to sync workouts, body weight, and Fitbit Air metrics across your iPhone and Android devices.</p>
         <div class="stack-sm">
-          <input class="input" id="auth-user" placeholder="Username" autocomplete="username" />
+          <input class="input" id="auth-email" type="email" placeholder="Email" autocomplete="email" />
+          <input class="input" id="auth-user" placeholder="Username (new accounts only)" autocomplete="username" />
           <input class="input" id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" />
           <div class="btn-grid-2">
             <button class="btn btn-primary" id="btn-login">Sign In</button>
@@ -1020,12 +1021,13 @@
       const statusEl = root.querySelector('#auth-status');
 
       const doAuth = async (endpoint) => {
-        const username = root.querySelector('#auth-user').value.trim();
+        const email = root.querySelector('#auth-email').value.trim();
         const password = root.querySelector('#auth-pass').value;
-        if (!username || !password) { statusEl.textContent = 'Enter username and password.'; return; }
+        const username = root.querySelector('#auth-user').value.trim() || email.split('@')[0];
+        if (!email || !password) { statusEl.textContent = 'Enter email and password.'; return; }
         statusEl.textContent = 'Connecting...';
         try {
-          const data = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ username, password }) });
+          const data = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify({ email, username, password }) });
           state.auth = { token: data.access_token, username };
           saveState();
           closeModal();

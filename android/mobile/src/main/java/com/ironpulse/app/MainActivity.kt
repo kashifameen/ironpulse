@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -197,6 +199,14 @@ private fun IronPulseApp(
     var showExercisesOverlay by rememberSaveable { mutableStateOf(false) }
     var showTopSubMenu by remember { mutableStateOf(false) }
     var scannerRequest by rememberSaveable { mutableStateOf<String?>(null) } // "mode:slot"
+    // A start request that would replace an in-progress workout waits here for confirmation.
+    var pendingWorkoutStart by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val guardedStart: (() -> Unit) -> Unit = { start ->
+        if (vm.workout.value.isActive) pendingWorkoutStart = start else {
+            start()
+            selectedTab = 1
+        }
+    }
 
     // Handle widget deep links cleanly once onboarding is completed
     LaunchedEffect(pendingDeepLink, settings.hasCompletedOnboarding) {
@@ -411,15 +421,9 @@ private fun IronPulseApp(
             when (selectedTab) {
                 0 -> HomeScreen(
                     vm = vm,
-                    onStartRoutine = { routine ->
-                        vm.startWorkoutFromRoutine(routine)
-                        selectedTab = 1
-                    },
+                    onStartRoutine = { routine -> guardedStart { vm.startWorkoutFromRoutine(routine) } },
                     onResumeActiveWorkout = { selectedTab = 1 },
-                    onStartQuickWorkout = {
-                        vm.startEmptyWorkout()
-                        selectedTab = 1
-                    },
+                    onStartQuickWorkout = { guardedStart { vm.startEmptyWorkout() } },
                     onOpenDiscoverPrograms = {
                         planSubTab = 1
                         selectedTab = 3
@@ -441,20 +445,42 @@ private fun IronPulseApp(
                 3 -> PlanScreen(
                     vm = vm,
                     initialSubTab = planSubTab,
-                    onStartRoutine = { routine ->
-                        vm.startWorkoutFromRoutine(routine)
-                        selectedTab = 1
-                    },
+                    onStartRoutine = { routine -> guardedStart { vm.startWorkoutFromRoutine(routine) } },
                 )
                 4 -> HistoryScreen(
                     vm = vm,
-                    onRepeatWorkout = { wk ->
-                        vm.repeatCompletedWorkout(wk)
-                        selectedTab = 1
-                    },
+                    onRepeatWorkout = { wk -> guardedStart { vm.repeatCompletedWorkout(wk) } },
                 )
             }
         }
+    }
+
+    pendingWorkoutStart?.let { start ->
+        val active = vm.workout.value
+        AlertDialog(
+            onDismissRequest = { pendingWorkoutStart = null },
+            title = { Text("Workout in progress") },
+            text = {
+                Text(
+                    "\"${active.workoutName.ifBlank { "Workout" }}\" has ${active.completedSetsCount} logged sets. " +
+                        "Starting a new workout will discard it.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingWorkoutStart = null
+                    selectedTab = 1
+                }) { Text("Resume current") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.discardWorkout()
+                    start()
+                    pendingWorkoutStart = null
+                    selectedTab = 1
+                }) { Text("Discard & start new") }
+            },
+        )
     }
 
     // Instant 1-Tap Barcode Scanner & Food Logger from ANY tab
