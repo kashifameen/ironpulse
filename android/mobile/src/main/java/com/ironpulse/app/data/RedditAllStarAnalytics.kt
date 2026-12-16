@@ -85,6 +85,7 @@ object RedditAllStarAnalytics {
         measurements: List<BodyMeasurement>,
         nutritionLogs: List<NutritionLogEntry>,
         biometricsHistory: List<FitbitAirSnapshot> = emptyList(),
+        todayKey: String = java.time.LocalDate.now().toString(),
     ): AdaptiveExpenditureInsight {
         val baseTargets = NutritionEngine.calculateTargets(
             settings = settings,
@@ -94,7 +95,9 @@ object RedditAllStarAnalytics {
         val latestRaw = trend.lastOrNull()?.rawWeight
         val latestTrend = trend.lastOrNull()?.trendWeight
 
+        // Today is still being logged: including it drags the average (and the TDEE) down.
         val dailyCalsByDate = nutritionLogs
+            .filter { it.dateKey != todayKey }
             .groupBy { it.dateKey }
             .mapValues { (_, items) -> items.sumOf { it.calories } }
             .filterValues { it >= 500 }
@@ -123,7 +126,14 @@ object RedditAllStarAnalytics {
 
         val isLb = settings.weightUnit.equals("lb", ignoreCase = true)
         val kcalPerUnit = if (isLb) 3500.0 else 7700.0
-        val avgDailyIntake = dailyCalsByDate.entries
+        // Use intake from the same days the weight change was measured over; fall back to the
+        // 14 most recent complete days when too few logged days overlap that window.
+        val zone = java.time.ZoneId.systemDefault()
+        val fromKey = java.time.Instant.ofEpochMilli(baseline.dateEpochMs).atZone(zone).toLocalDate().toString()
+        val toKey = java.time.Instant.ofEpochMilli(newest.dateEpochMs).atZone(zone).toLocalDate().toString()
+        val aligned = dailyCalsByDate.filterKeys { it in fromKey..toKey }
+        val intakeDays = if (aligned.size >= 3) aligned else dailyCalsByDate
+        val avgDailyIntake = intakeDays.entries
             .sortedByDescending { it.key }
             .take(14)
             .map { it.value }

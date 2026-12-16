@@ -679,6 +679,22 @@ fun HistoryScreen(
                         Text("Repeat Workout")
                     }
                 }
+                var confirmDelete by remember(wk.id) { mutableStateOf(false) }
+                TextButton(
+                    onClick = {
+                        if (!confirmDelete) confirmDelete = true
+                        else {
+                            vm.deleteCompletedWorkout(wk.id)
+                            detailWorkout = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (confirmDelete) "Tap again to permanently delete this workout" else "Delete workout",
+                        color = Color(0xFFFF6B6B),
+                    )
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }

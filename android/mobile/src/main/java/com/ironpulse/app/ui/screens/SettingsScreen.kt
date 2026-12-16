@@ -999,12 +999,12 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.weightUnit == "kg",
-                        onClick = { vm.updateSettings { it.copy(weightUnit = "kg") } },
+                        onClick = { vm.setWeightUnit("kg") },
                         label = { Text("Kilograms (kg)") },
                     )
                     FilterChip(
                         selected = settings.weightUnit == "lb",
-                        onClick = { vm.updateSettings { it.copy(weightUnit = "lb") } },
+                        onClick = { vm.setWeightUnit("lb") },
                         label = { Text("Pounds (lb)") },
                     )
                 }

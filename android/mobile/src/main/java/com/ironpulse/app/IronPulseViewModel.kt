@@ -1884,6 +1884,36 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         return sb.toString().trim()
     }
 
+    /** Removes a logged workout (mistakes, duplicates). PRs and targets recompute from what's left. */
+    fun deleteCompletedWorkout(workoutId: String) {
+        val next = _history.value.filterNot { it.id == workoutId }
+        if (next.size == _history.value.size) return
+        store.saveHistory(next)
+        _history.value = next
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+    }
+
+    /** Changes kg/lb and converts all stored and in-progress weights to the new unit. */
+    fun setWeightUnit(unit: String) {
+        val before = _settings.value.weightUnit
+        if (before.equals(unit, ignoreCase = true)) return
+        val updated = store.convertWeightUnit(unit)
+        val f = if (updated.weightUnit == "lb") LocalStore.KG_TO_LB else 1.0 / LocalStore.KG_TO_LB
+        fun c(v: Double): Double = (v * f * 100.0).roundToInt() / 100.0
+        _workout.update { st ->
+            st.copy(exercises = st.exercises.map { ex ->
+                ex.copy(sets = ex.sets.map { it.copy(weight = c(it.weight), previousWeight = it.previousWeight?.let(::c)) })
+            })
+        }
+        _settings.value = updated
+        _history.value = store.loadHistory()
+        _measurements.value = store.loadMeasurements()
+        _checkIns.value = store.loadCheckIns()
+        _progressPhotos.value = store.loadProgressPhotos()
+        pushWearSnapshot()
+        runCatching { IronPulseWidgetUpdater.refreshAll(getApplication()) }
+    }
+
     /** Full JSON backup of all user data (secrets stripped). */
     fun exportBackupJson(): String = store.exportAllData()
 

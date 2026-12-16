@@ -115,4 +115,35 @@ class LocalStoreSafetyTest {
     fun importRejectsForeignFiles() {
         store.importAllData("""{"hello":"world"}""")
     }
+
+    @Test
+    fun switchingUnitsConvertsHistoryAndRoundTrips() {
+        store.saveSettings(AppSettings(weightUnit = "kg", goalBodyWeight = 80.0))
+        val set = com.ironpulse.shared.LoggedSet(id = "s1", setNumber = 1, weight = 100.0, reps = 5, completed = true, previousWeight = 97.5)
+        store.saveHistory(
+            listOf(
+                workout("w1").copy(
+                    totalVolume = 500.0,
+                    exercises = listOf(com.ironpulse.shared.ActiveExerciseLog(exerciseId = "bench", exerciseName = "Bench", sets = listOf(set))),
+                ),
+            ),
+        )
+
+        val lb = store.convertWeightUnit("lb")
+        assertEquals("lb", lb.weightUnit)
+        assertEquals(176.37, lb.goalBodyWeight!!, 0.001)
+        val lbSet = store.loadHistory().single().exercises.single().sets.single()
+        assertEquals(220.46, lbSet.weight, 0.001)
+        assertEquals(1102.31, store.loadHistory().single().totalVolume, 0.001)
+
+        // Same unit again is a no-op, not a second conversion.
+        store.convertWeightUnit("lb")
+        assertEquals(220.46, store.loadHistory().single().exercises.single().sets.single().weight, 0.001)
+
+        store.convertWeightUnit("kg")
+        val back = store.loadHistory().single().exercises.single().sets.single()
+        assertEquals(100.0, back.weight, 0.001)
+        assertEquals(97.5, back.previousWeight!!, 0.001)
+        assertEquals("kg", store.loadSettings().weightUnit)
+    }
 }

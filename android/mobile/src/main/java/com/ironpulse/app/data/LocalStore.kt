@@ -55,6 +55,7 @@ class LocalStore(private val context: Context) {
         private const val DAILY_REMINDERS_FILE = "daily_reminders.json"
         private const val ACTIVE_WORKOUT_FILE = "active_workout.json"
         private const val BACKUP_FORMAT = "ironpulse-backup"
+        const val KG_TO_LB = 2.2046226218
         private val BACKUP_FILES = listOf(
             "settings.json", "active_plan.json", "workout_history.json", "custom_exercises.json",
             "body_measurements.json", "daily_checkins.json", "nutrition_logs.json", "recent_foods.json",
@@ -252,6 +253,42 @@ class LocalStore(private val context: Context) {
                     k.contains("appkey") || k.contains("password") || k.endsWith("appid") || k.endsWith("clientid"))
             },
         )
+    }
+
+    /**
+     * Switches kg <-> lb by converting every stored weight, instead of just relabelling numbers
+     * (which turned 100 kg into "100 lb" and fed lb increments into kg history). Body/lifting
+     * weights are kept to 0.01 precision so switching back and forth doesn't drift.
+     */
+    fun convertWeightUnit(toUnit: String): AppSettings = synchronized(ioLock) {
+        val settings = loadSettings()
+        val from = settings.weightUnit.lowercase()
+        val to = toUnit.lowercase()
+        if (from == to || to !in setOf("kg", "lb")) return@synchronized settings
+        val f = if (to == "lb") KG_TO_LB else 1.0 / KG_TO_LB
+        fun c(v: Double): Double = (v * f * 100.0).roundToInt() / 100.0
+        fun c(v: Double?): Double? = v?.let { c(it) }
+
+        saveHistory(
+            loadHistory().map { wk ->
+                wk.copy(
+                    totalVolume = c(wk.totalVolume),
+                    exercises = wk.exercises.map { ex ->
+                        ex.copy(sets = ex.sets.map { st -> st.copy(weight = c(st.weight), previousWeight = c(st.previousWeight)) })
+                    },
+                )
+            },
+        )
+        saveMeasurements(loadMeasurements().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        saveCheckIns(loadCheckIns().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        saveProgressPhotos(loadProgressPhotos().map { it.copy(bodyWeight = c(it.bodyWeight)) })
+        val updated = settings.copy(
+            weightUnit = to,
+            startingBodyWeight = c(settings.startingBodyWeight),
+            goalBodyWeight = c(settings.goalBodyWeight),
+        )
+        saveSettings(updated)
+        updated
     }
 
     fun loadActiveWorkout(): com.ironpulse.app.ActiveWorkoutState? =

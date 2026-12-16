@@ -505,6 +505,12 @@ class OpenFoodFactsClient(
         )
     }
 
+    /** Sends the IronPulse login token so the server may use its own FatSecret keys for us. */
+    private fun applyProxyAuth(builder: Request.Builder, settings: AppSettings) {
+        val token = sanitizeHeaderValue(settings.authToken)
+        if (token.isNotEmpty()) builder.header("Authorization", "Bearer $token")
+    }
+
     // ==================== 3. FATSECRET PLATFORM API (1.9M+ UK/GLOBAL SUPERMARKETS) ====================
 
     private fun lookupFatSecretBarcode(rawBarcode: String, settings: AppSettings): ScannedFoodProduct? {
@@ -522,6 +528,7 @@ class OpenFoodFactsClient(
                 val builder = Request.Builder().url(url).get()
                 if (cleanClientId.isNotEmpty()) builder.header("X-FatSecret-Client-Id", cleanClientId)
                 if (cleanClientSecret.isNotEmpty()) builder.header("X-FatSecret-Client-Secret", cleanClientSecret)
+                applyProxyAuth(builder, settings)
                 http.newCall(builder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
@@ -568,6 +575,7 @@ class OpenFoodFactsClient(
         val cleanClientSecret = sanitizeHeaderValue(settings.fatSecretClientSecret)
         if (cleanClientId.isNotEmpty()) builder.header("X-FatSecret-Client-Id", cleanClientId)
         if (cleanClientSecret.isNotEmpty()) builder.header("X-FatSecret-Client-Secret", cleanClientSecret)
+        applyProxyAuth(builder, settings)
         return http.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return@use emptyList()
             val root = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: return@use emptyList()
@@ -591,6 +599,7 @@ class OpenFoodFactsClient(
             val cleanClientSecret = sanitizeHeaderValue(settings.fatSecretClientSecret)
             if (cleanClientId.isNotEmpty()) builder.header("X-FatSecret-Client-Id", cleanClientId)
             if (cleanClientSecret.isNotEmpty()) builder.header("X-FatSecret-Client-Secret", cleanClientSecret)
+            applyProxyAuth(builder, settings)
             http.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val obj = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: return@use null
