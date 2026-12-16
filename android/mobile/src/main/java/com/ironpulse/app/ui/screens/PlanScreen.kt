@@ -272,6 +272,19 @@ fun PlanScreen(
 
                         Spacer(Modifier.height(12.dp))
 
+                        val history by vm.history.collectAsState()
+                        val lowMuscles = remember(history, plan, allExercises) { vm.lowPlanMuscles() }
+                        if (lowMuscles.isNotEmpty() && history.isNotEmpty()) {
+                            Text(
+                                "Under 10 hard sets in the last 7 days: " +
+                                    lowMuscles.take(4).joinToString(", ") { it.replaceFirstChar { c -> c.uppercase() } } +
+                                    ". Tap Edit on a day to add a set or two.",
+                                color = SunsetOrange,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            )
+                        }
+
                         plan.routines.forEach { routine ->
                             val isEditing = editingRoutineId == routine.id
                             val firstExMuscle = routine.exercises.firstOrNull()?.let {

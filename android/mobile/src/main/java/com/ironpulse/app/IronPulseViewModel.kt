@@ -300,6 +300,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
         runCatching { BiometricsSyncScheduler.schedulePeriodic(app, s.biometricsAutoSyncEnabled) }
         runCatching { NutritionSyncScheduler.schedulePeriodic(app, s.foodImportEnabled()) }
+        runCatching { com.ironpulse.app.service.CoachNotificationsScheduler.schedule(app, s.coachNotificationsWanted()) }
         runCatching { CustomReminderScheduler.rescheduleAll(app, _dailyReminders.value) }
         refreshHealthConnectState()
 
@@ -594,17 +595,50 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     // ==================== UNIFIED NUTRITION, BARCODE & REDDIT ALL-STARS ====================
 
-    fun dailyMacroTargets(): DailyMacroTargets {
-        val isTraining = _workout.value.isActive || todayRoutine() != null
-        val settings = _settings.value
-        val adaptive = if (settings.adaptiveAutoUpdate) adaptiveExpenditure().takeIf { it.hasEnoughData } else null
-        return NutritionEngine.calculateTargets(
-            settings = settings,
-            latestMeasurement = _measurements.value.firstOrNull { it.bodyWeight != null },
-            isTrainingDay = isTraining,
+    fun dailyMacroTargets(): DailyMacroTargets =
+        com.ironpulse.app.data.DailyTargets.compute(
+            settings = _settings.value,
+            measurements = _measurements.value,
+            nutritionLogs = _nutritionLogs.value,
+            biometricsHistory = _biometricHistory.value,
+            plan = _activePlan.value,
+            isTrainingDay = _workout.value.isActive || todayRoutine() != null,
             biometrics = _fitbitSnapshot.value,
-            adaptiveCalories = adaptive?.suggestedCalories,
-            trainingDaysPerWeek = _activePlan.value?.trainingDays?.size ?: 0,
+        )
+
+    /** Hard sets per muscle over the last 7 days, lowest first. */
+    fun muscleVolumes(): List<com.ironpulse.app.data.MuscleVolume> =
+        com.ironpulse.app.data.TrainingInsights.setsPerMuscle(_history.value)
+
+    /** Muscles the active plan trains that got under 10 hard sets this week. */
+    fun lowPlanMuscles(): List<String> {
+        val plan = _activePlan.value ?: return emptyList()
+        val trained = plan.routines.flatMap { r ->
+            r.exercises.flatMap { resolveExercise(it.exerciseId, it.exerciseName).primaryMuscles }
+        }.map { it.trim().lowercase() }.toSet()
+        val volumes = muscleVolumes().associateBy { it.muscle }
+        return trained.filter { (volumes[it]?.sets ?: 0) < com.ironpulse.app.data.MuscleVolume.LOW_SETS }.sorted()
+    }
+
+    fun weeklyReview(): com.ironpulse.app.data.WeeklyReview {
+        val t = dailyMacroTargets()
+        return com.ironpulse.app.data.TrainingInsights.weeklyReview(
+            history = _history.value,
+            measurements = _measurements.value,
+            nutritionLogs = _nutritionLogs.value,
+            plan = _activePlan.value,
+            targetCalories = t.targetCalories,
+            targetProteinGrams = t.targetProteinGrams,
+            fitnessGoal = _settings.value.fitnessGoal,
+        )
+    }
+
+    /** The refuel prompt shown after a workout, or null when it's turned off. */
+    fun postWorkoutFuelHint(): String? {
+        if (!_settings.value.postWorkoutFuelEnabled) return null
+        return com.ironpulse.app.data.CoachMessages.postWorkoutFuel(
+            targetProtein = dailyMacroTargets().targetProteinGrams,
+            proteinEatenToday = todayMacroSummary().proteinGrams,
         )
     }
 
@@ -2029,6 +2063,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         if (updated.biometricsAutoSyncEnabled != prev.biometricsAutoSyncEnabled) {
             runCatching { BiometricsSyncScheduler.schedulePeriodic(ctx, updated.biometricsAutoSyncEnabled) }
         }
+        if (updated.coachNotificationsWanted() != prev.coachNotificationsWanted()) {
+            runCatching { com.ironpulse.app.service.CoachNotificationsScheduler.schedule(ctx, updated.coachNotificationsWanted()) }
+        }
         if (updated.foodImportEnabled() != prev.foodImportEnabled() || updated.foodSource != prev.foodSource) {
             runCatching { NutritionSyncScheduler.schedulePeriodic(ctx, updated.foodImportEnabled()) }
             if (updated.foodImportEnabled()) syncFoodDiary(silent = false)
@@ -2508,4 +2545,7 @@ private fun Double.safeFinite(default: Double = 0.0): Double =
     if (isFinite()) this else default
 
 /** Food diary import from Health Connect is on when HC is enabled and IronPulse isn't the sole food log. */
+/** The hourly coaching worker only needs to run when one of its notifications is on. */
+fun AppSettings.coachNotificationsWanted(): Boolean = proteinNudgeEnabled || weeklyReviewEnabled
+
 fun AppSettings.foodImportEnabled(): Boolean = healthConnectEnabled && foodSource != FoodSource.IRONPULSE

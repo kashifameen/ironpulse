@@ -68,6 +68,7 @@ import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.CyanAccent
 import com.ironpulse.app.ui.theme.ElectricBlue
 import com.ironpulse.app.ui.theme.EmeraldPr
+import com.ironpulse.app.ui.theme.GoldPr
 import com.ironpulse.app.ui.theme.PurpleAccent
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
@@ -428,8 +429,9 @@ fun SettingsScreen(
             }
         }
 
-        // Pro Barcode Scanner & Multi-Database Food APIs Card
-        Card(
+        // Pro Barcode Scanner & Multi-Database Food APIs Card (a Labs extra while MyFitnessPal owns the diary)
+        val foodApisVisible = settings.labsEnabled || settings.foodSource != com.ironpulse.shared.FoodSource.MYFITNESSPAL
+        if (foodApisVisible) Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
@@ -898,8 +900,8 @@ fun SettingsScreen(
             }
         }
 
-        // Fitbit Air via MCP (Google Health Fitbit MCP)
-        Card(
+        // Fitbit Air via MCP (Google Health Fitbit MCP) — a Labs extra
+        if (settings.labsEnabled) Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceDark),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -984,6 +986,64 @@ fun SettingsScreen(
                     "IronPulse also exposes its own MCP server at ${settings.serverUrl.trimEnd('/')}/mcp for Claude, Cursor & Antigravity.",
                     color = TextMuted,
                     fontSize = 11.sp,
+                )
+            }
+        }
+
+        // Coaching: targets and notifications
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, GoldPr.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Coaching", color = TextPrimary, fontWeight = FontWeight.Bold)
+                CoachSwitch(
+                    title = "Training & rest day targets",
+                    detail = "More carbs on training days, fewer on rest days. Your weekly total stays the same.",
+                    checked = settings.trainingDayCarbCycling,
+                    onChange = { on -> vm.setTrainingDayCarbCycling(on) },
+                )
+                CoachSwitch(
+                    title = "Adaptive calorie target",
+                    detail = "Calories follow your real weight trend once there's 2+ weeks of data.",
+                    checked = settings.adaptiveAutoUpdate,
+                    onChange = { on -> vm.setAdaptiveAutoUpdate(on) },
+                )
+                CoachSwitch(
+                    title = "Evening protein check",
+                    detail = "A notification if you're short on protein, using your MyFitnessPal food.",
+                    checked = settings.proteinNudgeEnabled,
+                    onChange = { on -> vm.updateSettings { it.copy(proteinNudgeEnabled = on) } },
+                )
+                if (settings.proteinNudgeEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(18, 19, 20, 21).forEach { h ->
+                            FilterChip(
+                                selected = settings.proteinNudgeHour == h,
+                                onClick = { vm.updateSettings { it.copy(proteinNudgeHour = h) } },
+                                label = { Text("${h}:00", fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                }
+                CoachSwitch(
+                    title = "Sunday weekly review",
+                    detail = "Workouts, PRs, food averages, weight trend and one suggestion, Sundays at 6pm.",
+                    checked = settings.weeklyReviewEnabled,
+                    onChange = { on -> vm.updateSettings { it.copy(weeklyReviewEnabled = on) } },
+                )
+                CoachSwitch(
+                    title = "Post-workout protein prompt",
+                    detail = "After a workout, how much protein to aim for in your next meal.",
+                    checked = settings.postWorkoutFuelEnabled,
+                    onChange = { on -> vm.updateSettings { it.copy(postWorkoutFuelEnabled = on) } },
+                )
+                CoachSwitch(
+                    title = "Labs",
+                    detail = "Show extras: in-app food search & scanner settings while MyFitnessPal is your food source, Clean Cooking recipes, and Fitbit MCP.",
+                    checked = settings.labsEnabled,
+                    onChange = { on -> vm.updateSettings { it.copy(labsEnabled = on) } },
                 )
             }
         }
@@ -1191,3 +1251,19 @@ fun SettingsScreen(
         Spacer(Modifier.height(40.dp))
     }
 }
+
+@Composable
+private fun CoachSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = TextMuted, fontSize = 11.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+

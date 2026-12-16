@@ -158,9 +158,17 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     }
 
     summary?.let { doneWk ->
+        val fuelHint = remember(doneWk.id) { vm.postWorkoutFuelHint() }
         WorkoutSummaryDialog(
             completed = doneWk,
             weightUnit = settings.weightUnit,
+            fuelHint = fuelHint,
+            onOpenFood = {
+                if (settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL) {
+                    com.ironpulse.app.ui.openMyFitnessPal(context)
+                }
+            },
+            showOpenFood = settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL,
             onShare = {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -1419,6 +1427,9 @@ private fun IsometricHoldTimerDialog(
 private fun WorkoutSummaryDialog(
     completed: CompletedWorkout,
     weightUnit: String,
+    fuelHint: String? = null,
+    onOpenFood: () -> Unit = {},
+    showOpenFood: Boolean = false,
     onShare: () -> Unit,
     onSaveAsRoutine: () -> Unit,
     onDismiss: () -> Unit,
@@ -1448,6 +1459,22 @@ private fun WorkoutSummaryDialog(
                     SummaryMetric("PRs", "${completed.prCount}", GoldPr)
                     SummaryMetric("Est. Burn", "~$estCalories kcal", SunsetOrange)
                     completed.avgHeartRate?.let { SummaryMetric("Avg HR", "$it bpm", CoralPrimary) }
+                }
+                if (fuelHint != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(EmeraldPr.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(fuelHint, color = TextPrimary, fontSize = 12.sp, lineHeight = 16.sp)
+                        if (showOpenFood) {
+                            TextButton(onClick = onOpenFood, contentPadding = PaddingValues(0.dp)) {
+                                Text("Log it in MyFitnessPal", color = EmeraldPr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
                 OutlinedButton(
                     onClick = {

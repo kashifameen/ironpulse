@@ -311,7 +311,7 @@ fun MealsScreen(
                             // MyFitnessPal owns the diary: log there, IronPulse mirrors it via Health Connect.
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
-                                    onClick = { openMyFitnessPal(mealsContext) },
+                                    onClick = { com.ironpulse.app.ui.openMyFitnessPal(mealsContext) },
                                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                                     modifier = Modifier.weight(1f).height(46.dp),
                                     shape = RoundedCornerShape(12.dp),
@@ -1018,14 +1018,6 @@ private class IronPulseCleanCookingBridge(
     }
 }
 
-/** Opens MyFitnessPal's diary, or its Play Store page if it isn't installed. */
-private fun openMyFitnessPal(context: android.content.Context) {
-    val pkg = com.ironpulse.app.data.HealthConnectSyncManager.MYFITNESSPAL_PACKAGE
-    val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-        ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$pkg"))
-    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(launch) }
-}
 
 @Composable
 private fun DayNavigator(dateKey: String, isToday: Boolean, onPrev: () -> Unit, onNext: () -> Unit, onToday: () -> Unit) {
