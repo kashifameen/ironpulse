@@ -9,6 +9,7 @@ import android.content.Intent
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -30,7 +31,9 @@ class RestTimerService : Service() {
                 val exercise = intent.getStringExtra(EXTRA_EXERCISE).orEmpty()
                 if (remaining > 0) {
                     startForeground(NOTIF_ID, buildTimerNotification(remaining, exercise))
+                    holdCpuFor(remaining)
                 } else {
+                    releaseCpu()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -39,15 +42,40 @@ class RestTimerService : Service() {
                 val vibrate = intent.getBooleanExtra(EXTRA_VIBRATE, true)
                 val sound = intent.getBooleanExtra(EXTRA_SOUND, true)
                 fireRestFinishedAlert(vibrate, sound)
+                releaseCpu()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             ACTION_STOP -> {
+                releaseCpu()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
         return START_NOT_STICKY
+    }
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /**
+     * Keeps the CPU (not the screen) awake until the rest ends so the countdown and the
+     * "rest over" buzz fire on time with the phone in a pocket. Always time-limited.
+     */
+    private fun holdCpuFor(remainingSec: Int) {
+        val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IronPulse:RestTimer")
+            .apply { setReferenceCounted(false) }
+            .also { wakeLock = it }
+        runCatching { lock.acquire((remainingSec + 10).coerceAtMost(15 * 60) * 1000L) }
+    }
+
+    private fun releaseCpu() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+    }
+
+    override fun onDestroy() {
+        releaseCpu()
+        super.onDestroy()
     }
 
     private fun buildTimerNotification(remainingSec: Int, exercise: String): Notification {

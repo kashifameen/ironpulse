@@ -95,23 +95,10 @@ object BiometricsSyncCoordinator {
                 }.getOrDefault(false)
             }
 
-            var nutritionImported = 0
-            if (settings.healthConnectEnabled) {
-                val hcMeals = HealthConnectSyncManager.readTodayNutritionRecords(appContext).getOrDefault(emptyList())
-                if (hcMeals.isNotEmpty()) {
-                    val existing = store.loadNutritionLogs().toMutableList()
-                    val byId = existing.associateBy { it.id }.toMutableMap()
-                    hcMeals.forEach { meal ->
-                        if (byId[meal.id] != meal) {
-                            byId[meal.id] = meal
-                            nutritionImported += 1
-                        }
-                    }
-                    if (nutritionImported > 0) {
-                        store.saveNutritionLogs(byId.values.sortedByDescending { it.loggedAtEpochMs })
-                    }
-                }
-            }
+            // Food diary (MyFitnessPal via Health Connect) is mirrored by NutritionSync, which runs
+            // independently of biometrics so a biometrics failure or toggle never stops food sync.
+            val nutrition = runCatching { NutritionSync.sync(appContext) }.getOrNull()
+            val nutritionImported = nutrition?.let { it.added + it.updated + it.removed } ?: 0
 
             if (successes.isNotEmpty() || nutritionImported > 0) {
                 if (successes.isNotEmpty()) StoreSyncBus.emit(StoreChange.BIOMETRICS)
@@ -126,7 +113,7 @@ object BiometricsSyncCoordinator {
                 snapshot = finalSnapshot,
                 syncedSources = syncedNames,
                 summaryMessage = buildSummary(syncedNames, finalSnapshot, errors, weightLogged) +
-                    if (nutritionImported > 0) " • $nutritionImported MFP/HC meal${if (nutritionImported == 1) "" else "s"} synced" else "",
+                    if (nutritionImported > 0) " • ${nutrition?.message}" else "",
                 errorMessages = errors,
             )
         }
@@ -173,7 +160,7 @@ object BiometricsSyncCoordinator {
             val bridge = WearSyncBridge(
                 context = context,
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-                onCompleteSetFromWatch = { _, _ -> },
+                onCompleteSetFromWatch = { _, _, _ -> },
                 onAdjustRestFromWatch = {},
                 onSkipRestFromWatch = {},
                 onNextExerciseFromWatch = {},

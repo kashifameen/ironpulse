@@ -16,6 +16,10 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
+import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -50,6 +54,15 @@ object HealthConnectSyncManager {
         HealthPermission.getReadPermission(NutritionRecord::class),
         HealthPermission.getReadPermission(HydrationRecord::class),
     )
+
+    /** Lets MyFitnessPal (and Google Fit etc.) see lifting sessions and credit exercise calories. */
+    val WRITE_PERMISSIONS: Set<String> = setOf(
+        HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+        HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
+    )
+
+    /** Everything IronPulse asks for in one Health Connect permission sheet. */
+    val REQUESTED_PERMISSIONS: Set<String> get() = REQUIRED_READ_PERMISSIONS + WRITE_PERMISSIONS
 
     val BACKGROUND_READ_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
@@ -107,7 +120,9 @@ object HealthConnectSyncManager {
             val dayRange = TimeRangeFilter.between(dayStart, dayEnd)
             val recentRange = TimeRangeFilter.between(dayEnd.minus(Duration.ofHours(36)), dayEnd)
             val sleepRange = TimeRangeFilter.between(dayStart.minus(Duration.ofHours(6)), dayEnd)
-            val weightRange = TimeRangeFilter.between(dayEnd.minus(Duration.ofDays(30)), dayEnd)
+            // Only a weigh-in from this day counts: the snapshot's weight is auto-logged as this
+            // day's bodyweight, so an older reading must not be re-dated to today.
+            val weightRange = dayRange
 
             // ---- Aggregates (each individually guarded) ----
             val steps: Int? = runCatching {
@@ -223,69 +238,193 @@ object HealthConnectSyncManager {
      * Reads today's NutritionRecord entries from Health Connect (e.g. written by MyFitnessPal,
      * Cronometer, Samsung Health, or Fitbit) and converts them into IronPulse NutritionLogEntry items.
      */
-    suspend fun readTodayNutritionRecords(
+    const val MYFITNESSPAL_PACKAGE = "com.myfitnesspal.android"
+
+    /**
+     * Calories for a resistance-training session: MET 5.0 (Compendium "resistance training,
+     * multiple exercises, 8-15 reps", vigorous-ish incl. rest) × bodyweight × hours.
+     * Rest periods are part of the session, so this intentionally stays conservative.
+     */
+    fun estimateStrengthKcal(durationSeconds: Int, bodyWeightKg: Double): Int {
+        val hours = durationSeconds.coerceIn(0, 6 * 3600) / 3600.0
+        val kg = bodyWeightKg.takeIf { it.isFinite() && it in 30.0..300.0 } ?: 80.0
+        return (5.0 * kg * hours).roundToInt()
+    }
+
+    /**
+     * Writes a finished lifting workout to Health Connect as a strength-training session plus its
+     * active calories. Uses a stable clientRecordId so re-sending the same workout updates rather
+     * than duplicates. Returns the kcal written.
+     */
+    suspend fun writeStrengthWorkout(
         context: Context,
-        date: LocalDate = LocalDate.now(),
+        workoutId: String,
+        title: String,
+        startEpochMs: Long,
+        endEpochMs: Long,
+        bodyWeightKg: Double,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = clientOrNull(context) ?: error("Health Connect is not available")
+            val granted = client.permissionController.getGrantedPermissions()
+            require(WRITE_PERMISSIONS.all { it in granted }) { "Health Connect write permission not granted" }
+            val start = Instant.ofEpochMilli(startEpochMs)
+            val end = Instant.ofEpochMilli(maxOf(endEpochMs, startEpochMs + 60_000L))
+            val offset = ZoneId.systemDefault().rules.getOffset(start)
+            val kcal = estimateStrengthKcal(((end.toEpochMilli() - start.toEpochMilli()) / 1000L).toInt(), bodyWeightKg)
+            val version = endEpochMs
+            client.insertRecords(
+                listOf(
+                    ExerciseSessionRecord(
+                        startTime = start,
+                        startZoneOffset = offset,
+                        endTime = end,
+                        endZoneOffset = offset,
+                        metadata = Metadata.manualEntry("ironpulse_session_$workoutId", version),
+                        exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+                        title = title.take(100),
+                    ),
+                    ActiveCaloriesBurnedRecord(
+                        startTime = start,
+                        startZoneOffset = offset,
+                        endTime = end,
+                        endZoneOffset = offset,
+                        energy = Energy.kilocalories(kcal.toDouble()),
+                        metadata = Metadata.manualEntry("ironpulse_kcal_$workoutId", version),
+                    ),
+                ),
+            )
+            kcal
+        }
+    }
+    const val NUTRITION_WINDOW_DAYS = 7
+
+    /** The days (YYYY-MM-DD) a nutrition sync covers, newest first. */
+    fun nutritionWindowDates(today: LocalDate = LocalDate.now(), days: Int = NUTRITION_WINDOW_DAYS): Set<String> =
+        (0 until days).map { today.minusDays(it.toLong()).toString() }.toCollection(LinkedHashSet())
+
+    /**
+     * Reads every Health Connect meal for the last [days] days (default 7, so late MFP logging and
+     * edits to earlier days are picked up). With [mfpOnly] only MyFitnessPal's records are read, so
+     * apps that mirror MFP (Samsung Health, Fitbit…) can't double count.
+     *
+     * Returns a FAILURE (never an empty success) when Health Connect is unavailable or nutrition
+     * permission is missing — callers mirror deletes, so "couldn't read" must not look like
+     * "user deleted everything".
+     */
+    suspend fun readNutritionWindow(
+        context: Context,
+        mfpOnly: Boolean,
+        today: LocalDate = LocalDate.now(),
+        days: Int = NUTRITION_WINDOW_DAYS,
     ): Result<List<NutritionLogEntry>> = withContext(Dispatchers.IO) {
         runCatching {
-            val client = clientOrNull(context) ?: return@runCatching emptyList()
+            val client = clientOrNull(context) ?: error("Health Connect is not available")
             val granted = client.permissionController.getGrantedPermissions()
             if (HealthPermission.getReadPermission(NutritionRecord::class) !in granted) {
-                return@runCatching emptyList()
+                error("Nutrition permission not granted in Health Connect")
             }
             val zone = ZoneId.systemDefault()
-            val dayStart = date.atStartOfDay(zone).toInstant()
-            val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant()
-            val records = client.readRecords(
-                ReadRecordsRequest(
-                    recordType = NutritionRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
-                    ascendingOrder = true,
-                    pageSize = 200,
-                ),
-            ).records
+            val windowDates = nutritionWindowDates(today, days)
+            // Read a day wider on each side; records are bucketed by their own local date below.
+            val start = today.minusDays(days.toLong()).atStartOfDay(zone).toInstant()
+            val end = today.plusDays(2).atStartOfDay(zone).toInstant()
+            val origins = if (mfpOnly) setOf(DataOrigin(MYFITNESSPAL_PACKAGE)) else emptySet()
 
-            val dateKey = date.toString()
-            records.mapNotNull { rec ->
-                val kcal = rec.energy?.inKilocalories?.roundToInt()?.coerceAtLeast(0) ?: 0
-                val pro = rec.protein?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-                val carbs = rec.totalCarbohydrate?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-                val fat = rec.totalFat?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-                val fiber = rec.dietaryFiber?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-                val sugar = rec.sugar?.inGrams?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-                if (kcal <= 0 && pro <= 0.0 && carbs <= 0.0 && fat <= 0.0) return@mapNotNull null
-
-                val originPkg = rec.metadata.dataOrigin.packageName.lowercase()
-                val isMfp = originPkg.contains("myfitnesspal")
-                val mealSlot = when (rec.mealType) {
-                    MealType.MEAL_TYPE_BREAKFAST -> "breakfast"
-                    MealType.MEAL_TYPE_LUNCH -> "lunch"
-                    MealType.MEAL_TYPE_DINNER -> "dinner"
-                    else -> "snacks"
-                }
-                val slotLabel = mealSlot.replaceFirstChar { it.uppercase() }
-                val rawName = rec.name?.trim().orEmpty()
-                val displayName = when {
-                    rawName.isNotBlank() -> rawName
-                    isMfp -> "MyFitnessPal $slotLabel"
-                    else -> "Health Connect $slotLabel"
-                }
-                NutritionLogEntry(
-                    id = "hc_nut_${rec.metadata.id}",
-                    dateKey = dateKey,
-                    mealSlot = mealSlot,
-                    name = displayName,
-                    brand = if (isMfp) "MyFitnessPal" else "Health Connect",
-                    calories = kcal,
-                    proteinGrams = (pro * 10.0).roundToInt() / 10.0,
-                    carbsGrams = (carbs * 10.0).roundToInt() / 10.0,
-                    fatGrams = (fat * 10.0).roundToInt() / 10.0,
-                    fiberGrams = (fiber * 10.0).roundToInt() / 10.0,
-                    sugarGrams = (sugar * 10.0).roundToInt() / 10.0,
-                    source = if (isMfp) "myfitnesspal_hc" else "health_connect",
-                    loggedAtEpochMs = rec.startTime.toEpochMilli(),
+            val records = mutableListOf<NutritionRecord>()
+            var pageToken: String? = null
+            do {
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = NutritionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(start, end),
+                        dataOriginFilter = origins,
+                        ascendingOrder = true,
+                        pageSize = 500,
+                        pageToken = pageToken,
+                    ),
                 )
-            }
+                records += response.records
+                pageToken = response.pageToken
+            } while (!pageToken.isNullOrBlank() && records.size < 10_000)
+
+            records.mapNotNull { rec ->
+                val localDate = rec.startTime.atZone(rec.startZoneOffset ?: zone.rules.getOffset(rec.startTime)).toLocalDate()
+                toLogEntry(
+                    HcMeal(
+                        recordId = rec.metadata.id,
+                        originPackage = rec.metadata.dataOrigin.packageName,
+                        dateKey = localDate.toString(),
+                        startEpochMs = rec.startTime.toEpochMilli(),
+                        mealType = rec.mealType,
+                        name = rec.name,
+                        kcal = rec.energy?.inKilocalories,
+                        proteinG = rec.protein?.inGrams,
+                        carbsG = rec.totalCarbohydrate?.inGrams,
+                        fatG = rec.totalFat?.inGrams,
+                        fiberG = rec.dietaryFiber?.inGrams,
+                        sugarG = rec.sugar?.inGrams,
+                        saturatedFatG = rec.saturatedFat?.inGrams,
+                        sodiumMg = rec.sodium?.inMilligrams,
+                    ),
+                )
+            }.filter { it.dateKey in windowDates }
         }
+    }
+
+    /** Plain-data view of a NutritionRecord so the mapping is unit-testable without Health Connect. */
+    data class HcMeal(
+        val recordId: String,
+        val originPackage: String,
+        val dateKey: String,
+        val startEpochMs: Long,
+        val mealType: Int,
+        val name: String?,
+        val kcal: Double?,
+        val proteinG: Double?,
+        val carbsG: Double?,
+        val fatG: Double?,
+        val fiberG: Double? = null,
+        val sugarG: Double? = null,
+        val saturatedFatG: Double? = null,
+        val sodiumMg: Double? = null,
+    )
+
+    fun toLogEntry(meal: HcMeal): NutritionLogEntry? {
+        fun clean(v: Double?): Double = v?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        fun r1(v: Double): Double = (v * 10.0).roundToInt() / 10.0
+        val kcal = clean(meal.kcal).roundToInt()
+        val pro = clean(meal.proteinG)
+        val carbs = clean(meal.carbsG)
+        val fat = clean(meal.fatG)
+        if (kcal <= 0 && pro <= 0.0 && carbs <= 0.0 && fat <= 0.0) return null
+
+        val isMfp = meal.originPackage.equals(MYFITNESSPAL_PACKAGE, ignoreCase = true) ||
+            meal.originPackage.lowercase().contains("myfitnesspal")
+        val mealSlot = when (meal.mealType) {
+            MealType.MEAL_TYPE_BREAKFAST -> "breakfast"
+            MealType.MEAL_TYPE_LUNCH -> "lunch"
+            MealType.MEAL_TYPE_DINNER -> "dinner"
+            else -> "snacks"
+        }
+        val slotLabel = mealSlot.replaceFirstChar { it.uppercase() }
+        val rawName = meal.name?.trim().orEmpty()
+        return NutritionLogEntry(
+            id = NutritionLogEntry.IMPORTED_ID_PREFIX + meal.recordId,
+            dateKey = meal.dateKey,
+            mealSlot = mealSlot,
+            name = rawName.ifBlank { if (isMfp) "MyFitnessPal $slotLabel" else "Health Connect $slotLabel" },
+            brand = if (isMfp) "MyFitnessPal" else "Health Connect",
+            calories = kcal,
+            proteinGrams = r1(pro),
+            carbsGrams = r1(carbs),
+            fatGrams = r1(fat),
+            fiberGrams = r1(clean(meal.fiberG)),
+            sugarGrams = r1(clean(meal.sugarG)),
+            saturatedFatGrams = r1(clean(meal.saturatedFatG)),
+            sodiumMg = clean(meal.sodiumMg).roundToInt().toDouble(),
+            source = if (isMfp) "myfitnesspal_hc" else "health_connect",
+            loggedAtEpochMs = meal.startEpochMs,
+        )
     }
 }

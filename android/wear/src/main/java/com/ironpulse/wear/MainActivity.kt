@@ -143,10 +143,10 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
                         pushTelemetry(force = true)
                         vibrateShort()
                     },
-                    onCompleteSet = { weight, reps ->
+                    onCompleteSet = { weight, reps, setId ->
                         sendToPhone(
                             WearProtocol.MSG_COMPLETE_SET,
-                            json.encodeToString(WearCompleteSetCommand(weight, reps)),
+                            json.encodeToString(WearCompleteSetCommand(weight, reps, setId)),
                         )
                         vibrateShort()
                     },
@@ -321,7 +321,7 @@ private fun WearWorkoutApp(
     heartRate: Int?,
     stepsToday: Int?,
     onSyncMetrics: () -> Unit,
-    onCompleteSet: (Double, Int) -> Unit,
+    onCompleteSet: (Double, Int, String) -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
     onNextExercise: () -> Unit,
@@ -547,12 +547,25 @@ private fun WearWorkoutApp(
                         modifier = Modifier.height(34.dp),
                     ) { Text("Next Ex", fontSize = 11.sp) }
                 }
+                // Two-tap confirm: a stray wrist tap must not end the session.
+                var armFinish by remember { mutableStateOf(false) }
+                LaunchedEffect(armFinish) {
+                    if (armFinish) {
+                        kotlinx.coroutines.delay(3_000)
+                        armFinish = false
+                    }
+                }
                 Chip(
                     onClick = {
-                        onFinishWorkout()
-                        showStatsView = false
+                        if (!armFinish) {
+                            armFinish = true
+                        } else {
+                            armFinish = false
+                            onFinishWorkout()
+                            showStatsView = false
+                        }
                     },
-                    label = { Text("Finish Workout", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+                    label = { Text(if (armFinish) "Tap again to finish" else "Finish Workout", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
                     colors = ChipDefaults.primaryChipColors(backgroundColor = coral),
                     modifier = Modifier.fillMaxWidth().height(34.dp),
                 )
@@ -614,17 +627,18 @@ private fun WearWorkoutApp(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val wDisp = if (weight % 1.0 == 0.0) weight.toInt().toString() else "%.1f".format(weight)
+                val wDisp = if (weight % 1.0 == 0.0) weight.toInt().toString() else "%.1f".format(java.util.Locale.ROOT, weight)
+                val weightStep = if (snapshot.weightUnit.equals("lb", ignoreCase = true)) 5.0 else 2.5
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("$wDisp ${snapshot.weightUnit}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Button(
-                            onClick = { weight = (weight - 2.5).coerceAtLeast(0.0) },
+                            onClick = { weight = (weight - weightStep).coerceAtLeast(0.0) },
                             modifier = Modifier.size(28.dp),
                             colors = ButtonDefaults.secondaryButtonColors(),
                         ) { Text("-", fontSize = 12.sp) }
                         Button(
-                            onClick = { weight += 2.5 },
+                            onClick = { weight += weightStep },
                             modifier = Modifier.size(28.dp),
                             colors = ButtonDefaults.secondaryButtonColors(),
                         ) { Text("+", fontSize = 12.sp) }
@@ -648,7 +662,7 @@ private fun WearWorkoutApp(
             }
 
             Chip(
-                onClick = { onCompleteSet(weight, reps) },
+                onClick = { onCompleteSet(weight, reps, snapshot.currentSetId) },
                 label = {
                     Text(
                         "Complete Set",

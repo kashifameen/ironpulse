@@ -66,17 +66,38 @@ object ProgressiveOverloadEngine {
         return emptyList()
     }
 
+    /**
+     * Sets that drive progression: straight working sets only. Warm-ups, drop sets and to-failure
+     * back-off sets would otherwise drag the average down and block weight increases.
+     * Falls back to all non-warm-up sets if a session has no straight sets at all.
+     */
+    fun progressionSets(sets: List<LoggedSet>): List<LoggedSet> {
+        val done = sets.filter { it.completed && it.reps > 0 && it.setType != SetType.WARMUP }
+        val straight = done.filter { it.setType == SetType.NORMAL }
+        return straight.ifEmpty { done.filter { it.setType != SetType.DROPSET }.ifEmpty { done } }
+    }
+
+    /** Most recent session's progression sets for this exercise (see [progressionSets]). */
+    fun lastSessionProgressionSets(exerciseId: String, history: List<CompletedWorkout>): List<LoggedSet> {
+        for (wk in history) {
+            val ex = wk.exercises.firstOrNull { it.exerciseId == exerciseId } ?: continue
+            val sets = progressionSets(ex.sets)
+            if (sets.isNotEmpty()) return sets
+        }
+        return emptyList()
+    }
+
     fun exerciseHistoryPoints(exerciseId: String, history: List<CompletedWorkout>): List<ExerciseSessionPoint> {
         val points = mutableListOf<ExerciseSessionPoint>()
         for (wk in history) {
             val ex = wk.exercises.firstOrNull { it.exerciseId == exerciseId } ?: continue
-            val working = ex.sets.filter { it.completed && it.setType != SetType.WARMUP && it.reps > 0 }
+            val working = progressionSets(ex.sets)
             if (working.isEmpty()) continue
             val bestSet = working.maxBy { estimate1Rm(it.weight, it.reps) }
             val best1Rm = estimate1Rm(bestSet.weight, bestSet.reps)
             val maxW = working.maxOf { it.weight }
             val vol = working.sumOf { it.weight * it.reps }
-            val wLabel = if (bestSet.weight % 1.0 == 0.0) bestSet.weight.toInt().toString() else "%.1f".format(bestSet.weight)
+            val wLabel = formatWeight(bestSet.weight)
             points.add(
                 ExerciseSessionPoint(
                     dateEpochMs = wk.startedAtEpochMs,
@@ -102,30 +123,28 @@ object ProgressiveOverloadEngine {
         weightUnit: String,
     ): OverloadRecommendation {
         val (minRep, maxRep) = parseRepRange(targetRepRange)
-        val lastSets = lastSessionWorkingSets(exerciseId, history)
+        val lastSets = lastSessionProgressionSets(exerciseId, history)
         val points = exerciseHistoryPoints(exerciseId, history)
         val best1Rm = points.maxOfOrNull { it.bestE1Rm } ?: 0.0
 
-        val isBodyweight = exercise?.equipment.equals("body only", ignoreCase = true)
-        val isBarbellOrMachine = exercise?.equipment.equals("barbell", ignoreCase = true) ||
-            exercise?.equipment.equals("machine", ignoreCase = true) ||
-            exercise?.mechanic.equals("compound", ignoreCase = true)
+        val isBodyweight = isBodyweightExercise(exercise)
 
         if (lastSets.isEmpty()) {
-            val starterWeight = when {
-                isBodyweight -> 0.0
-                weightUnit == "lb" -> if (isBarbellOrMachine) 95.0 else 25.0
-                else -> if (isBarbellOrMachine) 40.0 else 12.0
-            }
+            // No made-up starting load (a "40 kg" dumbbell default is dangerous for beginners):
+            // the lifter picks the first working weight and progression starts from there.
             return OverloadRecommendation(
                 exerciseId = exerciseId,
                 hasHistory = false,
                 lastSetSummary = "First time logging",
-                recommendedWeight = starterWeight,
+                recommendedWeight = 0.0,
                 recommendedReps = minRep,
                 targetRepRange = targetRepRange,
                 badge = "Set Baseline",
-                reason = "Pick a weight where $minRep–$maxRep reps feels like RPE 8. IronPulse will track and auto-progress from here.",
+                reason = if (isBodyweight) {
+                    "Do $minRep–$maxRep clean reps. IronPulse will track and auto-progress from here."
+                } else {
+                    "Enter a weight where $minRep–$maxRep reps feels like RPE 8 (2–3 reps left). IronPulse will track and auto-progress from here."
+                },
                 bestEstimated1Rm = 0.0,
                 sessionsCount = 0,
             )
@@ -144,20 +163,41 @@ object ProgressiveOverloadEngine {
             if (s.weight > 0) "$w×${s.reps}" else "${s.reps}r"
         }
 
-        // Stall detection: last 3+ sessions flat or declining e1RM
-        val isStalled = if (points.size >= 3) {
+        val increment = if (isBodyweight && topWeight == 0.0) 0.0 else loadIncrement(exercise, weightUnit)
+
+        // A session lifted ~10% lighter than the one before it is a deload. Deloads must not count
+        // toward stall detection (otherwise one deload triggers the next: X → 0.9X → 0.81X …).
+        val deloadFlags = points.mapIndexed { i, p -> i > 0 && isDeloadSession(points[i - 1], p) }
+        val lastWasDeload = deloadFlags.lastOrNull() == true
+
+        if (lastWasDeload && topWeight > 0.0) {
+            val preDeload = points[points.size - 2].maxWeight
+            if (preDeload > topWeight) {
+                return OverloadRecommendation(
+                    exerciseId = exerciseId,
+                    hasHistory = true,
+                    lastWeight = topWeight,
+                    lastReps = avgReps,
+                    lastSetSummary = lastSummary,
+                    recommendedWeight = preDeload,
+                    recommendedReps = minRep,
+                    targetRepRange = targetRepRange,
+                    badge = "Back to ${formatWeight(preDeload)} $weightUnit",
+                    reason = "Deload done. Return to your pre-deload ${formatWeight(preDeload)} $weightUnit for $minRep–$maxRep reps — it should move faster now.",
+                    bestEstimated1Rm = best1Rm,
+                    sessionsCount = points.size,
+                )
+            }
+        }
+
+        // Stall detection: last 3 sessions flat or declining e1RM, with no deload among them.
+        val isStalled = if (points.size >= 3 && deloadFlags.takeLast(3).none { it }) {
             val lastThree = points.takeLast(3).map { it.bestE1Rm }
             lastThree[2] <= lastThree[1] && lastThree[1] <= lastThree[0] && lastThree[0] > 0.0
         } else false
 
-        val increment = when {
-            isBodyweight && topWeight == 0.0 -> 0.0
-            weightUnit == "lb" -> if (isBarbellOrMachine) 5.0 else 2.5
-            else -> if (isBarbellOrMachine) 2.5 else 2.0
-        }
-
         if (isStalled && topWeight > 0.0) {
-            val deloadWeight = roundToHalf(topWeight * 0.9)
+            val deloadWeight = roundToIncrement(topWeight * 0.9, increment.takeIf { it > 0.0 } ?: 0.5)
             return OverloadRecommendation(
                 exerciseId = exerciseId,
                 hasHistory = true,
@@ -250,12 +290,12 @@ object ProgressiveOverloadEngine {
     }
 
     /** Generates 3 ramped warm-up sets (50% × 8, 70% × 5, 85% × 2) before working sets. */
-    fun generateWarmupSets(workingWeight: Double, barWeight: Double = 20.0): List<LoggedSet> {
+    fun generateWarmupSets(workingWeight: Double, barWeight: Double = 20.0, step: Double = 2.5): List<LoggedSet> {
         val w = workingWeight.coerceAtLeast(barWeight)
         val ramp = listOf(
-            roundTo2Point5((w * 0.50).coerceAtLeast(barWeight)) to 8,
-            roundTo2Point5((w * 0.70).coerceAtLeast(barWeight)) to 5,
-            roundTo2Point5((w * 0.85).coerceAtLeast(barWeight)) to 2,
+            roundToIncrement((w * 0.50).coerceAtLeast(barWeight), step) to 8,
+            roundToIncrement((w * 0.70).coerceAtLeast(barWeight), step) to 5,
+            roundToIncrement((w * 0.85).coerceAtLeast(barWeight), step) to 2,
         )
         return ramp.mapIndexed { idx, (weight, reps) ->
             LoggedSet(
@@ -436,9 +476,71 @@ object ProgressiveOverloadEngine {
         else -> "SUN"
     }
 
-    fun formatWeight(w: Double): String =
-        if (w % 1.0 == 0.0) w.toInt().toString() else "%.1f".format(w)
+    /**
+     * Locale-independent ("102.5", never "102,5") so the value round-trips through input fields
+     * on devices set to comma-decimal languages.
+     */
+    fun formatWeight(w: Double): String {
+        if (!w.isFinite()) return "0"
+        val rounded = (w * 100.0).roundToInt() / 100.0
+        return if (rounded % 1.0 == 0.0) rounded.toInt().toString()
+        else String.format(java.util.Locale.ROOT, "%.2f", rounded).trimEnd('0').trimEnd('.')
+    }
 
-    private fun roundToHalf(value: Double): Double = (value * 2.0).roundToInt() / 2.0
-    private fun roundTo2Point5(value: Double): Double = (value / 2.5).roundToInt() * 2.5
+    /**
+     * Re-derives PR flags for one exercise's sets in the current session.
+     * - [historicalBestE1Rm] null means the lift was never logged before: the first session is a
+     *   baseline, not a wall of PRs.
+     * - Only the single best completed working set can be a PR, and only if it beats history, so
+     *   one heavy day counts as one PR instead of one per set.
+     * - Uses the weight exactly as logged (per dumbbell when doubled), matching how history is scored.
+     */
+    fun markPrs(sets: List<LoggedSet>, historicalBestE1Rm: Double?): List<LoggedSet> {
+        val best = sets
+            .filter { it.completed && it.setType != SetType.WARMUP && it.weight > 0.0 && it.reps > 0 }
+            .maxByOrNull { estimate1Rm(it.weight, it.reps) }
+        val bestE1Rm = best?.let { estimate1Rm(it.weight, it.reps) } ?: 0.0
+        val prId = if (best != null && historicalBestE1Rm != null && bestE1Rm > historicalBestE1Rm + 1e-6) best.id else null
+        return sets.map { s -> if (s.isPr == (s.id == prId)) s else s.copy(isPr = s.id == prId) }
+    }
+
+    /** All-time best e1RM per exercise from completed working sets (warm-ups excluded). */
+    fun bestE1RmByExercise(history: List<CompletedWorkout>): Map<String, Double> {
+        val map = mutableMapOf<String, Double>()
+        for (wk in history) for (ex in wk.exercises) for (s in ex.sets) {
+            if (!s.completed || s.setType == SetType.WARMUP || s.weight <= 0.0 || s.reps <= 0) continue
+            val e = estimate1Rm(s.weight, s.reps)
+            if (e > (map[ex.exerciseId] ?: 0.0)) map[ex.exerciseId] = e
+        }
+        return map
+    }
+
+    fun isBodyweightExercise(exercise: Exercise?): Boolean =
+        exercise?.equipment.equals("body only", ignoreCase = true)
+
+    /**
+     * Smallest sensible load jump for this equipment: barbell 2.5 kg / 5 lb (two smallest plates),
+     * dumbbells & kettlebells 2 kg / 5 lb (rack steps), machines & cables 2.5 kg / 5 lb (stack pin),
+     * anything else 1 kg / 2.5 lb.
+     */
+    fun loadIncrement(exercise: Exercise?, weightUnit: String): Double {
+        val eq = exercise?.equipment?.lowercase().orEmpty()
+        val lb = weightUnit.equals("lb", ignoreCase = true)
+        return when {
+            eq == "barbell" || eq == "e-z curl bar" -> if (lb) 5.0 else 2.5
+            eq == "dumbbell" || eq == "kettlebells" -> if (lb) 5.0 else 2.0
+            eq == "machine" || eq == "cable" -> if (lb) 5.0 else 2.5
+            exercise?.mechanic.equals("compound", ignoreCase = true) -> if (lb) 5.0 else 2.5
+            else -> if (lb) 2.5 else 1.0
+        }
+    }
+
+    /** True when [cur] was lifted at least ~8% lighter than [prev] — i.e. a deliberate deload. */
+    fun isDeloadSession(prev: ExerciseSessionPoint, cur: ExerciseSessionPoint): Boolean =
+        prev.maxWeight > 0.0 && cur.maxWeight > 0.0 && cur.maxWeight <= prev.maxWeight * 0.92
+
+    fun roundToIncrement(value: Double, step: Double): Double {
+        if (!value.isFinite() || step <= 0.0) return value
+        return (value / step).roundToInt() * step
+    }
 }

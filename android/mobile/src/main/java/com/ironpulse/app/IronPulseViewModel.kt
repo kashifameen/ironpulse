@@ -26,6 +26,7 @@ import com.ironpulse.app.data.InstallLaunchResult
 import com.ironpulse.app.data.LocalStore
 import java.io.File
 import com.ironpulse.app.data.NutritionEngine
+import com.ironpulse.app.data.NutritionSync
 import com.ironpulse.app.data.OpenFoodFactsClient
 import com.ironpulse.app.data.PlanGenerator
 import com.ironpulse.app.data.ProgressiveOverloadEngine
@@ -39,6 +40,7 @@ import com.ironpulse.app.data.WearSyncBridge
 import com.ironpulse.app.data.WeightTrendPoint
 import com.ironpulse.app.service.BiometricsSyncScheduler
 import com.ironpulse.app.service.CustomReminderScheduler
+import com.ironpulse.app.service.NutritionSyncScheduler
 import com.ironpulse.app.service.RestTimerService
 import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.shared.ActiveExerciseLog
@@ -51,6 +53,7 @@ import com.ironpulse.shared.DailyCheckIn
 import com.ironpulse.shared.DailyMacroTargets
 import com.ironpulse.shared.Exercise
 import com.ironpulse.shared.FitbitAirSnapshot
+import com.ironpulse.shared.FoodSource
 import com.ironpulse.shared.LoggedSet
 import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.OverloadRecommendation
@@ -70,6 +73,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,6 +83,7 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlin.math.roundToInt
 
+@kotlinx.serialization.Serializable
 data class ActiveWorkoutState(
     val isActive: Boolean = false,
     val routineId: String? = null,
@@ -87,6 +94,8 @@ data class ActiveWorkoutState(
     val focusedExerciseIndex: Int = 0,
     val restRemainingSeconds: Int = 0,
     val restTotalSeconds: Int = 0,
+    /** Wall-clock end of the current rest; remaining time is derived from it so it never drifts. */
+    val restEndsAtEpochMs: Long = 0L,
     val restFinishedTrigger: Long = 0L,
     val liveHeartRate: Int? = null,
     val heartRateSamples: List<Int> = emptyList(),
@@ -221,6 +230,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private var updateDownloadJob: Job? = null
     private var barcodeApiTestJob: Job? = null
     private var biometricsSyncJob: Job? = null
+    private var foodSyncJob: Job? = null
+
+    private val _foodSyncStatus = MutableStateFlow<String?>(null)
+    val foodSyncStatus: StateFlow<String?> = _foodSyncStatus.asStateFlow()
 
     @Volatile
     private var lastIdleHrPersistMs: Long = 0L
@@ -231,7 +244,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val wearBridge = WearSyncBridge(
         context = app,
         scope = viewModelScope,
-        onCompleteSetFromWatch = { weight, reps -> completeNextPendingSet(weight, reps) },
+        onCompleteSetFromWatch = { weight, reps, setId -> completeSetFromWatch(weight, reps, setId) },
         onAdjustRestFromWatch = { delta -> adjustRestTimer(delta) },
         onSkipRestFromWatch = { skipRestTimer() },
         onNextExerciseFromWatch = { focusNextExercise() },
@@ -257,11 +270,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        restoreActiveWorkout()
+        persistActiveWorkoutOnChange()
         wearBridge.startListening()
         refreshConnectedWatch()
         val s = _settings.value
 
         runCatching { BiometricsSyncScheduler.schedulePeriodic(app, s.biometricsAutoSyncEnabled) }
+        runCatching { NutritionSyncScheduler.schedulePeriodic(app, s.foodImportEnabled()) }
         runCatching { CustomReminderScheduler.rescheduleAll(app, _dailyReminders.value) }
         refreshHealthConnectState()
 
@@ -328,6 +344,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         refreshHealthConnectState()
 
         val s = _settings.value
+        if (s.foodImportEnabled()) syncFoodDiary(silent = true)
         val now = System.currentTimeMillis()
         if (s.biometricsAutoSyncEnabled && now - lastAutoBiometricsSyncMs >= AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS) {
             lastAutoBiometricsSyncMs = now
@@ -643,9 +660,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 loggedAtEpochMs = System.currentTimeMillis(),
             )
         }
-        val nextLogs = (copied + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> copied + current }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
         return copied.size
     }
@@ -677,9 +692,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 loggedAtEpochMs = System.currentTimeMillis(),
             )
         }
-        val nextLogs = (entries + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> entries + current }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
@@ -808,9 +821,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val newEntries = built.map { it.first }.asReversed()
-        val nextLogs = (newEntries + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> newEntries + current }
 
         var nextRecent = _recentFoods.value
         for ((_, cleanProd) in built) {
@@ -852,9 +863,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             dateKey = todayDateKey(),
             timestampMs = System.currentTimeMillis(),
         )
-        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
 
         val nextRecent = (listOf(cleanProd) + _recentFoods.value.filterNot {
             it.barcode == cleanProd.barcode && it.name.equals(cleanProd.name, ignoreCase = true)
@@ -887,9 +896,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             source = "quick_add",
             loggedAtEpochMs = System.currentTimeMillis(),
         )
-        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
@@ -922,16 +929,30 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             imageUrl = imageUrl,
             loggedAtEpochMs = System.currentTimeMillis(),
         )
-        val nextLogs = (listOf(entry) + _nutritionLogs.value).take(500)
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
+    /** Pulls the MyFitnessPal / Health Connect food diary now (also runs every 30 min and on resume). */
+    fun syncFoodDiary(silent: Boolean = false) {
+        if (foodSyncJob?.isActive == true) return
+        foodSyncJob = viewModelScope.launch {
+            val result = NutritionSync.sync(getApplication())
+            _nutritionLogs.value = store.loadNutritionLogs()
+            if (!silent || result.added + result.updated + result.removed > 0) {
+                _foodSyncStatus.value = result.message
+            }
+            runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        }
+    }
+
     fun deleteNutritionEntry(entryId: String) {
-        val nextLogs = _nutritionLogs.value.filterNot { it.id == entryId }
-        _nutritionLogs.value = nextLogs
-        store.saveNutritionLogs(nextLogs)
+        // Imported meals belong to MyFitnessPal: deleting here would just come back on the next sync.
+        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX)) {
+            _foodSyncStatus.value = "This meal comes from MyFitnessPal — edit or delete it there."
+            return
+        }
+        _nutritionLogs.value = store.updateNutritionLogs { current -> current.filterNot { it.id == entryId } }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
     }
 
@@ -991,8 +1012,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             weightUnit = _settings.value.weightUnit,
         )
         if (!_settings.value.deloadModeEnabled) return base
-        val step = if (_settings.value.weightUnit == "lb") 5.0 else 2.5
-        val deloadWeight = (((base.recommendedWeight * 0.8) / step).toInt() * step).coerceAtLeast(step)
+        // Nothing to take off bodyweight work, a first session with no load yet, or a session the
+        // engine already deloads (stacking would give 0.9 × 0.8 = 72%).
+        if (base.recommendedWeight <= 0.0 || base.isDeload) return base
+        val step = ProgressiveOverloadEngine.loadIncrement(ex, _settings.value.weightUnit)
+        val deloadWeight = ProgressiveOverloadEngine.roundToIncrement(base.recommendedWeight * 0.8, step)
+            .coerceAtLeast(step)
+            .coerceAtMost(base.recommendedWeight)
         return base.copy(
             recommendedWeight = deloadWeight,
             badge = "Deload Week (-20%)",
@@ -1399,9 +1425,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             val updated = state.exercises.mapIndexed { idx, ex ->
                 if (idx != exerciseIndex) ex
                 else {
-                    val workingWeight = ex.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight ?: 40.0
-                    val bar = if (_settings.value.weightUnit == "lb") 45.0 else _settings.value.barWeightKg
-                    val warmups = ProgressiveOverloadEngine.generateWarmupSets(workingWeight, bar)
+                    val lb = _settings.value.weightUnit == "lb"
+                    val bar = if (lb) 45.0 else _settings.value.barWeightKg
+                    val workingWeight = ex.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight?.takeIf { it > 0.0 } ?: bar
+                    val warmups = ProgressiveOverloadEngine.generateWarmupSets(workingWeight, bar, step = if (lb) 5.0 else 2.5)
                     val combined = (warmups + ex.sets).mapIndexed { i, s -> s.copy(setNumber = i + 1) }
                     ex.copy(sets = combined)
                 }
@@ -1492,12 +1519,19 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                             rpe = if (clearRpe) null else (rpe ?: s.rpe),
                         )
                     }
-                )
+                ).let { edited ->
+                    // Editing an already-ticked set must re-score PRs (a typo fix can un-PR a set).
+                    if (edited.sets.none { it.completed }) edited
+                    else edited.copy(sets = ProgressiveOverloadEngine.markPrs(edited.sets, bestE1RmFor(ex.exerciseId)))
+                }
             }
             state.copy(exercises = updated)
         }
         pushWearSnapshot()
     }
+
+    private fun bestE1RmFor(exerciseId: String): Double? =
+        ProgressiveOverloadEngine.bestE1RmByExercise(_history.value)[exerciseId]
 
     fun cycleSetRpe(exerciseIndex: Int, setIndex: Int) {
         val current = _workout.value.exercises.getOrNull(exerciseIndex)?.sets?.getOrNull(setIndex)?.rpe
@@ -1604,14 +1638,6 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                         if (sIdx != setIndex) s
                         else {
                             val nowCompleted = !s.completed
-                            val effWeight = if (ex.isDumbbellDoubled) s.weight * 2.0 else s.weight
-                            val est1Rm = ProgressiveOverloadEngine.estimate1Rm(effWeight, s.reps)
-                            val prevBest = best1RmMap[ex.exerciseId] ?: 0.0
-                            val isPr = nowCompleted && s.setType != SetType.WARMUP && est1Rm > 0 && est1Rm > prevBest
-                            if (isPr) {
-                                val u = _settings.value.weightUnit
-                                prBannerText = "🏆 NEW PR on ${ex.exerciseName}! ${ProgressiveOverloadEngine.formatWeight(effWeight)} $u × ${s.reps} (e1RM ${ProgressiveOverloadEngine.formatWeight(est1Rm)} $u)"
-                            }
                             if (nowCompleted) {
                                 // In a superset, transition quickly to partner exercise; rest full duration after partner!
                                 triggerRestSeconds = if (isFirstOfSuperset) 15 else ex.restSeconds
@@ -1619,10 +1645,21 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                                     "Superset → ${nextEx.exerciseName}"
                                 } else ex.exerciseName
                             }
-                            s.copy(completed = nowCompleted, isPr = isPr)
+                            s.copy(completed = nowCompleted)
                         }
                     }
-                )
+                ).let { toggled ->
+                    val wasPr = ex.sets.getOrNull(setIndex)?.isPr == true
+                    val flagged = toggled.copy(sets = ProgressiveOverloadEngine.markPrs(toggled.sets, best1RmMap[ex.exerciseId]))
+                    val set = flagged.sets.getOrNull(setIndex)
+                    if (set != null && set.isPr && !wasPr) {
+                        val u = _settings.value.weightUnit
+                        val each = if (ex.isDumbbellDoubled) " each" else ""
+                        prBannerText = "🏆 NEW PR on ${ex.exerciseName}! ${ProgressiveOverloadEngine.formatWeight(set.weight)} $u$each × ${set.reps} " +
+                            "(e1RM ${ProgressiveOverloadEngine.formatWeight(ProgressiveOverloadEngine.estimate1Rm(set.weight, set.reps))} $u)"
+                    }
+                    flagged
+                }
             }
             state.copy(exercises = updated, focusedExerciseIndex = exerciseIndex)
         }
@@ -1635,6 +1672,29 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         syncActiveWorkoutWidgetCache()
     }
 
+    private fun completeSetFromWatch(weightFromWatch: Double, repsFromWatch: Int, setId: String) {
+        val state = _workout.value
+        if (!state.isActive) return
+        if (setId.isNotBlank()) {
+            // Complete exactly the set the watch displayed. If it's already done (double tap or a
+            // stale screen) do nothing rather than ticking some other exercise's set.
+            state.exercises.forEachIndexed { eIdx, ex ->
+                val sIdx = ex.sets.indexOfFirst { it.id == setId }
+                if (sIdx >= 0) {
+                    if (!ex.sets[sIdx].completed) {
+                        updateSet(eIdx, sIdx, weight = weightFromWatch, reps = repsFromWatch)
+                        toggleSetCompleted(eIdx, sIdx)
+                    } else pushWearSnapshot()
+                    return
+                }
+            }
+            pushWearSnapshot() // set no longer exists: resend current state
+            return
+        }
+        completeNextPendingSet(weightFromWatch, repsFromWatch)
+    }
+
+    /** Legacy watch builds that don't send a set id. */
     private fun completeNextPendingSet(weightFromWatch: Double, repsFromWatch: Int) {
         val state = _workout.value
         if (!state.isActive) return
@@ -1660,42 +1720,72 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startRestTimer(seconds: Int, exerciseName: String = "") {
         restJob?.cancel()
+        val endsAt = System.currentTimeMillis() + seconds.coerceAtLeast(1) * 1000L
         _workout.update {
-            it.copy(restRemainingSeconds = seconds, restTotalSeconds = seconds)
+            it.copy(restRemainingSeconds = seconds, restTotalSeconds = seconds, restEndsAtEpochMs = endsAt)
         }
+        restExerciseName = exerciseName
         sendRestServiceAction(RestTimerService.ACTION_UPDATE, seconds, exerciseName)
         pushWearSnapshot()
+        runRestCountdown()
+    }
 
+    private var restExerciseName: String = ""
+
+    /** Ticks the rest countdown from the stored end time (correct even if a tick was delayed). */
+    private fun runRestCountdown() {
+        restJob?.cancel()
         restJob = viewModelScope.launch {
-            while (_workout.value.restRemainingSeconds > 0) {
-                delay(1000)
-                val next = (_workout.value.restRemainingSeconds - 1).coerceAtLeast(0)
-                _workout.update { it.copy(restRemainingSeconds = next) }
-                if (next > 0) {
-                    sendRestServiceAction(RestTimerService.ACTION_UPDATE, next, exerciseName)
-                    pushWearSnapshot()
-                } else {
-                    _workout.update {
-                        it.copy(restFinishedTrigger = System.currentTimeMillis())
+            while (true) {
+                val endsAt = _workout.value.restEndsAtEpochMs
+                if (endsAt <= 0L) break
+                val msLeft = endsAt - System.currentTimeMillis()
+                val next = if (msLeft <= 0L) 0 else ((msLeft + 999L) / 1000L).toInt()
+                if (next != _workout.value.restRemainingSeconds) {
+                    _workout.update { it.copy(restRemainingSeconds = next) }
+                    if (next > 0) {
+                        sendRestServiceAction(RestTimerService.ACTION_UPDATE, next, restExerciseName)
+                        pushWearSnapshot()
                     }
-                    sendRestServiceAction(RestTimerService.ACTION_ALERT_DONE, 0, exerciseName)
-                    pushWearSnapshot()
                 }
+                if (next <= 0) {
+                    _workout.update {
+                        it.copy(restRemainingSeconds = 0, restEndsAtEpochMs = 0L, restFinishedTrigger = System.currentTimeMillis())
+                    }
+                    sendRestServiceAction(RestTimerService.ACTION_ALERT_DONE, 0, restExerciseName)
+                    pushWearSnapshot()
+                    break
+                }
+                delay((msLeft % 1000L).let { if (it <= 0L) 1000L else it }.coerceIn(50L, 1000L))
             }
         }
     }
 
     fun adjustRestTimer(deltaSeconds: Int) {
-        val cur = _workout.value.restRemainingSeconds
-        val updated = (cur + deltaSeconds).coerceAtLeast(5)
-        val total = maxOf(_workout.value.restTotalSeconds, updated)
-        _workout.update { it.copy(restRemainingSeconds = updated, restTotalSeconds = total) }
+        val cur = _workout.value
+        if (cur.restEndsAtEpochMs <= 0L || cur.restRemainingSeconds <= 0) {
+            // Rest already over (e.g. "+15s" pressed on the watch afterwards): start a fresh rest.
+            if (deltaSeconds > 0) startRestTimer(deltaSeconds, restExerciseName)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val newEnd = (cur.restEndsAtEpochMs + deltaSeconds * 1000L).coerceAtLeast(now + 5_000L)
+        val remaining = ((newEnd - now + 999L) / 1000L).toInt()
+        _workout.update {
+            it.copy(
+                restEndsAtEpochMs = newEnd,
+                restRemainingSeconds = remaining,
+                restTotalSeconds = maxOf(it.restTotalSeconds, remaining),
+            )
+        }
+        sendRestServiceAction(RestTimerService.ACTION_UPDATE, remaining, restExerciseName)
         pushWearSnapshot()
+        if (restJob?.isActive != true) runRestCountdown()
     }
 
     fun skipRestTimer() {
         restJob?.cancel()
-        _workout.update { it.copy(restRemainingSeconds = 0, restTotalSeconds = 0) }
+        _workout.update { it.copy(restRemainingSeconds = 0, restTotalSeconds = 0, restEndsAtEpochMs = 0L) }
         sendRestServiceAction(RestTimerService.ACTION_STOP, 0, "")
         pushWearSnapshot()
     }
@@ -1715,23 +1805,49 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             name = cur.workoutName.ifBlank { "Workout" },
             startedAtEpochMs = cur.startedAtEpochMs,
             finishedAtEpochMs = System.currentTimeMillis(),
-            durationSeconds = cur.elapsedSeconds,
+            durationSeconds = elapsedSecondsSince(cur.startedAtEpochMs),
             totalVolume = cur.totalVolume,
             completedSets = cur.completedSetsCount,
             prCount = prCount,
             avgHeartRate = avgHr,
-            exercises = cur.exercises,
+            // Only what was actually lifted goes into history; unticked sets would otherwise show
+            // up as phantom sets in history, exports and sync.
+            exercises = cur.exercises
+                .map { ex -> ex.copy(sets = ex.sets.filter { it.completed }) }
+                .filter { ex -> ex.sets.isNotEmpty() },
         )
         val newHistory = listOf(completed) + _history.value
         store.saveHistory(newHistory)
+        store.clearActiveWorkout()
         _history.value = newHistory
         _lastFinishedSummary.value = completed
+        exportWorkoutToHealthConnect(completed)
         _workout.value = ActiveWorkoutState()
         pushWearSnapshot()
         syncActiveWorkoutWidgetCache()
 
         if (_settings.value.autoSyncEnabled && _settings.value.authToken.isNotBlank()) {
             syncNow(silent = true)
+        }
+    }
+
+    /** Sends the session to Health Connect so MyFitnessPal credits the lifting calories. */
+    private fun exportWorkoutToHealthConnect(wk: CompletedWorkout) {
+        val s = _settings.value
+        if (!s.healthConnectEnabled || !s.exportWorkoutsToHealthConnect) return
+        val raw = (_measurements.value.maxByOrNull { it.dateEpochMs }?.bodyWeight ?: s.startingBodyWeight ?: 80.0)
+        val bodyKg = if (s.weightUnit.equals("lb", ignoreCase = true)) raw / 2.20462 else raw
+        viewModelScope.launch {
+            HealthConnectSyncManager.writeStrengthWorkout(
+                context = getApplication(),
+                workoutId = wk.id,
+                title = wk.name,
+                startEpochMs = wk.startedAtEpochMs,
+                endEpochMs = wk.finishedAtEpochMs,
+                bodyWeightKg = bodyKg,
+            ).onSuccess { kcal ->
+                _foodSyncStatus.value = "Workout sent to Health Connect (~$kcal kcal) for MyFitnessPal"
+            }
         }
     }
 
@@ -1744,6 +1860,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         restJob?.cancel()
         sendRestServiceAction(RestTimerService.ACTION_STOP, 0, "")
         _workout.value = ActiveWorkoutState()
+        store.clearActiveWorkout()
         pushWearSnapshot()
         syncActiveWorkoutWidgetCache()
     }
@@ -1767,6 +1884,31 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         return sb.toString().trim()
     }
 
+    /** Full JSON backup of all user data (secrets stripped). */
+    fun exportBackupJson(): String = store.exportAllData()
+
+    /** Restores a JSON backup and reloads every screen's state. */
+    fun importBackupJson(text: String): Result<Int> = runCatching {
+        val count = store.importAllData(text)
+        _settings.value = store.loadSettings()
+        store.loadActivePlan()?.let { _activePlan.value = it }
+        _history.value = store.loadHistory()
+        _measurements.value = store.loadMeasurements()
+        _checkIns.value = store.loadCheckIns()
+        _nutritionLogs.value = store.loadNutritionLogs()
+        _recentFoods.value = store.loadRecentFoods()
+        _customBarcodedFoods.value = store.loadCustomBarcodedFoods()
+        _customMeals.value = store.loadCustomMeals()
+        _progressPhotos.value = store.loadProgressPhotos()
+        _dailyReminders.value = store.loadDailyReminders()
+        _biometricHistory.value = store.loadBiometricHistory()
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        count
+    }
+
+    /** Damaged data files that were preserved instead of being overwritten. */
+    fun corruptDataFiles(): List<String> = store.corruptFiles()
+
     fun exportHistoryCsv(): String =
         store.exportHistoryCsv(_history.value, _settings.value.weightUnit)
 
@@ -1781,6 +1923,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
         if (updated.biometricsAutoSyncEnabled != prev.biometricsAutoSyncEnabled) {
             runCatching { BiometricsSyncScheduler.schedulePeriodic(ctx, updated.biometricsAutoSyncEnabled) }
+        }
+        if (updated.foodImportEnabled() != prev.foodImportEnabled() || updated.foodSource != prev.foodSource) {
+            runCatching { NutritionSyncScheduler.schedulePeriodic(ctx, updated.foodImportEnabled()) }
+            if (updated.foodImportEnabled()) syncFoodDiary(silent = false)
         }
 
         val widgetRelevantChanged =
@@ -2030,10 +2176,71 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         elapsedJob?.cancel()
         elapsedJob = viewModelScope.launch {
             while (_workout.value.isActive) {
+                // Derived from the wall clock so time spent asleep/killed is never lost.
+                _workout.update {
+                    it.copy(elapsedSeconds = elapsedSecondsSince(it.startedAtEpochMs))
+                }
                 delay(1000)
-                _workout.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
             }
         }
+    }
+
+    private fun elapsedSecondsSince(startedAtEpochMs: Long): Int =
+        ((System.currentTimeMillis() - startedAtEpochMs) / 1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+
+    /** Brings back a workout that was in progress when the process was killed. */
+    private fun restoreActiveWorkout() {
+        val saved = runCatching { store.loadActiveWorkout() }.getOrNull() ?: return
+        if (!saved.isActive || saved.startedAtEpochMs <= 0L) {
+            store.clearActiveWorkout()
+            return
+        }
+        _workout.value = saved.copy(
+            elapsedSeconds = elapsedSecondsSince(saved.startedAtEpochMs),
+            restRemainingSeconds = 0,
+            restTotalSeconds = 0,
+            restEndsAtEpochMs = 0L,
+            liveHeartRate = null,
+        )
+        startElapsedClock()
+        pushWearSnapshot()
+        syncActiveWorkoutWidgetCache()
+    }
+
+    /**
+     * Writes the active workout to disk shortly after every meaningful change (sets, weights,
+     * exercises) so an Android process kill mid-session never loses logged sets. Ticking fields
+     * (elapsed clock, rest countdown, live HR) are ignored so we don't write every second.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun persistActiveWorkoutOnChange() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _workout
+                .map { it.copy(elapsedSeconds = 0, restRemainingSeconds = 0, restTotalSeconds = 0, restEndsAtEpochMs = 0L, restFinishedTrigger = 0L, liveHeartRate = null) }
+                .distinctUntilChanged()
+                .debounce(400)
+                .collect { snapshot ->
+                    if (snapshot.isActive) store.saveActiveWorkout(snapshot) else store.clearActiveWorkout()
+                }
+        }
+    }
+
+    private var badgeCacheKey: String? = null
+    private var badgeCacheValue: String = ""
+
+    /**
+     * The watch snapshot is pushed every second during rest; recomputing the overload
+     * recommendation over the full history each time is wasted work, so cache it until the
+     * exercise, history or relevant settings change.
+     */
+    private fun cachedRecommendationBadge(exerciseId: String, targetReps: String): String {
+        val s = _settings.value
+        val key = "$exerciseId|$targetReps|${System.identityHashCode(_history.value)}|${s.weightUnit}|${s.deloadModeEnabled}"
+        if (key != badgeCacheKey) {
+            badgeCacheValue = recommendationFor(exerciseId, targetReps).badge
+            badgeCacheKey = key
+        }
+        return badgeCacheValue
     }
 
     private fun pushWearSnapshot() {
@@ -2052,7 +2259,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val prevHint = if (pw != null && pr != null) {
             "Prev: ${ProgressiveOverloadEngine.formatWeight(pw)}×$pr"
         } else ""
-        val recBadge = activeEx?.let { recommendationFor(it.exerciseId, it.targetReps).badge }.orEmpty()
+        val recBadge = activeEx?.let { cachedRecommendationBadge(it.exerciseId, it.targetReps) }.orEmpty()
         val fb = _fitbitSnapshot.value
 
         wearBridge.pushSnapshot(
@@ -2073,6 +2280,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 restTotalSeconds = cur.restTotalSeconds,
                 restFinishedTrigger = cur.restFinishedTrigger,
                 completedSetsCount = cur.completedSetsCount,
+                currentSetId = activeSet?.takeIf { !it.completed }?.id.orEmpty(),
                 totalVolume = cur.totalVolume,
                 fitbitReadinessScore = fb?.readinessScore,
                 fitbitRestingHr = fb?.restingHeartRate,
@@ -2193,3 +2401,6 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
 private fun Double.safeFinite(default: Double = 0.0): Double =
     if (isFinite()) this else default
+
+/** Food diary import from Health Connect is on when HC is enabled and IronPulse isn't the sole food log. */
+fun AppSettings.foodImportEnabled(): Boolean = healthConnectEnabled && foodSource != FoodSource.IRONPULSE

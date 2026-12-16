@@ -302,7 +302,8 @@ object RedditAllStarAnalytics {
      * Supports simple arithmetic like "150+75", "2*85", "400-50", "250/2".
      */
     fun evaluateMathExpression(raw: String): Double? {
-        val cleaned = raw.trim().replace("×", "*").replace("÷", "/").replace(" ", "")
+        // Accept comma decimals ("102,5") typed on European keyboards.
+        val cleaned = raw.trim().replace("×", "*").replace("÷", "/").replace(" ", "").replace(',', '.')
         if (cleaned.isEmpty()) return null
         cleaned.toDoubleOrNull()?.let { direct ->
             return direct.takeIf { it.isFinite() && abs(it) <= 1_000_000.0 }

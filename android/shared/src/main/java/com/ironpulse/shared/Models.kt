@@ -265,6 +265,8 @@ data class WearWorkoutSnapshot(
     val restTotalSeconds: Int = 0,
     val restFinishedTrigger: Long = 0L,
     val completedSetsCount: Int = 0,
+    /** Id of the set the watch is showing, echoed back so the phone completes exactly that set. */
+    val currentSetId: String = "",
     val totalVolume: Double = 0.0,
     val fitbitReadinessScore: Int? = null,
     val fitbitRestingHr: Int? = null,
@@ -274,6 +276,7 @@ data class WearWorkoutSnapshot(
 data class WearCompleteSetCommand(
     val weight: Double,
     val reps: Int,
+    val setId: String = "",
 )
 
 @Serializable
@@ -292,11 +295,20 @@ data class NutritionLogEntry(
     val fatGrams: Double = 0.0,
     val fiberGrams: Double = 0.0,
     val sugarGrams: Double = 0.0,
-    val source: String = "manual", // barcode, recipe, search, quick_add, custom_meal, manual
+    val saturatedFatGrams: Double = 0.0,
+    val sodiumMg: Double = 0.0,
+    val source: String = "manual", // barcode, recipe, search, quick_add, custom_meal, manual, myfitnesspal_hc, health_connect
     val recipeId: String? = null,
     val imageUrl: String? = null,
     val loggedAtEpochMs: Long = 0L,
-)
+) {
+    /** Mirrored from Health Connect (MyFitnessPal etc.) — edit/delete it in the source app. */
+    val isImported: Boolean get() = id.startsWith(IMPORTED_ID_PREFIX)
+
+    companion object {
+        const val IMPORTED_ID_PREFIX = "hc_nut_"
+    }
+}
 
 @Serializable
 data class SavedCustomMeal(
@@ -417,4 +429,19 @@ data class AppSettings(
     val healthConnectEnabled: Boolean = false,
     val useWearableActivityInTdee: Boolean = true,
     val biometricsAutoSyncEnabled: Boolean = true,
+    /**
+     * Who owns the food diary:
+     * - "myfitnesspal": MFP is the source of truth; its Health Connect meals are mirrored (edits/deletes included)
+     * - "any": mirror meals from every Health Connect app
+     * - "ironpulse": no Health Connect food import; log inside IronPulse only
+     */
+    val foodSource: String = FoodSource.MYFITNESSPAL,
+    /** Write finished lifting sessions + calories burned to Health Connect so MyFitnessPal credits them. */
+    val exportWorkoutsToHealthConnect: Boolean = true,
 )
+
+object FoodSource {
+    const val MYFITNESSPAL = "myfitnesspal"
+    const val ANY = "any"
+    const val IRONPULSE = "ironpulse"
+}

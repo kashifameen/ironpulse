@@ -128,6 +128,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
     val summary by vm.lastFinishedSummary.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
     val prBanner by vm.latestPrBanner.collectAsState()
+    var confirmFinish by remember { mutableStateOf(false) }
     val swapBanner by vm.swapFeedbackBanner.collectAsState()
 
     var showAddExercise by remember { mutableStateOf(false) }
@@ -366,7 +367,7 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                                 Icon(Icons.Default.FitnessCenter, contentDescription = "Plate calculator", tint = Color.White)
                             }
                             Button(
-                                onClick = { vm.finishAndSaveWorkout() },
+                                onClick = { confirmFinish = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                                 shape = RoundedCornerShape(10.dp),
                             ) {
@@ -374,6 +375,29 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
                             }
                         }
                     }
+                }
+
+                if (confirmFinish) {
+                    val pending = workout.exercises.sumOf { ex -> ex.sets.count { !it.completed } }
+                    val done = workout.completedSetsCount
+                    AlertDialog(
+                        onDismissRequest = { confirmFinish = false },
+                        title = { Text("Finish workout?") },
+                        text = {
+                            Text(
+                                if (done == 0) "No sets are ticked yet — nothing will be saved to history."
+                                else if (pending > 0) "$done sets done. $pending unticked set${if (pending == 1) "" else "s"} will be left out of your history."
+                                else "All $done sets done. Nice work!",
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmFinish = false
+                                if (done == 0) vm.discardWorkout() else vm.finishAndSaveWorkout()
+                            }) { Text(if (done == 0) "Discard" else "Finish") }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep training") } },
+                    )
                 }
 
                 // Instant Mid-Workout Live PR Celebration Banner (Hevy / Boostcamp / StrengthLog)
@@ -1026,11 +1050,25 @@ private fun ExerciseLogCard(
                 Spacer(Modifier.height(4.dp))
 
                 exerciseLog.sets.forEachIndexed { sIdx, set ->
-                    var weightText by remember(set.id, set.weight) {
+                    // Text is keyed to the set only — keying it to the parsed value reset the field on
+                    // every keystroke ("100+25" became "1025"). It re-syncs only when the value was
+                    // changed from elsewhere (PREV tap, watch, overload fill).
+                    var weightText by remember(set.id) {
                         mutableStateOf(if (set.weight == 0.0) "" else ProgressiveOverloadEngine.formatWeight(set.weight))
                     }
-                    var repsText by remember(set.id, set.reps) {
+                    var repsText by remember(set.id) {
                         mutableStateOf(if (set.reps == 0) "" else set.reps.toString())
+                    }
+                    LaunchedEffect(set.weight) {
+                        val typed = RedditAllStarAnalytics.evaluateMathExpression(weightText) ?: 0.0
+                        if (typed != set.weight) {
+                            weightText = if (set.weight == 0.0) "" else ProgressiveOverloadEngine.formatWeight(set.weight)
+                        }
+                    }
+                    LaunchedEffect(set.reps) {
+                        if ((repsText.toIntOrNull() ?: 0) != set.reps) {
+                            repsText = if (set.reps == 0) "" else set.reps.toString()
+                        }
                     }
 
                     val pw = set.previousWeight
@@ -1094,7 +1132,7 @@ private fun ExerciseLogCard(
                             value = repsText,
                             onValueChange = { txt ->
                                 repsText = txt
-                                txt.toIntOrNull()?.let { onSetUpdate(sIdx, null, it, null) }
+                                txt.trim().toIntOrNull()?.takeIf { it in 0..999 }?.let { onSetUpdate(sIdx, null, it, null) }
                             },
                             modifier = Modifier.weight(0.8f),
                             singleLine = true,

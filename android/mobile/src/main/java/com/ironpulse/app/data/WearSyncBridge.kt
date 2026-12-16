@@ -48,7 +48,7 @@ object WatchTelemetryCodec {
 class WearSyncBridge(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onCompleteSetFromWatch: (Double, Int) -> Unit,
+    private val onCompleteSetFromWatch: (Double, Int, String) -> Unit,
     private val onAdjustRestFromWatch: (Int) -> Unit,
     private val onSkipRestFromWatch: () -> Unit,
     private val onNextExerciseFromWatch: () -> Unit,
@@ -151,7 +151,7 @@ class WearSyncBridge(
             WearProtocol.MSG_COMPLETE_SET -> {
                 runCatching {
                     val cmd = json.decodeFromString<WearCompleteSetCommand>(text)
-                    onCompleteSetFromWatch(cmd.weight, cmd.reps)
+                    onCompleteSetFromWatch(cmd.weight, cmd.reps, cmd.setId)
                 }
             }
             WearProtocol.MSG_ADJUST_REST -> {
