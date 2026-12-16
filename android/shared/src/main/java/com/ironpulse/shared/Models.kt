@@ -118,6 +118,8 @@ data class WorkoutPlan(
     val routines: List<WorkoutRoutine> = emptyList(),
     val source: String = "Custom",
     val progressionNote: String = "",
+    /** True once the user has edited the plan by hand; replacing it then needs a confirmation. */
+    val customized: Boolean = false,
 )
 
 @Serializable
@@ -372,6 +374,10 @@ data class DailyMacroTargets(
     val wearableActivityBonusKcal: Int = 0,
     val wearableStepsToday: Int? = null,
     val wearableActiveCalories: Int? = null,
+    /** "training", "rest", or "" when training/rest-day targets are off. */
+    val dayType: String = "",
+    /** The calorie target came from the adaptive (weight-trend) estimate. */
+    val adaptiveApplied: Boolean = false,
 )
 
 @Serializable
@@ -438,6 +444,19 @@ data class AppSettings(
     val foodSource: String = FoodSource.MYFITNESSPAL,
     /** Write finished lifting sessions + calories burned to Health Connect so MyFitnessPal credits them. */
     val exportWorkoutsToHealthConnect: Boolean = true,
+    /** More calories (as carbs) on training days, fewer on rest days; the weekly total is unchanged. */
+    val trainingDayCarbCycling: Boolean = false,
+    /** Keep the calorie target following the adaptive weight-trend estimate instead of a fixed number. */
+    val adaptiveAutoUpdate: Boolean = false,
+    /** Show extras that aren't part of the core food + training flow. */
+    val labsEnabled: Boolean = false,
+    /** Evening reminder when today's protein is short of target. */
+    val proteinNudgeEnabled: Boolean = true,
+    val proteinNudgeHour: Int = 19,
+    /** Sunday weekly-review notification. */
+    val weeklyReviewEnabled: Boolean = true,
+    /** Post-workout prompt to get protein in. */
+    val postWorkoutFuelEnabled: Boolean = true,
 )
 
 object FoodSource {

@@ -76,6 +76,8 @@ object NutritionEngine {
         isTrainingDay: Boolean = false,
         biometrics: FitbitAirSnapshot? = null,
         todayDateKey: String = LocalDate.now().toString(),
+        adaptiveCalories: Int? = null,
+        trainingDaysPerWeek: Int = 0,
     ): DailyMacroTargets {
         val rawWeight = (latestMeasurement?.bodyWeight ?: settings.startingBodyWeight ?: 80.0).safeFinite(80.0)
         val weightKg = if (settings.weightUnit.equals("lb", ignoreCase = true)) {
@@ -125,13 +127,18 @@ object NutritionEngine {
             (biometrics!!.dateStr.isBlank() || biometrics.dateStr == todayDateKey)
 
         val defaultCals = (tdee + goalDelta + calBonus).coerceAtLeast(1400)
-        val targetCals = settings.customCalorieTarget?.coerceAtLeast(1200) ?: defaultCals
+        val adaptiveCals = adaptiveCalories?.takeIf { settings.adaptiveAutoUpdate && settings.customCalorieTarget == null }
+            ?.coerceIn(1200, 5000)
+        val baseCals = settings.customCalorieTarget?.coerceAtLeast(1200) ?: adaptiveCals ?: defaultCals
+        val cycleFactor = if (settings.trainingDayCarbCycling) carbCycleFactor(isTrainingDay, trainingDaysPerWeek) else 1.0
+        val targetCals = (baseCals * cycleFactor).roundToInt()
 
         val defaultPro = (weightKg * proteinPerKg).roundToInt().coerceIn(80, 300)
         val targetPro = settings.customProteinTarget?.coerceIn(60, 350) ?: defaultPro
 
-        // 25% calories from healthy fats (9 kcal/g), remainder from performance carbs (4 kcal/g)
-        val targetFat = ((targetCals * 0.25) / 9.0).roundToInt().coerceAtLeast(40)
+        // 25% calories from healthy fats (9 kcal/g), remainder from performance carbs (4 kcal/g).
+        // Fat is set from the un-cycled target so training/rest swings land on carbs only.
+        val targetFat = ((baseCals * 0.25) / 9.0).roundToInt().coerceAtLeast(40)
         val remainingCals = (targetCals - (targetPro * 4) - (targetFat * 9)).coerceAtLeast(200)
         val targetCarbs = (remainingCals / 4.0).roundToInt()
 
@@ -152,6 +159,50 @@ object NutritionEngine {
             wearableActivityBonusKcal = calBonus,
             wearableStepsToday = if (biometricsIsToday && wearableSteps > 0) wearableSteps else null,
             wearableActiveCalories = if (biometricsIsToday) biometrics?.activeCaloriesBurned else null,
+            dayType = when {
+                !settings.trainingDayCarbCycling || cycleFactor == 1.0 -> ""
+                isTrainingDay -> "training"
+                else -> "rest"
+            },
+            adaptiveApplied = adaptiveCals != null && settings.customCalorieTarget == null,
+        )
+    }
+
+    /**
+     * Calorie multiplier for training/rest days that keeps the weekly total unchanged:
+     * T·train + (7−T)·rest = 7. Training days get up to +15%, and rest days never drop below 85%.
+     */
+    fun carbCycleFactor(isTrainingDay: Boolean, trainingDaysPerWeek: Int): Double {
+        val t = trainingDaysPerWeek
+        if (t <= 0 || t >= 7) return 1.0
+        val boost = minOf(0.15, 0.15 * (7 - t) / t)
+        return if (isTrainingDay) 1.0 + boost else 1.0 - boost * t / (7 - t)
+    }
+
+    /**
+     * Last-7-days food stats ending at [endDateKey] (inclusive). Averages count only days that have
+     * at least one entry; "on target" means within ±10% of [targetCalories].
+     */
+    fun weeklyStats(
+        entries: List<NutritionLogEntry>,
+        endDateKey: String,
+        targetCalories: Int,
+        targetProtein: Int,
+    ): WeeklyNutritionStats {
+        val end = runCatching { LocalDate.parse(endDateKey) }.getOrElse { LocalDate.now() }
+        val days = (0L..6L).map { end.minusDays(it).toString() }.toSet()
+        val byDay = entries.filter { it.dateKey in days }.groupBy { it.dateKey }
+        val dayCals = byDay.mapValues { (_, list) -> list.sumOf { it.calories.coerceAtLeast(0) } }
+        val dayPro = byDay.mapValues { (_, list) -> list.sumOf { it.proteinGrams.safeFinite().coerceAtLeast(0.0) } }
+        val logged = dayCals.size
+        val onTarget = dayCals.values.count { targetCalories > 0 && kotlin.math.abs(it - targetCalories) <= targetCalories * 0.10 }
+        val proteinHit = dayPro.values.count { targetProtein > 0 && it >= targetProtein * 0.9 }
+        return WeeklyNutritionStats(
+            daysLogged = logged,
+            avgCalories = if (logged == 0) 0 else (dayCals.values.sum().toDouble() / logged).roundToInt(),
+            avgProteinGrams = if (logged == 0) 0 else (dayPro.values.sum() / logged).roundToInt(),
+            daysOnCalorieTarget = onTarget,
+            daysProteinHit = proteinHit,
         )
     }
 
@@ -247,3 +298,11 @@ object NutritionEngine {
         return """{"weight":$weightKg,"height":$height,"age":$age,"gender":"$gender","activity":$activity,"unit":"kg","goal":"$cleanGoal","prepDays":$prepDays}"""
     }
 }
+
+data class WeeklyNutritionStats(
+    val daysLogged: Int,
+    val avgCalories: Int,
+    val avgProteinGrams: Int,
+    val daysOnCalorieTarget: Int,
+    val daysProteinHit: Int,
+)

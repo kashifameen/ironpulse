@@ -94,7 +94,7 @@ IronPulse exposes a native **Streamable HTTP MCP server** at `POST https://ironp
 git pull origin main
 docker compose up -d --build
 ```
-Check health: `curl http://localhost:8000/health` → `{"status":"ok","version":"3.9.0","exercises_count":876,"programs_count":14}`.
+Check health: `curl http://localhost:8000/health` → `{"status":"ok","version":"3.10.0","exercises_count":876,"programs_count":14}`.
 
 ## Installing the APKs
 Download both APKs from [GitHub Releases](https://github.com/kashifameen/ironpulse/releases):

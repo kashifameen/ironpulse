@@ -1078,6 +1078,12 @@ fun HomeScreen(
             }
         }
 
+        // Weekly review + hard sets per muscle
+        val weekReview = remember(history, nutritionLogs, measurements, settings, activePlan) { vm.weeklyReview() }
+        WeeklyReviewCard(weekReview, settings.weightUnit)
+        val volumes = remember(history) { vm.muscleVolumes() }
+        MuscleVolumeCard(volumes)
+
         // Muscle Recovery Heatmap
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Muscle Recovery Status", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1125,3 +1131,84 @@ private fun FitbitMiniStat(label: String, value: String, color: Color) {
         Text(label, color = TextMuted, fontSize = 10.sp)
     }
 }
+
+@Composable
+private fun WeeklyReviewCard(review: com.ironpulse.app.data.WeeklyReview, weightUnit: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, GoldPr.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("THIS WEEK", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            val workouts = if (review.workoutsPlanned > 0) "${review.workoutsDone}/${review.workoutsPlanned}" else "${review.workoutsDone}"
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                ReviewStat("Workouts", workouts)
+                ReviewStat("PRs", "${review.prCount}")
+                ReviewStat("Avg kcal", if (review.daysFoodLogged > 0) "${review.avgCalories}" else "–")
+                ReviewStat("Protein", if (review.daysFoodLogged > 0) "${review.avgProteinGrams}g" else "–")
+            }
+            review.weightChange?.let { d ->
+                val sign = if (d > 0) "+" else ""
+                Text("Weight trend: $sign$d $weightUnit this week", color = TextMuted, fontSize = 12.sp)
+            }
+            review.topLift?.let { lift ->
+                Text(
+                    "Best gain: ${lift.exerciseName} (est. 1RM ${lift.fromE1Rm.toInt()} → ${lift.toE1Rm.toInt()} $weightUnit)",
+                    color = EmeraldPr,
+                    fontSize = 12.sp,
+                )
+            }
+            Text(review.suggestion, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
+        }
+    }
+}
+
+@Composable
+private fun ReviewStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        Text(label, color = TextMuted, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun MuscleVolumeCard(volumes: List<com.ironpulse.app.data.MuscleVolume>) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, CyanAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("HARD SETS PER MUSCLE • LAST 7 DAYS", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            if (volumes.isEmpty()) {
+                Text("Finish a workout to see how many hard sets each muscle got.", color = TextMuted, fontSize = 12.sp)
+            } else {
+                Text("Most people grow best on 10-20 hard sets per muscle a week.", color = TextMuted, fontSize = 11.sp)
+                volumes.sortedByDescending { it.sets }.take(10).forEach { v ->
+                    val color = when (v.status) {
+                        "low" -> SunsetOrange
+                        "high" -> CoralPrimary
+                        else -> EmeraldPr
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            v.muscle.replaceFirstChar { it.uppercase() },
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.width(96.dp),
+                        )
+                        LinearProgressIndicator(
+                            progress = { (v.sets / 20f).coerceIn(0f, 1f) },
+                            modifier = Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(4.dp)),
+                            color = color,
+                            trackColor = SurfaceElevated,
+                        )
+                        Text("${v.sets}", color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
