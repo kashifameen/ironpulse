@@ -15,4 +15,7 @@
 
     <string name="widget_quick_log_label">Quick Log Food</string>
     <string name="widget_quick_log_desc">Log a favourite food or usual meal with one tap, with undo.</string>
+
+    <string name="widget_training_label">Training Today</string>
+    <string name="widget_training_desc">Week streak, workouts this week against your goal, today\'s routine, and a button to start it.</string>
 </resources>

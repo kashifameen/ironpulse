@@ -98,6 +98,8 @@ import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.app.widget.MacrosWorkoutWidgetProvider
 import com.ironpulse.app.widget.PinWidgetResult
 import com.ironpulse.app.widget.QuickLogWidgetProvider
+import com.ironpulse.app.widget.TrainingWidgetDataBuilder
+import com.ironpulse.app.widget.TrainingWidgetProvider
 import com.ironpulse.app.widget.WaterWidgetProvider
 import com.ironpulse.shared.CustomDailyReminder
 import java.time.Instant
@@ -172,6 +174,7 @@ fun WidgetsAndRemindersScreen(
     var waterPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, WaterWidgetProvider::class.java)) }
     var quickLogPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, QuickLogWidgetProvider::class.java)) }
     var macrosPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, MacrosWorkoutWidgetProvider::class.java)) }
+    var trainingPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, TrainingWidgetProvider::class.java)) }
     var habitsPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, HabitsWidgetProvider::class.java)) }
     var biometricsPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, BiometricsWidgetProvider::class.java)) }
 
@@ -206,6 +209,7 @@ fun WidgetsAndRemindersScreen(
         waterPinnedCount = safePinnedCount(context, WaterWidgetProvider::class.java)
         quickLogPinnedCount = safePinnedCount(context, QuickLogWidgetProvider::class.java)
         macrosPinnedCount = safePinnedCount(context, MacrosWorkoutWidgetProvider::class.java)
+        trainingPinnedCount = safePinnedCount(context, TrainingWidgetProvider::class.java)
         habitsPinnedCount = safePinnedCount(context, HabitsWidgetProvider::class.java)
         biometricsPinnedCount = safePinnedCount(context, BiometricsWidgetProvider::class.java)
     }
@@ -673,6 +677,103 @@ fun WidgetsAndRemindersScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Training Today Widget Card
+            val trainingData = remember(history, settings.weeklyWorkoutGoal, activePlan, workout.isActive, workout.workoutName, workout.completedSetsCount, todayDate) {
+                TrainingWidgetDataBuilder.build(
+                    history = history,
+                    weeklyGoal = settings.weeklyWorkoutGoal,
+                    activePlan = activePlan,
+                    activeWorkout = if (workout.isActive) {
+                        com.ironpulse.app.data.ActiveWorkoutBadge(true, workout.workoutName, workout.completedSetsCount)
+                    } else null,
+                    today = todayDate,
+                )
+            }
+            WidgetStudioCard(
+                title = "🏋 Training Today Widget",
+                subtitle = "Week streak, workouts this week, today's routine and a Start button",
+                accentColor = CyanAccent,
+                pinnedCount = trainingPinnedCount,
+                addButtonTag = "pin_training_widget_btn",
+                onAddWidget = { requestPin(TrainingWidgetProvider::class.java, "Training Today") },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceElevated)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = trainingData.weekText,
+                            color = if (trainingData.weekGoalReached) EmeraldPr else TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = trainingData.streakText,
+                            color = if (trainingData.hasStreak) SunsetOrange else TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { trainingData.weekProgressPercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = EmeraldPr,
+                        trackColor = BgDark,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = trainingData.headlineText,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = trainingData.detailText,
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CyanAccent.copy(alpha = 0.14f))
+                                .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = trainingData.buttonText,
+                                color = CyanAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }

@@ -178,6 +178,7 @@ class WidgetsAndRemindersUiTest {
             val widgetCards = listOf(
                 Triple("💧 Water Intake Widget", "pin_water_widget_btn", "Water Intake"),
                 Triple("🔥 Macros & Workout Today", "pin_macros_widget_btn", "Macros & Workout Today"),
+                Triple("🏋 Training Today Widget", "pin_training_widget_btn", "Training Today"),
                 Triple("✅ Daily Reminders & Habits", "pin_habits_widget_btn", "Daily Reminders & Habits"),
                 Triple("❤️ Watch & Fitbit Air Metrics", "pin_biometrics_widget_btn", "Watch & Fitbit Air Metrics"),
             )
