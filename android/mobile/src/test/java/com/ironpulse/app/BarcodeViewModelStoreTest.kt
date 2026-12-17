@@ -279,6 +279,7 @@ class BarcodeViewModelStoreTest {
         }
 
         // Verify persisted cleanly to LocalStore
+        vm.flushWrites() // saves run on a background thread
         val persisted = store.loadNutritionLogs()
         assertEquals(5, persisted.size)
         assertEquals("150g", persisted[0].servingLabel)
@@ -346,6 +347,7 @@ class BarcodeViewModelStoreTest {
         assertEquals(3, recents.size)
         assertEquals(setOf("Rolled Oats", "Whey Protein", "Banana"), recents.map { it.name }.toSet())
 
+        vm.flushWrites() // saves run on a background thread
         assertEquals(3, store.loadNutritionLogs().size)
         assertEquals(3, store.loadRecentFoods().size)
     }
@@ -376,6 +378,7 @@ class BarcodeViewModelStoreTest {
         assertEquals(0.0, entry.fiberGrams, 0.01)
 
         // Persisted JSON must be valid and round-trippable (no NaN/Infinity in JSON!)
+        vm.flushWrites() // saves run on a background thread
         val persisted = store.loadNutritionLogs()
         assertEquals(1, persisted.size)
         assertEquals(0, persisted[0].calories)
