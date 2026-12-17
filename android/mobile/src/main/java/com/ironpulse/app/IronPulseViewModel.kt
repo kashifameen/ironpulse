@@ -62,6 +62,7 @@ import com.ironpulse.shared.RoutineExercise
 import com.ironpulse.shared.SavedCustomMeal
 import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.SetType
+import com.ironpulse.shared.UserRecipe
 import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearWorkoutSnapshot
 import com.ironpulse.shared.WorkoutPlan
@@ -128,6 +129,15 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The quick-log widget reads favourites and usual meals from disk, so it is redrawn after the save lands. */
+    private fun persistThenRefreshQuickLog(block: () -> Unit) {
+        val app = getApplication<Application>()
+        persist {
+            block()
+            runCatching { IronPulseWidgetUpdater.refreshQuickLogWidgets(app) }
+        }
+    }
+
     /** Waits for queued writes; for code that reads the files straight after (backup, unit switch, tests). */
     internal fun flushWrites() {
         val job = lastWrite ?: return
@@ -188,6 +198,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _customMeals = MutableStateFlow(store.loadCustomMeals())
     val customMeals: StateFlow<List<SavedCustomMeal>> = _customMeals.asStateFlow()
+
+    private val _favoriteFoods = MutableStateFlow(store.loadFavoriteFoods())
+    val favoriteFoods: StateFlow<List<ScannedFoodProduct>> = _favoriteFoods.asStateFlow()
+
+    private val _userRecipes = MutableStateFlow(store.loadUserRecipes())
+    val userRecipes: StateFlow<List<UserRecipe>> = _userRecipes.asStateFlow()
 
     private val _progressPhotos = MutableStateFlow(store.loadProgressPhotos())
     val progressPhotos: StateFlow<List<ProgressPhotoEntry>> = _progressPhotos.asStateFlow()
@@ -296,6 +312,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         persistActiveWorkoutOnChange()
         wearBridge.startListening()
         refreshConnectedWatch()
+        migrateFoodSourceOnce()
         val s = _settings.value
 
         runCatching { BiometricsSyncScheduler.schedulePeriodic(app, s.biometricsAutoSyncEnabled) }
@@ -644,6 +661,24 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun todayDateKey(): String = LocalDate.now().toString()
 
+    /**
+     * Food logging now lives in IronPulse by default. An install still set to MyFitnessPal whose
+     * import never delivered a single meal is switched over once; a working import is left alone.
+     */
+    private fun migrateFoodSourceOnce() {
+        val current = _settings.value
+        if (current.foodSourceMigrated) return
+        // Settings saved before the food-source setting existed don't name it, and those installs
+        // were importing from MyFitnessPal: don't let the new default switch a working import off.
+        val savedSource = if (store.savedSettingsHaveKey("foodSource") == false) FoodSource.MYFITNESSPAL else current.foodSource
+        val next = current.copy(
+            foodSourceMigrated = true,
+            foodSource = chooseFoodSourceOnUpgrade(savedSource, _nutritionLogs.value),
+        )
+        _settings.value = next
+        persist { store.saveSettings(next) }
+    }
+
     fun todayNutritionEntries(): List<NutritionLogEntry> {
         val key = todayDateKey()
         return _nutritionLogs.value.filter { it.dateKey == key }
@@ -667,10 +702,16 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         return NutritionEngine.weeklyStats(_nutritionLogs.value, endDateKey, t.targetCalories, t.targetProteinGrams)
     }
 
-    fun addWaterMl(deltaMl: Int) {
-        val (updated, _) = store.addWaterMlAtomic(deltaMl, todayDateKey())
+    fun addWaterMl(deltaMl: Int, dateKey: String = todayDateKey()) {
+        val (updated, newMl) = store.addWaterMlAtomic(deltaMl, dateKey)
         _settings.value = updated
         runCatching { IronPulseWidgetUpdater.refreshWaterWidgets(getApplication()) }
+        if (updated.writeFoodToHealthConnect) {
+            val app = getApplication<Application>()
+            // Stamped at tap time so a slower, older write can never replace a newer total.
+            val version = System.currentTimeMillis()
+            viewModelScope.launch(Dispatchers.IO) { HealthConnectSyncManager.writeWaterTotal(app, dateKey, newMl, version) }
+        }
     }
 
     /** MacroFactor: EMA True Weight Trend points. */
@@ -729,9 +770,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** MyFitnessPal / MacroFactor: Copy yesterday's logged meals into today in 1 tap! */
-    fun copyYesterdaysMeals(slotFilter: String? = null): Int {
-        val yesterday = LocalDate.now().minusDays(1).toString()
-        val today = todayDateKey()
+    fun copyYesterdaysMeals(slotFilter: String? = null, dateKey: String = todayDateKey()): Int {
+        val today = dateKey
+        val yesterday = (runCatching { LocalDate.parse(dateKey) }.getOrNull() ?: LocalDate.now()).minusDays(1).toString()
         val source = _nutritionLogs.value.filter {
             it.dateKey == yesterday && (slotFilter == null || it.mealSlot.equals(slotFilter, ignoreCase = true))
         }
@@ -744,13 +785,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         _nutritionLogs.value = store.updateNutritionLogs { current -> copied + current }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = copied)
         return copied.size
     }
 
     /** Cronometer / MFP: Save any today's meal slot as a 1-tap reusable Custom Meal ("My Usuals"). */
-    fun saveSlotAsCustomMeal(name: String, slot: String): Boolean {
-        val items = todayNutritionEntries().filter { it.mealSlot.equals(slot, ignoreCase = true) }
+    fun saveSlotAsCustomMeal(name: String, slot: String, dateKey: String = todayDateKey()): Boolean {
+        val items = nutritionEntriesFor(dateKey).filter { it.mealSlot.equals(slot, ignoreCase = true) }
         if (items.isEmpty()) return false
         val meal = SavedCustomMeal(
             id = UUID.randomUUID().toString(),
@@ -760,12 +801,12 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         )
         val next = (listOf(meal) + _customMeals.value).take(30)
         _customMeals.value = next
-        persist { store.saveCustomMeals(next) }
+        persistThenRefreshQuickLog { store.saveCustomMeals(next) }
         return true
     }
 
-    fun logCustomMeal(meal: SavedCustomMeal, targetSlot: String) {
-        val today = todayDateKey()
+    fun logCustomMeal(meal: SavedCustomMeal, targetSlot: String, dateKey: String = todayDateKey()) {
+        val today = dateKey
         val entries = meal.items.map { item ->
             item.copy(
                 id = UUID.randomUUID().toString(),
@@ -776,13 +817,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         _nutritionLogs.value = store.updateNutritionLogs { current -> entries + current }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = entries)
     }
 
     fun deleteCustomMeal(mealId: String) {
         val next = _customMeals.value.filterNot { it.id == mealId }
         _customMeals.value = next
-        persist { store.saveCustomMeals(next) }
+        persistThenRefreshQuickLog { store.saveCustomMeals(next) }
     }
 
     /** Hevy / LoseIt: Save a private timestamped Progress Photo inside Body Tracker. */
@@ -836,6 +877,32 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             personalVault = _customBarcodedFoods.value,
         )
 
+    private val _foodAddOns = MutableStateFlow(com.ironpulse.app.data.FoodAddOns())
+    val foodAddOns: StateFlow<com.ironpulse.app.data.FoodAddOns> = _foodAddOns.asStateFlow()
+    private var foodAddOnsCheckedAtMs = 0L
+
+    /** Asks the server which FatSecret extras the keys allow; at most once every 10 minutes. */
+    fun refreshFoodAddOns() {
+        val now = System.currentTimeMillis()
+        if (now - foodAddOnsCheckedAtMs < 10 * 60_000L) return
+        foodAddOnsCheckedAtMs = now
+        viewModelScope.launch {
+            val found = foodClient.foodAddOns(_settings.value)
+            _foodAddOns.value = found
+            // Nothing offered may just mean offline or not signed in yet: ask again next time.
+            if (!found.suggestions && !found.describe && !found.photo) foodAddOnsCheckedAtMs = 0L
+        }
+    }
+
+    suspend fun autocompleteFoods(query: String): List<String> =
+        foodClient.autocompleteFoods(query, _settings.value)
+
+    suspend fun describeMeal(text: String): Result<List<Pair<ScannedFoodProduct, Double>>> =
+        foodClient.describeMeal(text, _settings.value)
+
+    suspend fun recogniseMealPhoto(imageB64: String): Result<List<Pair<ScannedFoodProduct, Double>>> =
+        foodClient.recogniseMealPhoto(imageB64, _settings.value)
+
     private fun cacheBarcodedProduct(product: ScannedFoodProduct) {
         runCatching {
             val cleanProd = sanitizeProduct(product).copy(
@@ -887,16 +954,18 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun logScanBasket(
         items: List<Pair<ScannedFoodProduct, Double>>,
         mealSlot: String,
+        dateKey: String = todayDateKey(),
+        source: String = "barcode",
     ) {
         if (items.isEmpty()) return
-        val today = todayDateKey()
+        val today = dateKey
         val now = System.currentTimeMillis()
         val built = items.mapIndexed { idx, (prod, grams) ->
             buildScannedNutritionEntry(
                 product = prod,
                 grams = grams,
                 mealSlot = mealSlot,
-                source = "barcode",
+                source = source,
                 dateKey = today,
                 timestampMs = now + idx,
             )
@@ -912,7 +981,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
         _recentFoods.value = nextRecent
         persist { store.saveRecentFoods(nextRecent) }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = newEntries)
     }
 
     fun testBarcodeApis() {
@@ -935,13 +1004,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         grams: Double,
         mealSlot: String,
         source: String = "barcode",
+        dateKey: String = todayDateKey(),
     ) {
         val (entry, cleanProd) = buildScannedNutritionEntry(
             product = product,
             grams = grams,
             mealSlot = mealSlot,
             source = source,
-            dateKey = todayDateKey(),
+            dateKey = dateKey,
             timestampMs = System.currentTimeMillis(),
         )
         _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
@@ -951,7 +1021,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }).take(25)
         _recentFoods.value = nextRecent
         persist { store.saveRecentFoods(nextRecent) }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = listOf(entry))
     }
 
     fun logQuickMacros(
@@ -962,10 +1032,11 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         fat: Double,
         mealSlot: String,
         fiber: Double = 0.0,
+        dateKey: String = todayDateKey(),
     ) {
         val entry = NutritionLogEntry(
             id = UUID.randomUUID().toString(),
-            dateKey = todayDateKey(),
+            dateKey = dateKey,
             mealSlot = mealSlot.lowercase().ifBlank { "snacks" },
             name = name.trim().ifBlank { "Quick Entry" },
             servingLabel = "1 serving",
@@ -978,7 +1049,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             loggedAtEpochMs = System.currentTimeMillis(),
         )
         _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = listOf(entry))
     }
 
     fun logRecipeFromCleanCooking(
@@ -1011,7 +1082,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             loggedAtEpochMs = System.currentTimeMillis(),
         )
         _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(added = listOf(entry))
     }
 
     /** Pulls the MyFitnessPal / Health Connect food diary now (also runs every 30 min and on resume). */
@@ -1034,7 +1105,117 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _nutritionLogs.value = store.updateNutritionLogs { current -> current.filterNot { it.id == entryId } }
-        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        afterFoodChange(removedIds = listOf(entryId))
+    }
+
+    /**
+     * Changes the amount and/or meal of a food already in the diary. [amountFactor] is
+     * new amount / old amount. Imported (MyFitnessPal) entries are left alone.
+     */
+    fun updateNutritionEntry(entryId: String, amountFactor: Double = 1.0, mealSlot: String? = null): Boolean {
+        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX)) return false
+        var changed: NutritionLogEntry? = null
+        _nutritionLogs.value = store.updateNutritionLogs { current ->
+            current.map { e ->
+                if (e.id != entryId) e else {
+                    val slot = mealSlot?.lowercase()?.takeIf { it.isNotBlank() } ?: e.mealSlot
+                    NutritionEngine.rescaleEntry(e, amountFactor).copy(mealSlot = slot).also { changed = it }
+                }
+            }
+        }
+        val updated = changed ?: return false
+        afterFoodChange(added = listOf(updated))
+        return true
+    }
+
+    /** Refreshes the widgets and, when the user asked for it, mirrors the change to Health Connect. */
+    private fun afterFoodChange(
+        added: List<NutritionLogEntry> = emptyList(),
+        removedIds: List<String> = emptyList(),
+    ) {
+        val app = getApplication<Application>()
+        runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(app) }
+        runCatching { IronPulseWidgetUpdater.refreshQuickLogWidgets(app) }
+        if (!_settings.value.writeFoodToHealthConnect) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (removedIds.isNotEmpty()) HealthConnectSyncManager.deleteNutritionEntries(app, removedIds)
+            if (added.isNotEmpty()) HealthConnectSyncManager.writeNutritionEntries(app, added)
+        }
+    }
+
+    // ---------------- Favourite foods ----------------
+
+    private fun sameFood(a: ScannedFoodProduct, b: ScannedFoodProduct): Boolean =
+        if (a.barcode.isNotBlank() || b.barcode.isNotBlank()) a.barcode == b.barcode && a.name.equals(b.name, ignoreCase = true)
+        else a.name.equals(b.name, ignoreCase = true) && a.brand.equals(b.brand, ignoreCase = true)
+
+    fun isFavoriteFood(product: ScannedFoodProduct): Boolean =
+        _favoriteFoods.value.any { sameFood(it, product) }
+
+    /** Stars or un-stars a food. Returns true when it is now a favourite. */
+    fun toggleFavoriteFood(product: ScannedFoodProduct): Boolean {
+        val clean = sanitizeProduct(product)
+        val wasFavorite = isFavoriteFood(clean)
+        val next = if (wasFavorite) {
+            _favoriteFoods.value.filterNot { sameFood(it, clean) }
+        } else {
+            (listOf(clean) + _favoriteFoods.value).take(100)
+        }
+        _favoriteFoods.value = next
+        persistThenRefreshQuickLog { store.saveFavoriteFoods(next) }
+        return !wasFavorite
+    }
+
+    // ---------------- Recipes built from ingredients ----------------
+
+    fun saveUserRecipe(recipe: UserRecipe) {
+        val clean = recipe.copy(
+            id = recipe.id.ifBlank { UUID.randomUUID().toString() },
+            name = recipe.name.trim().ifBlank { "My Recipe" }.take(80),
+            portions = recipe.portions.safeFinite(1.0).coerceIn(0.25, 1000.0),
+            ingredients = recipe.ingredients
+                .filter { it.grams.isFinite() && it.grams > 0.0 }
+                .map { it.copy(product = sanitizeProduct(it.product), grams = it.grams.coerceIn(1.0, 20_000.0)) }
+                .take(60),
+            createdAtEpochMs = recipe.createdAtEpochMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
+        )
+        if (clean.ingredients.isEmpty()) return
+        val next = (listOf(clean) + _userRecipes.value.filterNot { it.id == clean.id }).take(200)
+        _userRecipes.value = next
+        persist { store.saveUserRecipes(next) }
+    }
+
+    fun deleteUserRecipe(recipeId: String) {
+        val next = _userRecipes.value.filterNot { it.id == recipeId }
+        _userRecipes.value = next
+        persist { store.saveUserRecipes(next) }
+    }
+
+    fun logUserRecipe(recipe: UserRecipe, portionsEaten: Double, mealSlot: String, dateKey: String = todayDateKey()) {
+        val eaten = portionsEaten.safeFinite(1.0).coerceIn(0.05, 100.0)
+        val m = NutritionEngine.recipePortionMacros(recipe, eaten)
+        val entry = NutritionLogEntry(
+            id = UUID.randomUUID().toString(),
+            dateKey = dateKey,
+            mealSlot = mealSlot.lowercase().ifBlank { "lunch" },
+            name = recipe.name,
+            brand = "My recipe",
+            servings = eaten,
+            servingLabel = "${NutritionEngine.formatAmount(eaten)} × serving",
+            calories = m.calories,
+            proteinGrams = m.proteinGrams,
+            carbsGrams = m.carbsGrams,
+            fatGrams = m.fatGrams,
+            fiberGrams = m.fiberGrams,
+            sugarGrams = m.sugarGrams,
+            saturatedFatGrams = m.saturatedFatGrams,
+            sodiumMg = m.sodiumMg.toDouble(),
+            source = "recipe",
+            recipeId = recipe.id,
+            loggedAtEpochMs = System.currentTimeMillis(),
+        )
+        _nutritionLogs.value = store.updateNutritionLogs { current -> listOf(entry) + current }
+        afterFoodChange(added = listOf(entry))
     }
 
     fun cleanCookingProfileJson(): String =
@@ -2038,6 +2219,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         _recentFoods.value = store.loadRecentFoods()
         _customBarcodedFoods.value = store.loadCustomBarcodedFoods()
         _customMeals.value = store.loadCustomMeals()
+        _favoriteFoods.value = store.loadFavoriteFoods()
+        _userRecipes.value = store.loadUserRecipes()
         _progressPhotos.value = store.loadProgressPhotos()
         _dailyReminders.value = store.loadDailyReminders()
         _biometricHistory.value = store.loadBiometricHistory()
@@ -2183,9 +2366,37 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Turns the food/water mirror on or off. Turning it on also sends the last week once permission exists. */
+    fun setWriteFoodToHealthConnect(enabled: Boolean) {
+        updateSettings { it.copy(writeFoodToHealthConnect = enabled) }
+        if (enabled) backfillFoodToHealthConnect()
+    }
+
+    private fun backfillFoodToHealthConnect() {
+        if (!_settings.value.writeFoodToHealthConnect) return
+        val app = getApplication<Application>()
+        val cutoff = LocalDate.now().minusDays(6).toString()
+        val recent = _nutritionLogs.value.filter { !it.isImported && it.dateKey >= cutoff }
+        val water = _settings.value.dailyWaterMlByDate.filterKeys { it >= cutoff }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!HealthConnectSyncManager.hasFoodWritePermission(app)) return@launch
+            HealthConnectSyncManager.writeNutritionEntries(app, recent)
+            water.forEach { (day, ml) -> HealthConnectSyncManager.writeWaterTotal(app, day, ml) }
+        }
+    }
+
     fun onHealthConnectPermissionsResult(granted: Set<String>) {
+        backfillFoodToHealthConnect()
         viewModelScope.launch {
             val app = getApplication<Application>()
+            // "Send food to Health Connect" can't stay on without the permission: it would silently do nothing.
+            if (_settings.value.writeFoodToHealthConnect) {
+                val canWrite = withContext(Dispatchers.IO) { HealthConnectSyncManager.hasFoodWritePermission(app) }
+                if (!canWrite) {
+                    updateSettings { it.copy(writeFoodToHealthConnect = false) }
+                    _foodSyncStatus.value = "Allow Nutrition and Hydration (write) in Health Connect to send food there."
+                }
+            }
             val coreGranted = withContext(Dispatchers.IO) {
                 HealthConnectSyncManager.hasCorePermissions(app)
             } || granted.any { it.endsWith(".READ_STEPS") || it.endsWith(".READ_HEART_RATE") }
@@ -2501,6 +2712,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             return nextVault to nextCache
         }
 
+        internal fun chooseFoodSourceOnUpgrade(currentSource: String, logs: List<NutritionLogEntry>): String =
+            if (currentSource == FoodSource.MYFITNESSPAL && logs.none { it.isImported }) FoodSource.IRONPULSE
+            else currentSource
+
         internal fun buildScannedNutritionEntry(
             product: ScannedFoodProduct,
             grams: Double,
@@ -2532,6 +2747,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 fatGrams = scaled.fatGrams,
                 fiberGrams = scaled.fiberGrams,
                 sugarGrams = scaled.sugarGrams,
+                saturatedFatGrams = scaled.saturatedFatGrams,
+                sodiumMg = scaled.sodiumMg.toDouble(),
                 source = source,
                 imageUrl = cleanProd.imageUrl,
                 loggedAtEpochMs = timestampMs,

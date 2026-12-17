@@ -358,6 +358,31 @@ data class ScannedFoodProduct(
     val halalWarning: String? = null,
     val sourceDatabase: String = "Open Food Facts",
     val needsMacros: Boolean = false,
+    /** Named portions from the food database ("1 slice", "1 cup"); empty when only grams are known. */
+    val servings: List<FoodServing> = emptyList(),
+)
+
+/** One named portion of a food and how much it weighs (grams, or ml for drinks). */
+@Serializable
+data class FoodServing(
+    val label: String,
+    val grams: Double,
+)
+
+@Serializable
+data class RecipeIngredient(
+    val product: ScannedFoodProduct,
+    val grams: Double,
+)
+
+/** A recipe the user built from ingredients; logged one portion at a time. */
+@Serializable
+data class UserRecipe(
+    val id: String,
+    val name: String,
+    val portions: Double = 1.0,
+    val ingredients: List<RecipeIngredient> = emptyList(),
+    val createdAtEpochMs: Long = 0L,
 )
 
 @Serializable
@@ -378,6 +403,8 @@ data class DailyMacroTargets(
     val dayType: String = "",
     /** The calorie target came from the adaptive (weight-trend) estimate. */
     val adaptiveApplied: Boolean = false,
+    /** 14 g of fibre per 1000 kcal, kept between 20 and 45 g. */
+    val targetFiberGrams: Int = 30,
 )
 
 @Serializable
@@ -441,7 +468,11 @@ data class AppSettings(
      * - "any": mirror meals from every Health Connect app
      * - "ironpulse": no Health Connect food import; log inside IronPulse only
      */
-    val foodSource: String = FoodSource.MYFITNESSPAL,
+    val foodSource: String = FoodSource.IRONPULSE,
+    /** One-time switch of installs whose MyFitnessPal import never delivered anything. */
+    val foodSourceMigrated: Boolean = false,
+    /** Mirror food and water logged in IronPulse to Health Connect (Google Health etc.). */
+    val writeFoodToHealthConnect: Boolean = false,
     /** Write finished lifting sessions + calories burned to Health Connect so MyFitnessPal credits them. */
     val exportWorkoutsToHealthConnect: Boolean = true,
     /** More calories (as carbs) on training days, fewer on rest days; the weekly total is unchanged. */

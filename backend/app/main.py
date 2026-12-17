@@ -43,6 +43,9 @@ from app.schemas import (
     CommunityProgramOut,
     ExerciseCreate,
     ExerciseOut,
+    FatSecretDescribeIn,
+    FatSecretMealItemsOut,
+    FatSecretPhotoIn,
     FitbitAirMetricOut,
     FitbitMcpConfigIn,
     FitbitMcpConfigOut,
@@ -198,7 +201,7 @@ def health(db: Session = Depends(get_db)):
     prog_count = db.query(CommunityProgram).count()
     return {
         "status": "ok",
-        "version": "3.10.0",
+        "version": "3.11.0",
         "exercises_count": ex_count,
         "programs_count": prog_count,
     }
@@ -877,17 +880,128 @@ async def fatsecret_proxy_status(request: Request, db: Session = Depends(get_db)
 async def proxy_fatsecret_search(
     request: Request,
     q: str = Query(..., min_length=2),
-    limit: int = Query(default=6, ge=1, le=12),
+    limit: int = Query(default=6, ge=1, le=20),
+    region: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Static-IP VPS proxy for FatSecret 1.9M-food database search with full food/v4 servings."""
-    from app.barcode_proxy import search_fatsecret_foods
+    """Static-IP VPS proxy for FatSecret food search; every item is a food/v4-style {"food": {...}} with servings."""
+    from app.barcode_proxy import normalize_region, search_fatsecret_foods
 
     client_id, client_secret = _fatsecret_credentials(request, db)
     if not client_id or not client_secret:
         raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
 
-    items = await search_fatsecret_foods(q, client_id=client_id, client_secret=client_secret, max_results=limit)
+    # Older app versions send no region: leave FatSecret on its default for them
+    extra = {"region": normalize_region(region)} if (region or "").strip() else {}
+    items = await search_fatsecret_foods(q, client_id=client_id, client_secret=client_secret, max_results=limit, **extra)
+    return {"items": items}
+
+
+@app.get("/api/v1/nutrition/fatsecret/autocomplete")
+async def proxy_fatsecret_autocomplete(
+    request: Request,
+    q: str = Query(default="", max_length=100),
+    limit: int = Query(default=6, ge=1, le=10),
+    region: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Search-as-you-type suggestions (FatSecret Premier); an empty list when there are none."""
+    from app.barcode_proxy import autocomplete_fatsecret, normalize_region
+
+    client_id, client_secret = _fatsecret_credentials(request, db)
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
+
+    safe_region = normalize_region(region) if (region or "").strip() else None
+    suggestions = await autocomplete_fatsecret(
+        q, client_id=client_id, client_secret=client_secret, max_results=limit, region=safe_region
+    )
+    return {"suggestions": suggestions}
+
+
+FATSECRET_IMAGE_B64_REQUEST_MAX = 1_500_000
+
+
+def _fatsecret_addon_failure(exc: Exception) -> HTTPException:
+    from app.barcode_proxy import _FS_ERR_CHAR_LIMIT
+
+    if getattr(exc, "code", None) == _FS_ERR_CHAR_LIMIT:
+        return HTTPException(status_code=413, detail="FatSecret rejected the request as too large")
+    return HTTPException(status_code=502, detail=f"FatSecret could not process this request ({exc})")
+
+
+@app.post("/api/v1/nutrition/fatsecret/describe", response_model=FatSecretMealItemsOut)
+async def proxy_fatsecret_describe(
+    body: FatSecretDescribeIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Turns a typed or dictated meal ("2 eggs and a slice of toast") into foods with macros (FatSecret NLP add-on)."""
+    from app.barcode_proxy import FatSecretUpstreamError, describe_meal_fatsecret, normalize_region
+
+    client_id, client_secret = _fatsecret_credentials(request, db)
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
+
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Describe what you ate")
+
+    try:
+        items = await describe_meal_fatsecret(
+            text, client_id=client_id, client_secret=client_secret, region=normalize_region(body.region)
+        )
+    except FatSecretUpstreamError as exc:
+        raise _fatsecret_addon_failure(exc)
+    if items is None:
+        raise HTTPException(
+            status_code=501,
+            detail="This FatSecret plan does not include natural-language meal descriptions (NLP add-on)",
+        )
+    return {"items": items}
+
+
+@app.post("/api/v1/nutrition/fatsecret/photo", response_model=FatSecretMealItemsOut)
+async def proxy_fatsecret_photo(
+    body: FatSecretPhotoIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Recognises the foods in a base64 meal photo (FatSecret image-recognition add-on)."""
+    from app.barcode_proxy import (
+        FATSECRET_IMAGE_B64_MAX_CHARS,
+        FatSecretUpstreamError,
+        clean_image_b64,
+        normalize_region,
+        recognise_meal_photo_fatsecret,
+    )
+
+    client_id, client_secret = _fatsecret_credentials(request, db)
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="FatSecret API credentials not configured")
+
+    if len(body.image_b64) > FATSECRET_IMAGE_B64_REQUEST_MAX:
+        raise HTTPException(status_code=413, detail="Image is too large: send at most 1,500,000 base64 characters")
+    image_b64 = clean_image_b64(body.image_b64)
+    if not image_b64:
+        raise HTTPException(status_code=422, detail="image_b64 must be a base64-encoded JPG, PNG or WebP image")
+    if len(image_b64) > FATSECRET_IMAGE_B64_MAX_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image is too large: FatSecret accepts at most {FATSECRET_IMAGE_B64_MAX_CHARS:,} base64 characters",
+        )
+
+    try:
+        items = await recognise_meal_photo_fatsecret(
+            image_b64, client_id=client_id, client_secret=client_secret, region=normalize_region(body.region)
+        )
+    except FatSecretUpstreamError as exc:
+        raise _fatsecret_addon_failure(exc)
+    if items is None:
+        raise HTTPException(
+            status_code=501,
+            detail="This FatSecret plan does not include meal photo recognition (image-recognition add-on)",
+        )
     return {"items": items}
 
 

@@ -165,7 +165,87 @@ object NutritionEngine {
                 else -> "rest"
             },
             adaptiveApplied = adaptiveCals != null && settings.customCalorieTarget == null,
+            targetFiberGrams = fiberTarget(targetCals),
         )
+    }
+
+    /** 14 g of fibre per 1000 kcal (the usual dietary guideline), kept between 20 and 45 g. */
+    fun fiberTarget(targetCalories: Int): Int =
+        (targetCalories / 1000.0 * 14.0).roundToInt().coerceIn(20, 45)
+
+    /**
+     * Changes how much of a logged food was eaten. [factor] is new amount / old amount;
+     * every nutrient scales with it and the label follows ("150g" becomes "225g").
+     */
+    fun rescaleEntry(entry: NutritionLogEntry, factor: Double): NutritionLogEntry {
+        val f = factor.safeFinite(1.0).coerceIn(0.01, 100.0)
+        if (f == 1.0) return entry
+        val newServings = (entry.servings.safeFinite(1.0) * f).coerceIn(0.01, 1000.0)
+        val gramsLabel = GRAMS_LABEL.matchEntire(entry.servingLabel.trim())
+        val newLabel = if (gramsLabel != null) {
+            val grams = (gramsLabel.groupValues[1].toDoubleOrNull() ?: 0.0) * f
+            "${grams.roundToInt().coerceAtLeast(1)}${gramsLabel.groupValues[2]}"
+        } else {
+            "${formatAmount(newServings)} × serving"
+        }
+        return entry.copy(
+            servings = newServings,
+            servingLabel = newLabel,
+            calories = safeRoundInt(entry.calories * f),
+            proteinGrams = safeRound1(entry.proteinGrams * f),
+            carbsGrams = safeRound1(entry.carbsGrams * f),
+            fatGrams = safeRound1(entry.fatGrams * f),
+            fiberGrams = safeRound1(entry.fiberGrams * f),
+            sugarGrams = safeRound1(entry.sugarGrams * f),
+            saturatedFatGrams = safeRound1(entry.saturatedFatGrams * f),
+            sodiumMg = safeRound1(entry.sodiumMg * f),
+        )
+    }
+
+    /** Grams eaten for a "150g"/"250ml" label, or null when the entry is counted in servings. */
+    fun entryGrams(entry: NutritionLogEntry): Double? =
+        GRAMS_LABEL.matchEntire(entry.servingLabel.trim())?.groupValues?.get(1)?.toDoubleOrNull()
+
+    fun formatAmount(v: Double): String {
+        val r = (v * 100.0).roundToInt() / 100.0
+        return if (r == r.toLong().toDouble()) r.toLong().toString() else r.toString()
+    }
+
+    private val GRAMS_LABEL = Regex("""^(\d+(?:\.\d+)?)\s*(g|ml)$""", RegexOption.IGNORE_CASE)
+
+    /** Nutrition for [portionsEaten] portions of a recipe that makes [UserRecipe.portions] portions. */
+    fun recipePortionMacros(recipe: com.ironpulse.shared.UserRecipe, portionsEaten: Double = 1.0): ScaledMacros {
+        val share = portionsEaten.safeFinite(1.0).coerceIn(0.05, 100.0) /
+            recipe.portions.safeFinite(1.0).coerceIn(0.25, 1000.0)
+        var kcal = 0.0; var p = 0.0; var c = 0.0; var f = 0.0
+        var fib = 0.0; var sug = 0.0; var sat = 0.0; var sod = 0.0
+        for (ing in recipe.ingredients) {
+            val m = scaleProductByGrams(ing.product, ing.grams)
+            kcal += m.calories; p += m.proteinGrams; c += m.carbsGrams; f += m.fatGrams
+            fib += m.fiberGrams; sug += m.sugarGrams; sat += m.saturatedFatGrams; sod += m.sodiumMg
+        }
+        return ScaledMacros(
+            calories = safeRoundInt(kcal * share),
+            proteinGrams = safeRound1(p * share),
+            carbsGrams = safeRound1(c * share),
+            fatGrams = safeRound1(f * share),
+            fiberGrams = safeRound1(fib * share),
+            sugarGrams = safeRound1(sug * share),
+            saturatedFatGrams = safeRound1(sat * share),
+            sodiumMg = safeRoundInt(sod * share),
+        )
+    }
+
+    /** Weight of one portion in grams, for the entry label. */
+    fun recipePortionGrams(recipe: com.ironpulse.shared.UserRecipe): Int =
+        (recipe.ingredients.sumOf { it.grams.safeFinite() } / recipe.portions.safeFinite(1.0).coerceIn(0.25, 1000.0)).roundToInt()
+
+    /** The meal a food is most likely for at [hour] (0-23). */
+    fun mealSlotForHour(hour: Int): String = when (hour) {
+        in 4..10 -> "breakfast"
+        in 11..14 -> "lunch"
+        in 17..21 -> "dinner"
+        else -> "snacks"
     }
 
     /**

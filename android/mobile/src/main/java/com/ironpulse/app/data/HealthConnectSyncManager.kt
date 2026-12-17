@@ -20,6 +20,8 @@ import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.units.Energy
+import androidx.health.connect.client.units.Mass
+import androidx.health.connect.client.units.Volume
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -61,8 +63,14 @@ object HealthConnectSyncManager {
         HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
     )
 
+    /** Lets Google Health and other apps see food and water logged in IronPulse. */
+    val FOOD_WRITE_PERMISSIONS: Set<String> = setOf(
+        HealthPermission.getWritePermission(NutritionRecord::class),
+        HealthPermission.getWritePermission(HydrationRecord::class),
+    )
+
     /** Everything IronPulse asks for in one Health Connect permission sheet. */
-    val REQUESTED_PERMISSIONS: Set<String> get() = REQUIRED_READ_PERMISSIONS + WRITE_PERMISSIONS
+    val REQUESTED_PERMISSIONS: Set<String> get() = REQUIRED_READ_PERMISSIONS + WRITE_PERMISSIONS + FOOD_WRITE_PERMISSIONS
 
     val BACKGROUND_READ_PERMISSION: String = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
@@ -297,6 +305,145 @@ object HealthConnectSyncManager {
             kcal
         }
     }
+    // ---------------- Food and water written by IronPulse ----------------
+
+    private fun foodClientId(entryId: String) = "ironpulse_food_$entryId"
+
+    suspend fun hasFoodWritePermission(context: Context): Boolean = runCatching {
+        val client = clientOrNull(context) ?: return@runCatching false
+        client.permissionController.getGrantedPermissions().containsAll(FOOD_WRITE_PERMISSIONS)
+    }.getOrDefault(false)
+
+    /**
+     * When a logged food happened, for Health Connect: the moment it was logged if that falls on
+     * its diary day, otherwise a typical time for its meal on that day (food added to a past day).
+     */
+    fun foodRecordStart(entry: NutritionLogEntry, zone: ZoneId = ZoneId.systemDefault()): Instant {
+        val day = runCatching { LocalDate.parse(entry.dateKey) }.getOrNull() ?: LocalDate.now(zone)
+        val logged = Instant.ofEpochMilli(entry.loggedAtEpochMs)
+        if (entry.loggedAtEpochMs > 0 && logged.atZone(zone).toLocalDate() == day) return logged
+        val hour = when (entry.mealSlot.lowercase()) {
+            "breakfast" -> 8
+            "lunch" -> 13
+            "dinner" -> 19
+            else -> 16
+        }
+        return day.atTime(hour, 0).atZone(zone).toInstant()
+    }
+
+    /**
+     * Mirrors foods logged in IronPulse to Health Connect. A stable clientRecordId per entry means
+     * an edited entry replaces its earlier record. Imported entries are never written back.
+     */
+    suspend fun writeNutritionEntries(context: Context, entries: List<NutritionLogEntry>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val own = entries.filterNot { it.isImported }
+                if (own.isEmpty()) return@runCatching 0
+                val client = clientOrNull(context) ?: error("Health Connect is not available")
+                val granted = client.permissionController.getGrantedPermissions()
+                require(HealthPermission.getWritePermission(NutritionRecord::class) in granted) {
+                    "Health Connect nutrition write permission not granted"
+                }
+                val zone = ZoneId.systemDefault()
+                val version = System.currentTimeMillis()
+                val records = own.map { e ->
+                    val start = foodRecordStart(e, zone)
+                    val offset = zone.rules.getOffset(start)
+                    NutritionRecord(
+                        startTime = start,
+                        startZoneOffset = offset,
+                        endTime = start.plusSeconds(15 * 60),
+                        endZoneOffset = offset,
+                        metadata = Metadata.manualEntry(foodClientId(e.id), version),
+                        name = e.name.take(100),
+                        mealType = when (e.mealSlot.lowercase()) {
+                            "breakfast" -> MealType.MEAL_TYPE_BREAKFAST
+                            "lunch" -> MealType.MEAL_TYPE_LUNCH
+                            "dinner" -> MealType.MEAL_TYPE_DINNER
+                            else -> MealType.MEAL_TYPE_SNACK
+                        },
+                        energy = Energy.kilocalories(boundedAmount(e.calories.toDouble(), 100_000.0)),
+                        protein = Mass.grams(boundedAmount(e.proteinGrams, 100_000.0)),
+                        totalCarbohydrate = Mass.grams(boundedAmount(e.carbsGrams, 100_000.0)),
+                        totalFat = Mass.grams(boundedAmount(e.fatGrams, 100_000.0)),
+                        dietaryFiber = Mass.grams(boundedAmount(e.fiberGrams, 100_000.0)),
+                        sugar = Mass.grams(boundedAmount(e.sugarGrams, 100_000.0)),
+                        saturatedFat = Mass.grams(boundedAmount(e.saturatedFatGrams, 100_000.0)),
+                        // Health Connect refuses more than 100 g of sodium, and one refused record fails the batch.
+                        sodium = Mass.milligrams(boundedAmount(e.sodiumMg, 100_000.0)),
+                    )
+                }
+                client.insertRecords(records)
+                records.size
+            }
+        }
+
+    suspend fun deleteNutritionEntries(context: Context, entryIds: List<String>): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ids = entryIds.filterNot { it.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX) }
+                if (ids.isEmpty()) return@runCatching
+                val client = clientOrNull(context) ?: error("Health Connect is not available")
+                client.deleteRecords(
+                    recordType = NutritionRecord::class,
+                    recordIdsList = emptyList(),
+                    clientRecordIdsList = ids.map(::foodClientId),
+                )
+            }
+        }
+
+    /** Keeps a nutrient inside what Health Connect accepts; anything unusable counts as 0. */
+    fun boundedAmount(value: Double, max: Double): Double =
+        if (value.isNaN() || value.isInfinite()) 0.0 else value.coerceIn(0.0, max)
+
+    /**
+     * One hydration record per day holding the day's total, replaced whenever the total changes.
+     * [version] is when the total was reached: Health Connect keeps the highest version, so a write
+     * that arrives late can't replace a newer total.
+     */
+    suspend fun writeWaterTotal(
+        context: Context,
+        dateKey: String,
+        totalMl: Int,
+        version: Long = System.currentTimeMillis(),
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val client = clientOrNull(context) ?: error("Health Connect is not available")
+                val granted = client.permissionController.getGrantedPermissions()
+                require(HealthPermission.getWritePermission(HydrationRecord::class) in granted) {
+                    "Health Connect hydration write permission not granted"
+                }
+                val clientId = "ironpulse_water_$dateKey"
+                if (totalMl <= 0) {
+                    client.deleteRecords(HydrationRecord::class, emptyList(), listOf(clientId))
+                    return@runCatching
+                }
+                val zone = ZoneId.systemDefault()
+                val day = LocalDate.parse(dateKey)
+                val start = day.atStartOfDay(zone).toInstant()
+                val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant().minusSeconds(1)
+                val end = minOf(dayEnd, maxOf(Instant.now(), start.plusSeconds(60)))
+                client.insertRecords(
+                    listOf(
+                        HydrationRecord(
+                            startTime = start,
+                            startZoneOffset = zone.rules.getOffset(start),
+                            endTime = end,
+                            endZoneOffset = zone.rules.getOffset(end),
+                            volume = Volume.milliliters(totalMl.toDouble()),
+                            metadata = Metadata.manualEntry(clientId, version),
+                        ),
+                    ),
+                )
+            }
+        }
+
+    /** Records IronPulse wrote itself must never be imported back as someone else's meal. */
+    fun isOwnRecord(originPackage: String, ownPackage: String): Boolean =
+        originPackage.equals(ownPackage, ignoreCase = true)
+
     const val NUTRITION_WINDOW_DAYS = 7
 
     /** The days (YYYY-MM-DD) a nutrition sync covers, newest first. */
@@ -348,7 +495,8 @@ object HealthConnectSyncManager {
                 pageToken = response.pageToken
             } while (!pageToken.isNullOrBlank() && records.size < 10_000)
 
-            records.mapNotNull { rec ->
+            val ownPackage = context.packageName
+            records.filterNot { isOwnRecord(it.metadata.dataOrigin.packageName, ownPackage) }.mapNotNull { rec ->
                 val localDate = rec.startTime.atZone(rec.startZoneOffset ?: zone.rules.getOffset(rec.startTime)).toLocalDate()
                 toLogEntry(
                     HcMeal(

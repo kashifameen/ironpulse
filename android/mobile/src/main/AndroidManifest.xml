@@ -27,6 +27,9 @@
     <!-- Write finished lifting sessions so MyFitnessPal credits exercise calories -->
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
+    <!-- Optional: mirror food and water logged in IronPulse so Google Health and other apps see it -->
+    <uses-permission android:name="android.permission.health.WRITE_NUTRITION" />
+    <uses-permission android:name="android.permission.health.WRITE_HYDRATION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -147,6 +150,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_macros_workout_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickLogWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_log_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_log_info" />
         </receiver>
 
         <receiver

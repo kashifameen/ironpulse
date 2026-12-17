@@ -119,16 +119,17 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (routine editor, weekly review, protein check, training/rest-day targets)" \
+            --title "IronPulse $TAG (log food in IronPulse: servings, favourites, recipes, quick-log widget)" \
             --notes "## What's New in $TAG
-          - **Edit your routines**: change sets, reps, rest and notes for any exercise, reorder exercises, and rename a day or move it to another weekday (Plan, then Edit). A plan you've edited asks before anything replaces it.
-          - **This Week card**: workouts vs plan, PRs, average calories and protein, weight trend, your best-improving lift, and one suggested next step. Also sent as a notification on Sunday evenings.
-          - **Hard sets per muscle**: see how many working sets each muscle got in the last 7 days against a 10-20 set guide; Plan flags muscles that are falling short.
-          - **Evening protein check**: a notification at your chosen time if you're short on protein, using your MyFitnessPal food.
-          - **Post-workout fuel**: the workout summary tells you how much protein to aim for next, with a shortcut to MyFitnessPal.
-          - **Training & rest day targets** (optional): more carbs on training days, fewer on rest days, same weekly total.
-          - **Adaptive calories that stay adaptive**: applying the adaptive target now keeps following your weight trend.
-          - **Past days on Meals**: step back through earlier days, plus a last-7-days summary.
-          - **Smoother app**: saving no longer blocks the screen.
-          - **Labs**: extras that aren't food or training (in-app food search while MyFitnessPal is your source, Clean Cooking, Fitbit MCP) are hidden; turn them back on in Settings, Coaching, Labs.
+          - **Log food in IronPulse**: food logging no longer depends on MyFitnessPal. If nothing ever arrived from MyFitnessPal, IronPulse switches to its own logger for you (change it back in Settings, Health Connect).
+          - **Faster, better search**: suggestions as you type, every serving size for a food (1 slice, 1 cup, 100 g) with a quantity stepper, and quicker results.
+          - **Edit what you logged**: tap any food to change the amount, move it to another meal, or delete it.
+          - **Log to any day**: step back to an earlier day on Meals and add food or water there.
+          - **Favourites**: star a food and it stays one tap away on Meals and in Search.
+          - **Recipes**: build a recipe from ingredients, set how many portions it makes, and log portions.
+          - **Quick-log widget**: a home-screen widget with your favourites and usual meals; one tap logs it, with Undo.
+          - **Describe or photograph a meal**: type what you ate or take a photo and IronPulse fills in the foods. This appears only if the FatSecret plan on your server includes it.
+          - **Send food to Google Health** (optional): Settings, Health Connect, Send food and water to Health Connect.
+          - **Health Connect fix**: if the permission screen doesn't appear, Settings now has an Open Health Connect permissions button.
+          - **Smaller things**: My Usuals asks which meal, copy one meal from the day before, fibre target follows your calories, saturated fat and sodium are kept.
           - **Update**: open IronPulse and tap **Update Available** (or **Menu → Check for Updates**) to install in place."

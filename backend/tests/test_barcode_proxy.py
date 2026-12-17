@@ -116,7 +116,11 @@ def test_fatsecret_status_unconfigured_vs_configured(monkeypatch):
     assert body_conf["connected"] is True
     assert body_conf["barcode_scope"] is True
     assert body_conf["granted_scope"] == "premier barcode localization"
-    assert len(calls) == 1
+    # One call for the main token, plus one probe each for the "nlp" and "image-recognition" add-on scopes
+    assert len(calls) == 3
+    # ...all of which are cached, so asking again costs nothing
+    assert client.get("/api/v1/nutrition/fatsecret/status").json()["connected"] is True
+    assert len(calls) == 3
 
 
 # ==================== 2. TOKEN CACHE ISOLATION ====================
@@ -176,7 +180,11 @@ def test_oauth_scope_fallback_succeeds_on_secondary_scope(monkeypatch):
     assert data["connected"] is True
     assert data["granted_scope"] == "barcode"
     assert data["barcode_scope"] is True
-    assert attempted_scopes == ["premier barcode localization", "premier barcode", "barcode"]
+    # Main token falls back down the list; the two add-on scopes are then probed once each
+    assert attempted_scopes[:3] == ["premier barcode localization", "premier barcode", "barcode"]
+    assert sorted(attempted_scopes[3:]) == ["image-recognition", "nlp"]
+    assert data["nlp_scope"] is False
+    assert data["image_scope"] is False
 
 
 # ==================== 4. UPSTREAM RESILIENCE (NO HTTP 500s) ====================

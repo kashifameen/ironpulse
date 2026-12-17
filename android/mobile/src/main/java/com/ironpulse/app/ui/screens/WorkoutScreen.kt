@@ -119,7 +119,7 @@ private sealed class WorkoutInspectMode {
 }
 
 @Composable
-fun WorkoutScreen(vm: IronPulseViewModel) {
+fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
     val context = LocalContext.current
     val workout by vm.workout.collectAsState()
     val settings by vm.settings.collectAsState()
@@ -164,11 +164,18 @@ fun WorkoutScreen(vm: IronPulseViewModel) {
             weightUnit = settings.weightUnit,
             fuelHint = fuelHint,
             onOpenFood = {
-                if (settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL) {
+                if (settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL && settings.healthConnectEnabled) {
                     com.ironpulse.app.ui.openMyFitnessPal(context)
+                } else {
+                    onLogFood()
                 }
             },
-            showOpenFood = settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL,
+            showOpenFood = true,
+            openFoodLabel = if (settings.foodSource == com.ironpulse.shared.FoodSource.MYFITNESSPAL && settings.healthConnectEnabled) {
+                "Log it in MyFitnessPal"
+            } else {
+                "Log it now"
+            },
             onShare = {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -1430,6 +1437,7 @@ private fun WorkoutSummaryDialog(
     fuelHint: String? = null,
     onOpenFood: () -> Unit = {},
     showOpenFood: Boolean = false,
+    openFoodLabel: String = "Log it now",
     onShare: () -> Unit,
     onSaveAsRoutine: () -> Unit,
     onDismiss: () -> Unit,
@@ -1471,7 +1479,7 @@ private fun WorkoutSummaryDialog(
                         Text(fuelHint, color = TextPrimary, fontSize = 12.sp, lineHeight = 16.sp)
                         if (showOpenFood) {
                             TextButton(onClick = onOpenFood, contentPadding = PaddingValues(0.dp)) {
-                                Text("Log it in MyFitnessPal", color = EmeraldPr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(openFoodLabel, color = EmeraldPr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
