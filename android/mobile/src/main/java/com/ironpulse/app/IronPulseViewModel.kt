@@ -34,9 +34,11 @@ import com.ironpulse.app.data.RecoveryState
 import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.data.StoreChange
 import com.ironpulse.app.data.StoreSyncBus
+import com.ironpulse.app.data.WatchWorkoutStarter
 import com.ironpulse.app.data.StreakStats
 import com.ironpulse.app.data.StrengthLevelStatus
 import com.ironpulse.app.data.WearSyncBridge
+import com.ironpulse.app.data.WorkoutFactory
 import com.ironpulse.app.data.WeightTrendPoint
 import com.ironpulse.app.service.BiometricsSyncScheduler
 import com.ironpulse.app.service.CustomReminderScheduler
@@ -64,7 +66,7 @@ import com.ironpulse.shared.ScannedFoodProduct
 import com.ironpulse.shared.SetType
 import com.ironpulse.shared.UserRecipe
 import com.ironpulse.shared.WatchBiometricsSnapshot
-import com.ironpulse.shared.WearWorkoutSnapshot
+import com.ironpulse.shared.WearRoutines
 import com.ironpulse.shared.WorkoutPlan
 import com.ironpulse.shared.WorkoutRoutine
 import kotlinx.coroutines.CancellationException
@@ -305,12 +307,22 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             }
         },
         onWatchTelemetry = { watch -> handleWatchTelemetry(watch) },
+        onStartRoutineFromWatch = { routineId -> startRoutineFromWatch(routineId) },
     )
 
+    /** While this ViewModel is alive, watch "start routine" commands that reach the background service come here. */
+    private val watchStartHost = object : WatchWorkoutStarter.Host {
+        override fun startRoutineFromWatch(routineId: String) = this@IronPulseViewModel.startRoutineFromWatch(routineId)
+    }
+
     init {
+        // Before the restore below: a start the background service is writing right now is then
+        // either finished (and restored here) or routed to this ViewModel, never lost between the two.
+        WatchWorkoutStarter.attachHost(watchStartHost)
         restoreActiveWorkout()
         persistActiveWorkoutOnChange()
         wearBridge.startListening()
+        publishRoutinesToWatchOnChange()
         refreshConnectedWatch()
         migrateFoodSourceOnce()
         val s = _settings.value
@@ -1264,30 +1276,14 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         return custom
     }
 
-    fun recommendationFor(exerciseId: String, targetReps: String = "8-12"): OverloadRecommendation {
-        val ex = exerciseByIdMap()[exerciseId]
-        val base = ProgressiveOverloadEngine.recommend(
+    fun recommendationFor(exerciseId: String, targetReps: String = "8-12"): OverloadRecommendation =
+        WorkoutFactory.recommendationFor(
             exerciseId = exerciseId,
-            exercise = ex,
-            targetRepRange = targetReps,
+            targetReps = targetReps,
+            exercise = exerciseByIdMap()[exerciseId],
             history = _history.value,
-            weightUnit = _settings.value.weightUnit,
+            settings = _settings.value,
         )
-        if (!_settings.value.deloadModeEnabled) return base
-        // Nothing to take off bodyweight work, a first session with no load yet, or a session the
-        // engine already deloads (stacking would give 0.9 × 0.8 = 72%).
-        if (base.recommendedWeight <= 0.0 || base.isDeload) return base
-        val step = ProgressiveOverloadEngine.loadIncrement(ex, _settings.value.weightUnit)
-        val deloadWeight = ProgressiveOverloadEngine.roundToIncrement(base.recommendedWeight * 0.8, step)
-            .coerceAtLeast(step)
-            .coerceAtMost(base.recommendedWeight)
-        return base.copy(
-            recommendedWeight = deloadWeight,
-            badge = "Deload Week (-20%)",
-            reason = "Deload Mode active: focus on crisp technique & recovery at 80% load.",
-            isDeload = true,
-        )
-    }
 
     fun exerciseHistoryPoints(exerciseId: String): List<ExerciseSessionPoint> =
         ProgressiveOverloadEngine.exerciseHistoryPoints(exerciseId, _history.value)
@@ -1503,38 +1499,30 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Starts a routine and auto-populates EVERY set with previous history + smart progressive overload targets! */
     fun startWorkoutFromRoutine(routine: WorkoutRoutine) {
-        val exMap = exerciseByIdMap()
-        val notesMap = _settings.value.exerciseNotes
-        val logs = routine.exercises.map { item ->
-            val ex = exMap[item.exerciseId]
-            val rec = recommendationFor(item.exerciseId, item.targetReps)
-            val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(item.exerciseId, _history.value)
-            val sets = (1..item.targetSets).map { idx ->
-                val prev = prevSets.getOrNull(idx - 1) ?: prevSets.lastOrNull()
-                LoggedSet(
-                    id = UUID.randomUUID().toString(),
-                    setNumber = idx,
-                    weight = rec.recommendedWeight,
-                    reps = rec.recommendedReps,
-                    restSeconds = item.restSeconds,
-                    previousWeight = prev?.weight,
-                    previousReps = prev?.reps,
-                )
-            }
-            val savedNote = notesMap[item.exerciseId].orEmpty()
-            ActiveExerciseLog(
-                exerciseId = item.exerciseId,
-                exerciseName = item.exerciseName,
-                primaryMuscles = ex?.primaryMuscles.orEmpty(),
-                equipment = ex?.equipment,
-                targetReps = item.targetReps,
-                restSeconds = item.restSeconds,
-                notes = savedNote.ifBlank { item.notes },
-                supersetGroup = item.supersetGroup,
-                sets = sets,
+        startWorkoutSession(
+            WorkoutFactory.buildFromRoutine(
+                routine = routine,
+                exercisesById = exerciseByIdMap(),
+                history = _history.value,
+                settings = _settings.value,
             )
+        )
+    }
+
+    /**
+     * The watch asked to start a routine. A workout that is already running is never replaced:
+     * the watch just gets the current state again. Safe to call from any thread, and twice for
+     * one tap (the in-app listener and the background service can both deliver the message).
+     */
+    internal fun startRoutineFromWatch(routineId: String) {
+        viewModelScope.launch {
+            if (_workout.value.isActive) {
+                pushWearSnapshot()
+                return@launch
+            }
+            val routine = _activePlan.value?.routines?.firstOrNull { it.id == routineId } ?: return@launch
+            startWorkoutFromRoutine(routine)
         }
-        startWorkoutSession(routine.id, routine.name, logs)
     }
 
     fun repeatCompletedWorkout(completed: CompletedWorkout) {
@@ -1558,22 +1546,20 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startEmptyWorkout(name: String = "Quick Workout") {
-        startWorkoutSession(null, name, emptyList())
+        startWorkoutSession(
+            ActiveWorkoutState(
+                isActive = true,
+                routineId = null,
+                workoutName = name,
+                startedAtEpochMs = System.currentTimeMillis(),
+                exercises = emptyList(),
+                focusedExerciseIndex = 0,
+            )
+        )
     }
 
-    private fun startWorkoutSession(
-        routineId: String?,
-        name: String,
-        exercises: List<ActiveExerciseLog>,
-    ) {
-        _workout.value = ActiveWorkoutState(
-            isActive = true,
-            routineId = routineId,
-            workoutName = name,
-            startedAtEpochMs = System.currentTimeMillis(),
-            exercises = exercises,
-            focusedExerciseIndex = 0,
-        )
+    private fun startWorkoutSession(state: ActiveWorkoutState) {
+        _workout.value = state
         startElapsedClock()
         pushWearSnapshot()
         syncActiveWorkoutWidgetCache()
@@ -2597,48 +2583,25 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun pushWearSnapshot() {
-        val cur = _workout.value
-        val focused = cur.exercises.getOrNull(cur.focusedExerciseIndex)
-            ?.takeIf { ex -> ex.sets.any { !it.completed } }
-        val activeEx = focused
-            ?: cur.exercises.firstOrNull { ex -> ex.sets.any { !it.completed } }
-            ?: cur.exercises.lastOrNull()
-        val activeIdx = if (activeEx != null) cur.exercises.indexOf(activeEx) else -1
-        val nextEx = cur.exercises.getOrNull(activeIdx + 1)
-        val activeSet = activeEx?.sets?.firstOrNull { !it.completed } ?: activeEx?.sets?.lastOrNull()
-
-        val pw = activeSet?.previousWeight
-        val pr = activeSet?.previousReps
-        val prevHint = if (pw != null && pr != null) {
-            "Prev: ${ProgressiveOverloadEngine.formatWeight(pw)}×$pr"
-        } else ""
-        val recBadge = activeEx?.let { cachedRecommendationBadge(it.exerciseId, it.targetReps) }.orEmpty()
-        val fb = _fitbitSnapshot.value
-
         wearBridge.pushSnapshot(
-            WearWorkoutSnapshot(
-                isActive = cur.isActive,
-                workoutName = cur.workoutName,
-                elapsedSeconds = cur.elapsedSeconds,
-                currentExerciseName = activeEx?.exerciseName ?: "Add an exercise",
-                nextExerciseName = nextEx?.exerciseName ?: "",
-                currentSetNumber = activeSet?.setNumber ?: 1,
-                totalSetsForExercise = activeEx?.sets?.size ?: 0,
-                targetWeight = activeSet?.weight ?: 0.0,
-                targetReps = activeSet?.reps ?: 10,
-                prevHint = prevHint,
-                overloadBadge = recBadge,
+            WorkoutFactory.wearSnapshot(
+                state = _workout.value,
                 weightUnit = _settings.value.weightUnit,
-                restRemainingSeconds = cur.restRemainingSeconds,
-                restTotalSeconds = cur.restTotalSeconds,
-                restFinishedTrigger = cur.restFinishedTrigger,
-                completedSetsCount = cur.completedSetsCount,
-                currentSetId = activeSet?.takeIf { !it.completed }?.id.orEmpty(),
-                totalVolume = cur.totalVolume,
-                fitbitReadinessScore = fb?.readinessScore,
-                fitbitRestingHr = fb?.restingHeartRate,
+                fitbit = _fitbitSnapshot.value,
+                badgeFor = ::cachedRecommendationBadge,
             )
         )
+    }
+
+    /** Keeps the watch's routine list in step with the active plan (also sends it once on app start). */
+    private fun publishRoutinesToWatchOnChange() {
+        viewModelScope.launch {
+            _activePlan.collect { plan ->
+                wearBridge.publishRoutines(
+                    WearRoutines.build(plan?.routines.orEmpty(), ProgressiveOverloadEngine.dayKeyOf())
+                )
+            }
+        }
     }
 
     private fun sendRestServiceAction(action: String, remaining: Int, exerciseName: String) {
@@ -2661,6 +2624,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        WatchWorkoutStarter.detachHost(watchStartHost)
         wearBridge.stopListening()
     }
 

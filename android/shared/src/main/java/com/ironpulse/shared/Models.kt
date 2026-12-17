@@ -2,6 +2,8 @@ package com.ironpulse.shared
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
 
 object WearProtocol {
     const val PATH_WORKOUT_SNAPSHOT = "/ironpulse/workout_snapshot"
@@ -18,6 +20,82 @@ object WearProtocol {
     const val PATH_WATCH_TELEMETRY = "/ironpulse/watch_telemetry"
     const val MSG_WATCH_TELEMETRY = "/ironpulse/telemetry/biometrics"
     const val MSG_REQUEST_TELEMETRY = "/ironpulse/cmd/request_telemetry"
+
+    /** DataItem the phone keeps up to date with the active plan's routines ([WearRoutinesPayload]). */
+    const val PATH_ROUTINES = "/ironpulse/routines"
+    /** Watch -> phone: start the routine whose id is the message body. */
+    const val MSG_START_ROUTINE = "/ironpulse/cmd/start_routine"
+}
+
+/** One routine of the active plan, as listed on the watch's idle screen. */
+@Serializable
+data class WearRoutineSummary(
+    val routineId: String,
+    val name: String,
+    val dayOfWeek: String = "",
+    val exerciseCount: Int = 0,
+)
+
+/** Routines the watch can start: today's first, then the days that follow. Names only, so the DataItem stays small. */
+@Serializable
+data class WearRoutinesPayload(
+    val routines: List<WearRoutineSummary> = emptyList(),
+    /** Id of the routine scheduled for [dayKey]; blank on a rest day. */
+    val todayRoutineId: String = "",
+    /** Weekday (MON..SUN) the phone computed [todayRoutineId] for. */
+    val dayKey: String = "",
+)
+
+object WearRoutines {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
+
+    fun dayKeyOf(date: LocalDate = LocalDate.now()): String = when (date.dayOfWeek.value) {
+        1 -> "MON"
+        2 -> "TUE"
+        3 -> "WED"
+        4 -> "THU"
+        5 -> "FRI"
+        6 -> "SAT"
+        else -> "SUN"
+    }
+
+    /** Builds the payload for a plan's [routines]: the one scheduled for [dayKey] first, then the next days in order. */
+    fun build(routines: List<WorkoutRoutine>, dayKey: String = dayKeyOf()): WearRoutinesPayload {
+        val summaries = routines.distinctBy { it.id }.map {
+            WearRoutineSummary(
+                routineId = it.id,
+                name = it.name.take(MAX_NAME_LENGTH),
+                dayOfWeek = it.dayOfWeek,
+                exerciseCount = it.exercises.size,
+            )
+        }
+        return forDay(WearRoutinesPayload(routines = summaries), dayKey)
+    }
+
+    fun encode(payload: WearRoutinesPayload): String = json.encodeToString(WearRoutinesPayload.serializer(), payload)
+
+    /** Returns null for a malformed payload. */
+    fun decode(text: String): WearRoutinesPayload? =
+        runCatching { json.decodeFromString(WearRoutinesPayload.serializer(), text) }.getOrNull()
+
+    /**
+     * The payload as it should be shown on [dayKey]. The phone only republishes when the plan
+     * changes or the app starts, so a list published yesterday is re-sorted for today here.
+     */
+    fun forDay(payload: WearRoutinesPayload, dayKey: String = dayKeyOf()): WearRoutinesPayload {
+        if (payload.dayKey == dayKey) return payload
+        val today = WEEK.indexOf(dayKey.uppercase())
+        // Stable sort by "days from today"; routines without a weekday keep their place at the end.
+        val ordered = if (today < 0) payload.routines else payload.routines.sortedBy { routine ->
+            val day = WEEK.indexOf(routine.dayOfWeek.uppercase())
+            if (day < 0) WEEK.size else (day - today + WEEK.size) % WEEK.size
+        }
+        val todayId = ordered.firstOrNull()?.takeIf { it.dayOfWeek.equals(dayKey, ignoreCase = true) }?.routineId.orEmpty()
+        return payload.copy(routines = ordered, todayRoutineId = todayId, dayKey = dayKey)
+    }
+
+    private val WEEK = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    private const val MAX_NAME_LENGTH = 60
 }
 
 @Serializable

@@ -7,6 +7,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -50,12 +51,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
@@ -63,10 +68,14 @@ import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearCompleteSetCommand
 import com.ironpulse.shared.WearProtocol
+import com.ironpulse.shared.WearRoutineSummary
+import com.ironpulse.shared.WearRoutines
+import com.ironpulse.shared.WearRoutinesPayload
 import com.ironpulse.shared.WearWorkoutSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -74,14 +83,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
+
+/** Progress of a "start this routine on the phone" tap. */
+internal sealed interface RoutineStartState {
+    data object Idle : RoutineStartState
+    data class Starting(val routineId: String, val name: String) : RoutineStartState
+    data class Failed(val message: String) : RoutineStartState
+}
 
 class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, SensorEventListener {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val snapshotFlow = MutableStateFlow(WearWorkoutSnapshot())
+    private val routinesFlow = MutableStateFlow(WearRoutinesPayload())
+    private val routineStartFlow = MutableStateFlow<RoutineStartState>(RoutineStartState.Idle)
+
+    @Volatile
+    private var inFront = false
     private val heartRateFlow = MutableStateFlow<Int?>(null)
     private val stepsTodayFlow = MutableStateFlow<Int?>(null)
     val liveHrFlow: StateFlow<Int?> get() = heartRateFlow
@@ -114,6 +136,7 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
         stepDetectorSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
         stepsTodayFlow.value = stepTracker.lastStepsToday
         heartRateFlow.value = stepTracker.lastHeartRateBpm
+        WatchRoutineCache.load(this)?.let { routinesFlow.value = it }
         runCatching {
             sensorPermissions.launch(
                 arrayOf(
@@ -127,6 +150,8 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
             val snap by snapshotFlow.collectAsState()
             val hr by liveHrFlow.collectAsState()
             val steps by stepsTodayFlow.collectAsState()
+            val routines by routinesFlow.collectAsState()
+            val routineStart by routineStartFlow.collectAsState()
 
             DisposableEffect(snap.isActive) {
                 if (snap.isActive) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -139,6 +164,14 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
                     snapshot = snap,
                     heartRate = hr,
                     stepsToday = steps,
+                    routines = routines,
+                    routineStart = routineStart,
+                    onStartRoutine = { routine -> startRoutineOnPhone(routine) },
+                    onDismissStartError = {
+                        if (routineStartFlow.value is RoutineStartState.Failed) {
+                            routineStartFlow.value = RoutineStartState.Idle
+                        }
+                    },
                     onSyncMetrics = {
                         pushTelemetry(force = true)
                         vibrateShort()
@@ -172,12 +205,15 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         runCatching { Wearable.getDataClient(this).addListener(this) }
+        loadRoutines()
         registerSensors()
     }
 
     override fun onPause() {
         super.onPause()
+        inFront = false
         runCatching { Wearable.getDataClient(this).removeListener(this) }
         sensorManager?.unregisterListener(this)
     }
@@ -270,6 +306,16 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         for (event in dataEvents) {
             if (event.type == DataEvent.TYPE_CHANGED &&
+                event.dataItem.uri.path == WearProtocol.PATH_ROUTINES
+            ) {
+                runCatching {
+                    DataMapItem.fromDataItem(event.dataItem).dataMap.getString(WearProtocol.KEY_PAYLOAD)
+                        ?.let { WearRoutines.decode(it) }
+                        ?.let { showRoutines(it) }
+                }
+                continue
+            }
+            if (event.type == DataEvent.TYPE_CHANGED &&
                 event.dataItem.uri.path == WearProtocol.PATH_WORKOUT_SNAPSHOT
             ) {
                 val payload = DataMapItem.fromDataItem(event.dataItem)
@@ -277,12 +323,80 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
                 runCatching {
                     val snap = json.decodeFromString<WearWorkoutSnapshot>(payload)
                     snapshotFlow.value = snap
+                    if (snap.isActive) routineStartFlow.value = RoutineStartState.Idle
                     if (snap.restFinishedTrigger > lastRestAlertTrigger && snap.restFinishedTrigger > 0L) {
                         lastRestAlertTrigger = snap.restFinishedTrigger
                         vibrateRestDone()
                     }
                 }
             }
+        }
+    }
+
+    private fun showRoutines(payload: WearRoutinesPayload) {
+        if (payload == routinesFlow.value) return
+        routinesFlow.value = payload
+        WatchRoutineCache.save(applicationContext, payload)
+    }
+
+    /**
+     * The routine list is a DataItem the phone wrote earlier; change events only fire while this
+     * screen is open, so the stored copy is read every time the app comes to the front.
+     */
+    private fun loadRoutines() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.Builder()
+                    .scheme(PutDataRequest.WEAR_URI_SCHEME)
+                    .path(WearProtocol.PATH_ROUTINES)
+                    .build()
+                val buffer = Wearable.getDataClient(this@MainActivity).getDataItems(uri).await()
+                try {
+                    buffer.firstNotNullOfOrNull { item ->
+                        DataMapItem.fromDataItem(item).dataMap.getString(WearProtocol.KEY_PAYLOAD)
+                            ?.let { WearRoutines.decode(it) }
+                    }?.let { showRoutines(it) }
+                } finally {
+                    buffer.release()
+                }
+            }
+        }
+    }
+
+    /**
+     * Asks the phone to start [routine]. The phone answers by publishing the live workout, which
+     * switches this screen over; no reachable phone or no answer ends in a short error instead.
+     */
+    private fun startRoutineOnPhone(routine: WearRoutineSummary) {
+        if (routineStartFlow.value is RoutineStartState.Starting) return
+        val attempt = RoutineStartState.Starting(routine.routineId, routine.name)
+        routineStartFlow.value = attempt
+        vibrateShort()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val delivered = withTimeoutOrNull(START_SEND_TIMEOUT_MS) {
+                runCatching {
+                    val nodes = Wearable.getNodeClient(this@MainActivity).connectedNodes.await()
+                    val bytes = routine.routineId.encodeToByteArray()
+                    nodes.count { node ->
+                        runCatching {
+                            Wearable.getMessageClient(this@MainActivity)
+                                .sendMessage(node.id, WearProtocol.MSG_START_ROUTINE, bytes).await()
+                        }.isSuccess
+                    } > 0
+                }.getOrDefault(false)
+            } ?: false
+            if (!delivered) {
+                routineStartFlow.compareAndSet(attempt, RoutineStartState.Failed("Phone not reachable"))
+                return@launch
+            }
+            delay(START_REPLY_TIMEOUT_MS)
+            // Replies are only seen while this screen is in front, so silence proves nothing otherwise.
+            val result = if (inFront && !snapshotFlow.value.isActive) {
+                RoutineStartState.Failed("No reply from phone")
+            } else {
+                RoutineStartState.Idle
+            }
+            routineStartFlow.compareAndSet(attempt, result)
         }
     }
 
@@ -313,6 +427,11 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener, Sens
             }
         }
     }
+
+    private companion object {
+        const val START_SEND_TIMEOUT_MS = 4_000L
+        const val START_REPLY_TIMEOUT_MS = 10_000L
+    }
 }
 
 @Composable
@@ -320,6 +439,10 @@ private fun WearWorkoutApp(
     snapshot: WearWorkoutSnapshot,
     heartRate: Int?,
     stepsToday: Int?,
+    routines: WearRoutinesPayload,
+    routineStart: RoutineStartState,
+    onStartRoutine: (WearRoutineSummary) -> Unit,
+    onDismissStartError: () -> Unit,
     onSyncMetrics: () -> Unit,
     onCompleteSet: (Double, Int, String) -> Unit,
     onAdjustRest: (Int) -> Unit,
@@ -349,8 +472,17 @@ private fun WearWorkoutApp(
         }
     }
 
+    val todayKey = WearRoutines.dayKeyOf()
+    val shownRoutines = remember(routines, todayKey) { WearRoutines.forDay(routines, todayKey) }
+    val routineListState = rememberScalingLazyListState()
+    val showRoutineList = !snapshot.isActive && soloRestRem == 0 &&
+        routineStart !is RoutineStartState.Starting && shownRoutines.routines.isNotEmpty()
+
     Scaffold(
         timeText = { TimeText() },
+        positionIndicator = {
+            if (showRoutineList) PositionIndicator(scalingLazyListState = routineListState)
+        },
         modifier = Modifier.fillMaxSize().background(bg),
     ) {
         // Standalone watch rest countdown
@@ -390,65 +522,106 @@ private fun WearWorkoutApp(
             return@Scaffold
         }
 
-        // Idle + Standalone Quick Rest Launcher
+        // Idle: routines to start on the phone (when a plan is synced) + Standalone Quick Rest Launcher
         if (!snapshot.isActive) {
+            if (routineStart is RoutineStartState.Starting) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        indicatorColor = blue,
+                        trackColor = Color(0xFF1E293B),
+                        strokeWidth = 3.dp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Starting on phone…", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        routineStart.name,
+                        color = cyan,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                return@Scaffold
+            }
+
+            val startError = (routineStart as? RoutineStartState.Failed)?.message
+            LaunchedEffect(startError) {
+                if (startError != null) {
+                    delay(5_000)
+                    onDismissStartError()
+                }
+            }
+
+            if (showRoutineList) {
+                ScalingLazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = routineListState,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item { IdleHeader(snapshot, heartRate, stepsToday) }
+                    item {
+                        Text(
+                            text = startError ?: "START ON PHONE",
+                            color = if (startError != null) coral else Color.LightGray,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    items(shownRoutines.routines) { routine ->
+                        val isToday = routine.routineId == shownRoutines.todayRoutineId
+                        Chip(
+                            onClick = { onStartRoutine(routine) },
+                            label = {
+                                Text(
+                                    routine.name,
+                                    color = if (isToday) Color.Black else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            secondaryLabel = {
+                                Text(
+                                    routineSubtitle(routine, isToday),
+                                    color = if (isToday) Color(0xFF0B0F17) else Color.LightGray,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            colors = if (isToday) {
+                                ChipDefaults.primaryChipColors(backgroundColor = green)
+                            } else {
+                                ChipDefaults.secondaryChipColors()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    item { SyncMetricsChip(onSyncMetrics) }
+                    item {
+                        QuickRestButtons { sec -> soloRestRem = sec; soloRestTotal = sec }
+                    }
+                }
+                return@Scaffold
+            }
+
             Column(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 22.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("IRONPULSE", color = blue, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MetricPill(
-                            text = "👟 " + (stepsToday?.toString() ?: "--"),
-                            color = green,
-                        )
-                        MetricPill(
-                            text = "♥ " + (heartRate?.let { "$it" } ?: "--"),
-                            color = coral,
-                        )
-                    }
-                    val fbReady = snapshot.fitbitReadinessScore
-                    val fbRhr = snapshot.fitbitRestingHr
-                    if (fbReady != null) {
-                        Text(
-                            text = "Fitbit Ready $fbReady/100" + (fbRhr?.let { " • RHR $it" } ?: ""),
-                            color = green,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-                Chip(
-                    onClick = onSyncMetrics,
-                    label = {
-                        Text(
-                            "Sync Metrics → Phone",
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
-                    colors = ChipDefaults.primaryChipColors(backgroundColor = cyan),
-                    modifier = Modifier.fillMaxWidth().height(32.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(60, 90, 120).forEach { sec ->
-                        Button(
-                            onClick = { soloRestRem = sec; soloRestTotal = sec },
-                            modifier = Modifier.size(42.dp),
-                            colors = ButtonDefaults.secondaryButtonColors(),
-                        ) { Text("${sec}s", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                    }
-                }
+                IdleHeader(snapshot, heartRate, stepsToday)
+                SyncMetricsChip(onSyncMetrics)
+                QuickRestButtons { sec -> soloRestRem = sec; soloRestTotal = sec }
             }
             return@Scaffold
         }
@@ -676,6 +849,70 @@ private fun WearWorkoutApp(
                 colors = ChipDefaults.primaryChipColors(backgroundColor = green),
                 modifier = Modifier.fillMaxWidth().height(36.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun IdleHeader(snapshot: WearWorkoutSnapshot, heartRate: Int?, stepsToday: Int?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("IRONPULSE", color = Color(0xFF3B82F6), fontSize = 14.sp, fontWeight = FontWeight.Black)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MetricPill(
+                text = "👟 " + (stepsToday?.toString() ?: "--"),
+                color = Color(0xFF10B981),
+            )
+            MetricPill(
+                text = "♥ " + (heartRate?.let { "$it" } ?: "--"),
+                color = Color(0xFFEF4444),
+            )
+        }
+        val fbReady = snapshot.fitbitReadinessScore
+        val fbRhr = snapshot.fitbitRestingHr
+        if (fbReady != null) {
+            Text(
+                text = "Fitbit Ready $fbReady/100" + (fbRhr?.let { " • RHR $it" } ?: ""),
+                color = Color(0xFF10B981),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncMetricsChip(onSyncMetrics: () -> Unit) {
+    Chip(
+        onClick = onSyncMetrics,
+        label = {
+            Text(
+                "Sync Metrics → Phone",
+                color = Color.Black,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFF06B6D4)),
+        modifier = Modifier.fillMaxWidth().height(32.dp),
+    )
+}
+
+@Composable
+private fun QuickRestButtons(onStartRest: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(60, 90, 120).forEach { sec ->
+            Button(
+                onClick = { onStartRest(sec) },
+                modifier = Modifier.size(42.dp),
+                colors = ButtonDefaults.secondaryButtonColors(),
+            ) { Text("${sec}s", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

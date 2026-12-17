@@ -15,6 +15,8 @@ import com.google.android.gms.wearable.Wearable
 import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearCompleteSetCommand
 import com.ironpulse.shared.WearProtocol
+import com.ironpulse.shared.WearRoutines
+import com.ironpulse.shared.WearRoutinesPayload
 import com.ironpulse.shared.WearWorkoutSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,37 @@ object WatchTelemetryCodec {
     }
 }
 
+/**
+ * Writes the phone -> watch DataItems. Shared by the in-app bridge and the background listener
+ * service so both publish the workout state in exactly the same shape. Never throws.
+ */
+object WearDataPublisher {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** Pushes the live-workout state the watch renders. True if the Data Layer accepted it. */
+    suspend fun putWorkoutSnapshot(context: Context, snapshot: WearWorkoutSnapshot): Boolean =
+        withTimeoutOrNull(3_000L) {
+            runCatching {
+                val req = PutDataMapRequest.create(WearProtocol.PATH_WORKOUT_SNAPSHOT).apply {
+                    dataMap.putString(WearProtocol.KEY_PAYLOAD, json.encodeToString(snapshot))
+                    dataMap.putLong("ts", System.currentTimeMillis())
+                }.asPutDataRequest().setUrgent()
+                Wearable.getDataClient(context).putDataItem(req).await()
+            }.isSuccess
+        } ?: false
+
+    /** Publishes the routines the watch can start. An unchanged list is a no-op for the Data Layer. */
+    suspend fun putRoutines(context: Context, payload: WearRoutinesPayload): Boolean =
+        withTimeoutOrNull(3_000L) {
+            runCatching {
+                val req = PutDataMapRequest.create(WearProtocol.PATH_ROUTINES).apply {
+                    dataMap.putString(WearProtocol.KEY_PAYLOAD, WearRoutines.encode(payload))
+                }.asPutDataRequest().setUrgent()
+                Wearable.getDataClient(context).putDataItem(req).await()
+            }.isSuccess
+        } ?: false
+}
+
 class WearSyncBridge(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -55,6 +88,7 @@ class WearSyncBridge(
     private val onFinishWorkoutFromWatch: () -> Unit,
     private val onHeartRateFromWatch: (Int) -> Unit,
     private val onWatchTelemetry: (WatchBiometricsSnapshot) -> Unit = {},
+    private val onStartRoutineFromWatch: (String) -> Unit = {},
 ) : MessageClient.OnMessageReceivedListener, DataClient.OnDataChangedListener {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -126,15 +160,14 @@ class WearSyncBridge(
 
     fun pushSnapshot(snapshot: WearWorkoutSnapshot) {
         scope.launch(Dispatchers.IO) {
-            withTimeoutOrNull(3_000L) {
-                runCatching {
-                    val req = PutDataMapRequest.create(WearProtocol.PATH_WORKOUT_SNAPSHOT).apply {
-                        dataMap.putString(WearProtocol.KEY_PAYLOAD, json.encodeToString(snapshot))
-                        dataMap.putLong("ts", System.currentTimeMillis())
-                    }.asPutDataRequest().setUrgent()
-                    Wearable.getDataClient(context).putDataItem(req).await()
-                }
-            }
+            WearDataPublisher.putWorkoutSnapshot(context, snapshot)
+        }
+    }
+
+    /** Publishes the routines the watch lists on its idle screen. */
+    fun publishRoutines(payload: WearRoutinesPayload) {
+        scope.launch(Dispatchers.IO) {
+            WearDataPublisher.putRoutines(context, payload)
         }
     }
 
@@ -160,6 +193,9 @@ class WearSyncBridge(
             WearProtocol.MSG_SKIP_REST -> onSkipRestFromWatch()
             WearProtocol.MSG_NEXT_EXERCISE -> onNextExerciseFromWatch()
             WearProtocol.MSG_FINISH_WORKOUT -> onFinishWorkoutFromWatch()
+            WearProtocol.MSG_START_ROUTINE -> {
+                text.trim().takeIf { it.isNotEmpty() }?.let { onStartRoutineFromWatch(it) }
+            }
             WearProtocol.MSG_HEART_RATE -> {
                 text.toIntOrNull()?.let { onHeartRateFromWatch(it) }
                 // Throttled so 1 Hz workout heart-rate pings don't hammer disk persistence.
