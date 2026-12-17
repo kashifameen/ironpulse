@@ -99,6 +99,7 @@ class FoodLoggerUpgradesTest {
         assertEquals(8.0, entry.sodiumMg, 0.001)
 
         assertTrue(vm.updateNutritionEntry(entry.id, amountFactor = 2.0, mealSlot = "Lunch"))
+        vm.flushWrites() // saves run on a background thread
         val edited = LocalStore(app).loadNutritionLogs().single()
         assertEquals(entry.id, edited.id)
         assertEquals(300, edited.calories)
@@ -120,6 +121,7 @@ class FoodLoggerUpgradesTest {
         LocalStore(app).saveNutritionLogs(listOf(imported))
         val vm = IronPulseViewModel(app)
         assertFalse(vm.updateNutritionEntry(imported.id, 2.0, "dinner"))
+        vm.flushWrites() // saves run on a background thread
         assertEquals(500, LocalStore(app).loadNutritionLogs().single().calories)
     }
 
