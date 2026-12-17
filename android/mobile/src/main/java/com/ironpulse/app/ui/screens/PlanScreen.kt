@@ -81,6 +81,7 @@ import com.ironpulse.app.ui.theme.QuotePurpleGradient
 import com.ironpulse.app.ui.theme.SunsetOrange
 import com.ironpulse.app.ui.theme.SurfaceDark
 import com.ironpulse.app.ui.theme.SurfaceElevated
+import androidx.compose.ui.platform.testTag
 import com.ironpulse.app.ui.theme.TextMuted
 import com.ironpulse.app.ui.theme.TextPrimary
 import com.ironpulse.app.ui.theme.goalAccentColor
@@ -384,7 +385,8 @@ fun PlanScreen(
                                                             Text("•", color = TextMuted, fontSize = 10.sp)
                                                         }
                                                         Text(
-                                                            text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s rest",
+                                                            text = "${item.targetSets}×${item.targetReps} • ${item.restSeconds}s rest" +
+                                                                (item.supersetGroup?.let { " • ⚡ superset $it" } ?: ""),
                                                             color = EmeraldPr,
                                                             fontSize = 11.sp,
                                                         )
@@ -963,8 +965,12 @@ fun PlanScreen(
         if (item == null) {
             editExercise = null
         } else {
+            val nextItem = activePlan?.routines?.firstOrNull { it.id == routineId }?.exercises?.getOrNull(idx + 1)
             RoutineExerciseEditDialog(
                 item = item,
+                nextExerciseName = nextItem?.exerciseName,
+                supersetWithNext = item.supersetGroup != null && item.supersetGroup == nextItem?.supersetGroup,
+                onToggleSuperset = { vm.toggleRoutineSupersetWithNext(routineId, idx) },
                 onDismiss = { editExercise = null },
                 onSave = { sets, reps, rest, notes ->
                     vm.updateRoutineExercise(routineId, idx, sets, reps, rest, notes)
@@ -1011,11 +1017,16 @@ private fun RoutineExerciseEditDialog(
     item: com.ironpulse.shared.RoutineExercise,
     onDismiss: () -> Unit,
     onSave: (sets: Int, reps: String, restSeconds: Int, notes: String) -> Unit,
+    nextExerciseName: String? = null,
+    supersetWithNext: Boolean = false,
+    onToggleSuperset: () -> Unit = {},
 ) {
-    var sets by remember(item) { mutableIntStateOf(item.targetSets.coerceIn(1, 10)) }
-    var reps by remember(item) { mutableStateOf(item.targetReps) }
-    var rest by remember(item) { mutableIntStateOf(item.restSeconds.coerceIn(15, 600)) }
-    var notes by remember(item) { mutableStateOf(item.notes) }
+    // Keyed to the exercise, not the whole item: linking a superset must not wipe what's being typed.
+    val editKey = item.exerciseId
+    var sets by remember(editKey) { mutableIntStateOf(item.targetSets.coerceIn(1, 10)) }
+    var reps by remember(editKey) { mutableStateOf(item.targetReps) }
+    var rest by remember(editKey) { mutableIntStateOf(item.restSeconds.coerceIn(15, 600)) }
+    var notes by remember(editKey) { mutableStateOf(item.notes) }
     val repsValid = Regex("""^\d{1,3}(\s*-\s*\d{1,3})?$""").matches(reps.trim())
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1037,6 +1048,23 @@ private fun RoutineExerciseEditDialog(
                     onPlus = { rest = (rest + 15).coerceAtMost(600) },
                 )
                 OutlinedTextField(value = notes, onValueChange = { notes = it.take(500) }, label = { Text("Notes") }, maxLines = 3)
+                if (nextExerciseName != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Superset with next", color = TextPrimary)
+                            Text(
+                                "Do it back-to-back with $nextExerciseName, then rest.",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = supersetWithNext,
+                            onCheckedChange = { onToggleSuperset() },
+                            modifier = Modifier.testTag("routine_superset_switch"),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

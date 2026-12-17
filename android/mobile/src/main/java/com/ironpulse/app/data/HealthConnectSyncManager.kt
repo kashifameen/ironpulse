@@ -271,6 +271,7 @@ object HealthConnectSyncManager {
         startEpochMs: Long,
         endEpochMs: Long,
         bodyWeightKg: Double,
+        exerciseType: Int = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val client = clientOrNull(context) ?: error("Health Connect is not available")
@@ -289,7 +290,7 @@ object HealthConnectSyncManager {
                         endTime = end,
                         endZoneOffset = offset,
                         metadata = Metadata.manualEntry("ironpulse_session_$workoutId", version),
-                        exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+                        exerciseType = exerciseType,
                         title = title.take(100),
                     ),
                     ActiveCaloriesBurnedRecord(
@@ -392,6 +393,27 @@ object HealthConnectSyncManager {
                 )
             }
         }
+
+    /**
+     * A session of lifting (or lifting plus some cardio) is strength training. A cardio-only
+     * session is filed under the activity its first exercise names, so other apps show it properly.
+     */
+    fun exerciseTypeFor(exerciseNames: List<String>, allCardio: Boolean): Int {
+        if (!allCardio) return ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
+        val name = exerciseNames.firstOrNull().orEmpty().lowercase()
+        return when {
+            "row" in name -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE
+            "treadmill" in name -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL
+            "run" in name || "jog" in name || "sprint" in name -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+            "stationary" in name || "recumbent" in name || "spin" in name -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY
+            "bik" in name || "cycl" in name -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
+            "elliptical" in name -> ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL
+            "stair" in name || "step mill" in name -> ExerciseSessionRecord.EXERCISE_TYPE_STAIR_CLIMBING
+            "walk" in name -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+            "swim" in name -> ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL
+            else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+        }
+    }
 
     /** Keeps a nutrient inside what Health Connect accepts; anything unusable counts as 0. */
     fun boundedAmount(value: Double, max: Double): Double =

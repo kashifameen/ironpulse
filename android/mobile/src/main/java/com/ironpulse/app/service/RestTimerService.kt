@@ -3,6 +3,7 @@ package com.ironpulse.app.service
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -51,6 +52,15 @@ class RestTimerService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
+            // Notification buttons: the countdown itself lives in the app, so hand the tap over.
+            ACTION_ADD_15 -> RestTimerBus.send(RestTimerCommand.ADD_15)
+            ACTION_SKIP -> {
+                if (!RestTimerBus.send(RestTimerCommand.SKIP)) {
+                    releaseCpu()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -88,8 +98,18 @@ class RestTimerService : Service() {
             .setContentText(if (exercise.isNotBlank()) "Next up: $exercise" else "Recover for your next set")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .addAction(0, "+15s", actionIntent(ACTION_ADD_15, RC_ADD_15))
+            .addAction(0, "Skip rest", actionIntent(ACTION_SKIP, RC_SKIP))
             .build()
     }
+
+    private fun actionIntent(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, RestTimerService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     private fun fireRestFinishedAlert(vibrate: Boolean, sound: Boolean) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -136,6 +156,10 @@ class RestTimerService : Service() {
         const val ACTION_UPDATE = "com.ironpulse.REST_UPDATE"
         const val ACTION_ALERT_DONE = "com.ironpulse.REST_DONE"
         const val ACTION_STOP = "com.ironpulse.REST_STOP"
+        const val ACTION_ADD_15 = "com.ironpulse.REST_ADD_15"
+        const val ACTION_SKIP = "com.ironpulse.REST_SKIP"
+        private const val RC_ADD_15 = 4111
+        private const val RC_SKIP = 4112
         const val EXTRA_REMAINING = "remaining"
         const val EXTRA_EXERCISE = "exercise"
         const val EXTRA_VIBRATE = "vibrate"

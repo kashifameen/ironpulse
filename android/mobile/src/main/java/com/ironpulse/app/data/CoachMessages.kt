@@ -49,6 +49,7 @@ object CoachMessages {
             parts += "weight trend $sign$d $weightUnit"
         }
         review.topLift?.let { parts += "best gain: ${it.exerciseName}" }
+        if (review.cardioMinutes > 0) parts += "${review.cardioMinutes} min cardio"
         val stats = if (parts.isEmpty()) "" else parts.joinToString(" • ") + ". "
         return stats + review.suggestion
     }

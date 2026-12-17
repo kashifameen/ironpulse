@@ -1159,6 +1159,16 @@ private fun WeeklyReviewCard(review: com.ironpulse.app.data.WeeklyReview, weight
                     fontSize = 12.sp,
                 )
             }
+            if (review.cardioMinutes > 0) {
+                Text("Cardio: ${review.cardioMinutes} min this week", color = TextMuted, fontSize = 12.sp)
+            }
+            if (review.stalledLifts.isNotEmpty()) {
+                Text(
+                    "Stalled: ${review.stalledLifts.take(3).joinToString(", ")}",
+                    color = AmberSecondary,
+                    fontSize = 12.sp,
+                )
+            }
             Text(review.suggestion, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
         }
     }

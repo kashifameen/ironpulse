@@ -31,6 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.ironpulse.app.data.TrainingInsights
+import com.ironpulse.shared.LoggedSet
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -138,6 +142,8 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
     var swapIndex by remember { mutableStateOf<Int?>(null) }
     var alsoUpdatePlanOnSwap by remember { mutableStateOf(false) }
     var inspectMode by remember { mutableStateOf<WorkoutInspectMode?>(null) }
+    var progressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val cardioIds by vm.cardioExerciseIds.collectAsState()
     var editNoteIndex by remember { mutableStateOf<Int?>(null) }
     var holdTimerExerciseName by remember { mutableStateOf<String?>(null) }
 
@@ -525,10 +531,26 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                         ) {
                             vm.recommendationFor(exLog.exerciseId, exLog.targetReps)
                         }
+                        val isCardio = exLog.exerciseId in cardioIds
+                        val stall = remember(exLog.exerciseId, exLog.targetReps, history, isCardio) {
+                            if (isCardio) null else vm.stallAdviceFor(exLog.exerciseId, exLog.exerciseName, exLog.targetReps)
+                        }
                         ExerciseLogCard(
                             exerciseLog = exLog,
                             recommendation = rec,
                             weightUnit = settings.weightUnit,
+                            isCardio = isCardio,
+                            stallAdvice = stall,
+                            onStallPick = { option ->
+                                when (option.fix) {
+                                    com.ironpulse.app.data.StallFix.ADD_SET -> vm.addSet(eIdx)
+                                    com.ironpulse.app.data.StallFix.SWAP -> swapIndex = eIdx
+                                    com.ironpulse.app.data.StallFix.REP_RANGE ->
+                                        option.newRepRange?.let { vm.applyRepRangeToExercise(eIdx, it) }
+                                }
+                            },
+                            onOpenProgress = { progressFor = exLog.exerciseId to exLog.exerciseName },
+                            onCardioUpdate = { sIdx, seconds, meters -> vm.updateCardioSet(eIdx, sIdx, seconds, meters) },
                             canSupersetWithNext = eIdx < workout.exercises.lastIndex,
                             onInspectExercise = {
                                 val resolved = vm.resolveExercise(exLog.exerciseId, exLog.exerciseName)
@@ -657,7 +679,13 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
             weightUnit = settings.weightUnit,
             defaultBarWeight = settings.barWeightKg,
             onDismiss = { plateCalcWeight = null },
+            platesOwned = settings.platesOwned,
+            onPlatesOwnedChange = { vm.setPlatesOwned(it) },
         )
+    }
+
+    progressFor?.let { (id, name) ->
+        ExerciseProgressDialog(vm = vm, exerciseId = id, exerciseName = name, onDismiss = { progressFor = null })
     }
 
     // Add Exercise Dialog
@@ -827,6 +855,11 @@ private fun ExerciseLogCard(
     recommendation: OverloadRecommendation,
     weightUnit: String,
     canSupersetWithNext: Boolean,
+    isCardio: Boolean = false,
+    stallAdvice: com.ironpulse.app.data.StallAdvice? = null,
+    onStallPick: (com.ironpulse.app.data.StallOption) -> Unit = {},
+    onOpenProgress: () -> Unit = {},
+    onCardioUpdate: (Int, Int?, Double?) -> Unit = { _, _, _ -> },
     onInspectExercise: () -> Unit,
     onApplyRecommendation: () -> Unit,
     onAddWarmups: () -> Unit,
@@ -975,7 +1008,14 @@ private fun ExerciseLogCard(
                     recommendation.hasHistory -> EmeraldPr
                     else -> CyanAccent
                 }
-                Row(
+                if (isCardio) {
+                    Text(
+                        "Cardio: log how long and how far, then tick it.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(vertical = 7.dp),
+                    )
+                } else Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 7.dp)
@@ -1008,6 +1048,10 @@ private fun ExerciseLogCard(
                     }
                 }
 
+                stallAdvice?.let { advice ->
+                    StallCard(advice, modifier = Modifier.padding(bottom = 8.dp), onPick = onStallPick)
+                }
+
                 // Colourful Quick Action Pills (including Reddit All-Stars: Per-Ex Rest, Isometric Hold, DB ×2)
                 Row(
                     modifier = Modifier
@@ -1017,10 +1061,11 @@ private fun ExerciseLogCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     SmallActionChip("How To", Icons.Default.Info, CyanAccent, onInspectExercise)
+                    SmallActionChip("Progress", Icons.Default.Timeline, ElectricBlue, onOpenProgress)
                     SmallActionChip("Swap", Icons.Default.SwapHoriz, SunsetOrange, onSwapExercise)
-                    SmallActionChip("⏱ ${exerciseLog.restSeconds}s", Icons.Default.Timer, EmeraldPr, onCycleRest)
-                    SmallActionChip("Hold", Icons.Default.HourglassTop, PurpleAccent, onOpenHoldTimer)
-                    if (showDumbbellToggle) {
+                    if (!isCardio) SmallActionChip("⏱ ${exerciseLog.restSeconds}s", Icons.Default.Timer, EmeraldPr, onCycleRest)
+                    if (!isCardio) SmallActionChip("Hold", Icons.Default.HourglassTop, PurpleAccent, onOpenHoldTimer)
+                    if (showDumbbellToggle && !isCardio) {
                         SmallActionChip(
                             label = if (exerciseLog.isDumbbellDoubled) "×2 DB ON" else "×2 DB",
                             icon = Icons.Default.FitnessCenter,
@@ -1028,8 +1073,8 @@ private fun ExerciseLogCard(
                             onClick = onToggleDumbbell,
                         )
                     }
-                    SmallActionChip("Warm-up", Icons.Default.LocalFireDepartment, AmberSecondary, onAddWarmups)
-                    SmallActionChip("Plates", Icons.Default.FitnessCenter, ElectricBlue) {
+                    if (!isCardio) SmallActionChip("Warm-up", Icons.Default.LocalFireDepartment, AmberSecondary, onAddWarmups)
+                    if (!isCardio) SmallActionChip("Plates", Icons.Default.FitnessCenter, ElectricBlue) {
                         val w = exerciseLog.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight
                             ?: recommendation.recommendedWeight
                         onOpenPlateCalc(w)
@@ -1046,7 +1091,20 @@ private fun ExerciseLogCard(
                 }
 
                 // Set Table Header
-                Row(
+                if (isCardio) Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("#", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(34.dp))
+                    Text("TIME (MIN)", color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        "DISTANCE (${TrainingInsights.distanceUnit(weightUnit).uppercase()})",
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("✓", color = TextMuted, fontSize = 10.sp, modifier = Modifier.width(42.dp), textAlign = TextAlign.Center)
+                } else Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1065,6 +1123,15 @@ private fun ExerciseLogCard(
                 Spacer(Modifier.height(4.dp))
 
                 exerciseLog.sets.forEachIndexed { sIdx, set ->
+                    if (isCardio) {
+                        CardioSetRow(
+                            set = set,
+                            weightUnit = weightUnit,
+                            onUpdate = { seconds, meters -> onCardioUpdate(sIdx, seconds, meters) },
+                            onToggleComplete = { onToggleComplete(sIdx) },
+                        )
+                        return@forEachIndexed
+                    }
                     // Text is keyed to the set only — keying it to the parsed value reset the field on
                     // every keystroke ("100+25" became "1025"). It re-syncs only when the value was
                     // changed from elsewhere (PREV tap, watch, overload fill).
@@ -1231,7 +1298,7 @@ private fun ExerciseLogCard(
                     TextButton(onClick = onAddSet) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyanAccent)
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Set", color = CyanAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (isCardio) "Add Interval" else "Add Set", color = CyanAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (exerciseLog.sets.size > 1) {
                         TextButton(onClick = { onRemoveSet(exerciseLog.sets.lastIndex) }) {
@@ -1240,6 +1307,107 @@ private fun ExerciseLogCard(
                     }
                 }
             }
+        }
+    }
+}
+
+/** "25" or "25.5" minutes, or "25:30". Null when it isn't a time. */
+internal fun parseCardioMinutes(text: String): Int? {
+    val t = text.trim()
+    if (t.isEmpty()) return 0
+    if (':' in t) {
+        val parts = t.split(':')
+        if (parts.size != 2) return null
+        val m = parts[0].toIntOrNull() ?: return null
+        val s = parts[1].toIntOrNull() ?: return null
+        if (m < 0 || s !in 0..59) return null
+        return m * 60 + s
+    }
+    val minutes = t.replace(',', '.').toDoubleOrNull() ?: return null
+    if (minutes < 0 || !minutes.isFinite()) return null
+    return (minutes * 60).toInt()
+}
+
+internal fun cardioMinutesText(seconds: Int): String = when {
+    seconds <= 0 -> ""
+    seconds % 60 == 0 -> "${seconds / 60}"
+    else -> "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@Composable
+private fun CardioSetRow(
+    set: LoggedSet,
+    weightUnit: String,
+    onUpdate: (Int?, Double?) -> Unit,
+    onToggleComplete: () -> Unit,
+) {
+    val perUnit = TrainingInsights.metersPerDistanceUnit(weightUnit)
+    var timeText by remember(set.id) { mutableStateOf(cardioMinutesText(set.durationSeconds)) }
+    var distanceText by remember(set.id) {
+        mutableStateOf(if (set.distanceMeters <= 0.0) "" else ProgressiveOverloadEngine.formatWeight(set.distanceMeters / perUnit))
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (set.completed) EmeraldPr.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(8.dp))
+                .padding(vertical = 3.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier.width(30.dp).height(34.dp).background(SurfaceElevated, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) { Text("${set.setNumber}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+
+            OutlinedTextField(
+                value = timeText,
+                onValueChange = { txt ->
+                    timeText = txt
+                    parseCardioMinutes(txt)?.let { onUpdate(it, null) }
+                },
+                modifier = Modifier.weight(1f).testTag("cardio_time"),
+                singleLine = true,
+                placeholder = { Text("25", color = TextMuted) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+            )
+            OutlinedTextField(
+                value = distanceText,
+                onValueChange = { txt ->
+                    distanceText = txt
+                    val v = if (txt.isBlank()) 0.0 else txt.trim().replace(',', '.').toDoubleOrNull()
+                    if (v != null && v >= 0.0 && v.isFinite()) onUpdate(null, v * perUnit)
+                },
+                modifier = Modifier.weight(1f).testTag("cardio_distance"),
+                singleLine = true,
+                placeholder = { Text("5", color = TextMuted) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(36.dp)
+                    .background(if (set.completed) EmeraldPr else SurfaceElevated, RoundedCornerShape(8.dp))
+                    // Nothing to record until a time or a distance has been entered.
+                    .clickable(enabled = set.completed || set.durationSeconds > 0 || set.distanceMeters > 0.0) { onToggleComplete() }
+                    .testTag("cardio_done"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Complete",
+                    tint = if (set.completed) Color.Black else TextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (set.durationSeconds > 0 && set.distanceMeters > 0.0) {
+            Text(
+                TrainingInsights.cardioLabel(set, weightUnit),
+                color = CyanAccent,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(start = 38.dp, bottom = 3.dp),
+            )
         }
     }
 }

@@ -152,6 +152,9 @@ data class LoggedSet(
     val completed: Boolean = false,
     val previousWeight: Double? = null,
     val previousReps: Int? = null,
+    /** Cardio: how long and how far. Both stay 0 for lifting sets. */
+    val durationSeconds: Int = 0,
+    val distanceMeters: Double = 0.0,
 )
 
 @Serializable
@@ -473,6 +476,8 @@ data class AppSettings(
     val foodSourceMigrated: Boolean = false,
     /** Mirror food and water logged in IronPulse to Health Connect (Google Health etc.). */
     val writeFoodToHealthConnect: Boolean = false,
+    /** Plate sizes the user's gym has, in their weight unit. Empty means every standard plate. */
+    val platesOwned: List<Double> = emptyList(),
     /** Write finished lifting sessions + calories burned to Health Connect so MyFitnessPal credits them. */
     val exportWorkoutsToHealthConnect: Boolean = true,
     /** More calories (as carbs) on training days, fewer on rest days; the weekly total is unchanged. */
