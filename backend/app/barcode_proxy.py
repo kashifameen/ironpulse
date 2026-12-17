@@ -5,8 +5,34 @@ import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 
-# In-memory OAuth2 token cache keyed by sha256(client_id, client_secret) -> (access_token, granted_scope, expires_at)
+# In-memory OAuth2 token cache -> (access_token, granted_scope, expires_at).
+# The main token is keyed by sha256(client_id, client_secret); add-on scope tokens ("nlp",
+# "image-recognition") are keyed by sha256(client_id, client_secret, scope) so each is cached on its
+# own. A refused add-on scope is remembered too (empty token, marker in the scope slot) so a plan
+# without that add-on does not hit FatSecret on every request.
 _TOKEN_CACHE: Dict[str, Tuple[str, str, float]] = {}
+
+ADDON_SCOPES = frozenset({"nlp", "image-recognition"})
+_SCOPE_DENIED = "!denied"
+_SCOPE_ERROR = "!error"
+_SCOPE_DENIED_TTL = 600.0  # the key's plan does not include the scope
+_SCOPE_ERROR_TTL = 60.0  # FatSecret unreachable / 5xx: retry soon
+
+# FatSecret's own limits (platform.fatsecret.com docs for NLP v1 and image-recognition v2).
+FATSECRET_NLP_MAX_CHARS = 1000
+FATSECRET_IMAGE_B64_MAX_CHARS = 999_982
+_FS_ERR_INVALID_TOKEN = 13
+_FS_ERR_MISSING_SCOPE = 14
+_FS_ERR_CHAR_LIMIT = 109
+_FS_ERR_NO_FOOD = 211
+
+
+class FatSecretUpstreamError(Exception):
+    """FatSecret failed after (or while) a token was being used; ``code`` is its error code when it sent one."""
+
+    def __init__(self, message: str, code: Optional[int] = None):
+        super().__init__(message)
+        self.code = code
 
 ALLOWED_REGIONS = frozenset({"GB", "US", "CA", "AU", "IE", "DE", "FR", "ES", "IT", "NL", "AE", "SA"})
 _TOKEN_STOPWORDS = frozenset({
@@ -17,6 +43,10 @@ _TOKEN_STOPWORDS = frozenset({
 
 def _token_cache_key(client_id: str, client_secret: str) -> str:
     return hashlib.sha256(f"{client_id}\x00{client_secret}".encode("utf-8")).hexdigest()
+
+
+def _scoped_token_cache_key(client_id: str, client_secret: str, scope: str) -> str:
+    return hashlib.sha256(f"{client_id}\x00{client_secret}\x00scope\x00{scope}".encode("utf-8")).hexdigest()
 
 
 def normalize_region(region: Optional[str]) -> str:
@@ -96,19 +126,88 @@ async def _get_fatsecret_token(client_id: str, client_secret: str) -> Optional[T
     return None
 
 
+async def _resolve_scoped_token(client_id: str, client_secret: str, scope: str) -> Tuple[Optional[str], bool]:
+    """Returns (token, denied). No token with denied=False means FatSecret could not be asked right now."""
+    if not client_id or not client_secret or scope not in ADDON_SCOPES:
+        return None, True
+    now = time.time()
+    cache_key = _scoped_token_cache_key(client_id, client_secret, scope)
+    cached = _TOKEN_CACHE.get(cache_key)
+    if cached:
+        token, marker, expires_at = cached
+        if token and now < expires_at - 60:
+            return token, False
+        if not token and now < expires_at:
+            return None, marker == _SCOPE_DENIED
+
+    def _remember_failure(denied: bool) -> Tuple[Optional[str], bool]:
+        marker, ttl = (_SCOPE_DENIED, _SCOPE_DENIED_TTL) if denied else (_SCOPE_ERROR, _SCOPE_ERROR_TTL)
+        _TOKEN_CACHE[cache_key] = ("", marker, now + ttl)
+        return None, denied
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                "https://oauth.fatsecret.com/connect/token",
+                auth=(client_id, client_secret),
+                data={"grant_type": "client_credentials", "scope": scope},
+            )
+        if 400 <= resp.status_code < 500 and resp.status_code != 429:
+            # invalid_scope / invalid_client: this key cannot have the add-on
+            return _remember_failure(True)
+        if resp.status_code != 200:
+            return _remember_failure(False)
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return _remember_failure(False)
+        token = str(payload.get("access_token") or "").strip()
+        if not token:
+            return _remember_failure(False)
+        granted = str(payload.get("scope") or scope)
+        if scope not in granted.lower().split():
+            # A token was issued, but not for the scope we asked for
+            return _remember_failure(True)
+        try:
+            expires_in = int(payload.get("expires_in", 3600))
+        except (ValueError, TypeError):
+            expires_in = 3600
+        expires_in = max(60, min(expires_in, 86400))
+        _TOKEN_CACHE[cache_key] = (token, granted, now + expires_in)
+        return token, False
+    except (httpx.HTTPError, ValueError, TypeError):
+        return _remember_failure(False)
+
+
+async def _get_fatsecret_scoped_token(client_id: str, client_secret: str, scope: str) -> Optional[str]:
+    """Token for exactly one add-on scope ("nlp" or "image-recognition"), or None when it cannot be had.
+
+    Cached per (key, scope); a refusal is cached for ~10 minutes.
+    """
+    token, _ = await _resolve_scoped_token(client_id, client_secret, scope)
+    return token
+
+
 async def get_fatsecret_status(client_id: str, client_secret: str) -> Dict[str, Any]:
+    no_addons = {"premier_scope": False, "nlp_scope": False, "image_scope": False}
     if not client_id or not client_secret:
-        return {"configured": False, "connected": False, "granted_scope": "", "barcode_scope": False}
+        return {"configured": False, "connected": False, "granted_scope": "", "barcode_scope": False, **no_addons}
     tok = await _get_fatsecret_token(client_id, client_secret)
     if not tok:
-        return {"configured": True, "connected": False, "granted_scope": "", "barcode_scope": False}
+        return {"configured": True, "connected": False, "granted_scope": "", "barcode_scope": False, **no_addons}
     _, granted = tok
+    nlp_token, image_token = await asyncio.gather(
+        _get_fatsecret_scoped_token(client_id, client_secret, "nlp"),
+        _get_fatsecret_scoped_token(client_id, client_secret, "image-recognition"),
+    )
     return {
         "configured": True,
         "connected": True,
         "granted_scope": granted,
         "barcode_scope": "barcode" in granted.lower(),
         "basic_search": True,
+        "premier_scope": "premier" in granted.lower(),
+        "nlp_scope": bool(nlp_token),
+        "image_scope": bool(image_token),
     }
 
 
@@ -308,11 +407,56 @@ async def lookup_fatsecret_barcode(
     return None
 
 
+def _as_list(obj: Any) -> List[Any]:
+    """FatSecret JSON collapses one-element arrays into the bare element."""
+    if isinstance(obj, list):
+        return obj
+    return [] if obj is None else [obj]
+
+
+async def _search_foods_v3(
+    client: httpx.AsyncClient,
+    token: str,
+    q: str,
+    max_results: int,
+    region: Optional[str],
+) -> Optional[List[Dict[str, Any]]]:
+    """Premier foods.search.v3: servings come inline, so no per-food detail calls. None means the call failed."""
+    params = {
+        "search_expression": q,
+        "max_results": str(max(1, min(max_results, 20))),
+        "format": "json",
+        "flag_default_serving": "true",
+    }
+    if region:
+        params["region"] = region
+        params["language"] = "en"
+    try:
+        resp = await client.get(
+            "https://platform.fatsecret.com/rest/foods/search/v3",
+            params=params,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError, TypeError):
+        return None
+    block = payload.get("foods_search") if isinstance(payload, dict) else None
+    if not isinstance(block, dict):
+        return None
+    results = block.get("results")
+    foods = results.get("food") if isinstance(results, dict) else None
+    # Same envelope as food/v4 ({"food": {...}}) so every app version parses it the same way.
+    return [{"food": food} for food in _as_list(foods) if isinstance(food, dict) and food.get("food_id")]
+
+
 async def search_fatsecret_foods(
     query: str,
     client_id: str,
     client_secret: str,
     max_results: int = 8,
+    region: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     q = query.strip()
     if len(q) < 2:
@@ -320,9 +464,20 @@ async def search_fatsecret_foods(
     tok_pair = await _get_fatsecret_token(client_id, client_secret)
     if not tok_pair:
         return []
-    token, _ = tok_pair
+    token, granted_scope = tok_pair
+    safe_region = normalize_region(region) if region else None
 
     async with httpx.AsyncClient(timeout=8.0) as client:
+        # 1. Premier: one foods.search.v3 call returns every food with its servings.
+        if "premier" in granted_scope.lower():
+            found = await _search_foods_v3(client, token, q, max_results, safe_region)
+            if found is None and safe_region:
+                # Region/language are refused when the key has no localisation: retry in the default region
+                found = await _search_foods_v3(client, token, q, max_results, None)
+            if found:
+                return found
+
+        # 2. Basic scope (or v3 failed / found nothing): foods.search v1 + food/v4 details.
         try:
             resp = await client.get(
                 "https://platform.fatsecret.com/rest/foods/search/v1",
@@ -352,3 +507,284 @@ async def search_fatsecret_foods(
             if isinstance(d, dict) and d.get("food"):
                 out.append(d)
         return out
+
+
+def _fatsecret_error(payload: Any) -> Optional[Tuple[Optional[int], str]]:
+    """FatSecret reports API errors as {"error": {"code": 14, "message": "..."}}, often with HTTP 200."""
+    if not isinstance(payload, dict):
+        return None
+    err = payload.get("error")
+    if not isinstance(err, dict):
+        return None
+    try:
+        code: Optional[int] = int(err.get("code"))
+    except (ValueError, TypeError):
+        code = None
+    return code, str(err.get("message") or "")
+
+
+async def _autocomplete_v2(
+    client: httpx.AsyncClient,
+    token: str,
+    q: str,
+    max_results: int,
+    region: Optional[str],
+) -> Optional[List[str]]:
+    params = {"expression": q, "max_results": str(max(1, min(max_results, 10))), "format": "json"}
+    if region:
+        params["region"] = region
+    try:
+        resp = await client.get(
+            "https://platform.fatsecret.com/rest/food/autocomplete/v2",
+            params=params,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict) or _fatsecret_error(payload):
+        return None
+    block = payload.get("suggestions")
+    raw = block.get("suggestion") if isinstance(block, dict) else None
+    out: List[str] = []
+    for item in _as_list(raw):
+        text = item.strip() if isinstance(item, str) else ""
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+async def autocomplete_fatsecret(
+    query: str,
+    client_id: str,
+    client_secret: str,
+    max_results: int = 6,
+    region: Optional[str] = None,
+) -> List[str]:
+    """Premier foods.autocomplete.v2 suggestions; [] on any failure or when the key is not Premier."""
+    q = query.strip()
+    if len(q) < 2:
+        return []
+    tok_pair = await _get_fatsecret_token(client_id, client_secret)
+    if not tok_pair:
+        return []
+    token, granted_scope = tok_pair
+    if "premier" not in granted_scope.lower():
+        # Autocomplete is a Premier-only API: do not spend a doomed call on every keystroke
+        return []
+    safe_region = normalize_region(region) if region else None
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        found = await _autocomplete_v2(client, token, q, max_results, safe_region)
+        if found is None and safe_region:
+            found = await _autocomplete_v2(client, token, q, max_results, None)
+    return found or []
+
+
+def _to_float(value: Any) -> float:
+    """FatSecret sends numbers as strings as often as not; anything unusable counts as 0."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        num = float(value)
+    except (ValueError, TypeError):
+        return 0.0
+    if num != num or num in (float("inf"), float("-inf")) or num < 0:
+        return 0.0
+    return num
+
+
+def _fmt_amount(value: float) -> str:
+    return f"{round(value, 2):g}"
+
+
+def _nutrition_from_food_serving(food: Any, suggested: Dict[str, Any]) -> Dict[str, Any]:
+    """When "eaten" has no totals, rebuild them from the suggested serving of the full food object."""
+    serving_id = str(suggested.get("serving_id") or "")
+    units = _to_float(suggested.get("number_of_units"))
+    servings = food.get("servings") if isinstance(food, dict) else None
+    if not serving_id or units <= 0 or not isinstance(servings, dict):
+        return {}
+    for serving in _as_list(servings.get("serving")):
+        if isinstance(serving, dict) and str(serving.get("serving_id") or "") == serving_id:
+            keys = ("calories", "carbohydrate", "protein", "fat", "saturated_fat", "fiber", "sugar", "sodium")
+            return {key: _to_float(serving.get(key)) * units for key in keys}
+    return {}
+
+
+def _normalise_meal_item(item: Any) -> Optional[Dict[str, Any]]:
+    """One NLP / image-recognition food_response entry -> the flat shape the app logs."""
+    if not isinstance(item, dict):
+        return None
+    eaten = item.get("eaten") if isinstance(item.get("eaten"), dict) else {}
+    suggested = item.get("suggested_serving") if isinstance(item.get("suggested_serving"), dict) else {}
+    food = item.get("food") if isinstance(item.get("food"), dict) else {}
+
+    name = str(item.get("food_entry_name") or eaten.get("food_name_singular") or food.get("food_name") or "").strip()
+    if not name:
+        return None
+
+    nutrition = eaten.get("total_nutritional_content")
+    if not isinstance(nutrition, dict) or not nutrition:
+        nutrition = _nutrition_from_food_serving(food, suggested)
+    calories = _to_float(nutrition.get("calories"))
+    protein = _to_float(nutrition.get("protein"))
+    carbs = _to_float(nutrition.get("carbohydrate"))
+    fat = _to_float(nutrition.get("fat"))
+    if calories == 0 and protein == 0 and carbs == 0 and fat == 0:
+        return None
+
+    grams = _to_float(eaten.get("total_metric_amount"))
+    serving_desc = str(suggested.get("serving_description") or "").strip()
+    serving_units = _to_float(suggested.get("number_of_units"))
+    if serving_desc:
+        if serving_units > 0 and abs(serving_units - 1.0) > 1e-6:
+            serving_label = f"{_fmt_amount(serving_units)} × {serving_desc}"
+        else:
+            serving_label = serving_desc
+    elif grams > 0:
+        serving_label = f"{_fmt_amount(grams)} {str(eaten.get('metric_description') or 'g').strip() or 'g'}"
+    else:
+        serving_label = "1 serving"
+
+    food_id = item.get("food_id")
+    if food_id in (None, ""):
+        food_id = food.get("food_id")
+    return {
+        "food_id": "" if food_id in (None, "") else str(food_id),
+        "name": name,
+        "brand": str(food.get("brand_name") or "").strip(),
+        "serving_label": serving_label,
+        "grams": round(grams, 2),
+        "calories": round(calories, 2),
+        "protein": round(protein, 2),
+        "carbs": round(carbs, 2),
+        "fat": round(fat, 2),
+        "fiber": round(_to_float(nutrition.get("fiber")), 2),
+        "sugar": round(_to_float(nutrition.get("sugar")), 2),
+        "saturated_fat": round(_to_float(nutrition.get("saturated_fat")), 2),
+        "sodium_mg": round(_to_float(nutrition.get("sodium")), 2),
+    }
+
+
+async def _call_addon_api(
+    scope: str,
+    url: str,
+    body: Dict[str, Any],
+    client_id: str,
+    client_secret: str,
+    timeout: float,
+) -> Optional[List[Dict[str, Any]]]:
+    """Runs one add-on API call. None: the plan lacks the scope. Raises FatSecretUpstreamError on upstream failure."""
+    token, denied = await _resolve_scoped_token(client_id, client_secret, scope)
+    if not token:
+        if denied:
+            return None
+        raise FatSecretUpstreamError("FatSecret could not be reached")
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(url, json=body, headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError as exc:
+        raise FatSecretUpstreamError("FatSecret request failed") from exc
+    try:
+        payload = resp.json()
+    except (ValueError, TypeError):
+        payload = None
+
+    err = _fatsecret_error(payload)
+    if err:
+        code, _message = err
+        if code == _FS_ERR_NO_FOOD:
+            return []
+        cache_key = _scoped_token_cache_key(client_id, client_secret, scope)
+        if code == _FS_ERR_MISSING_SCOPE:
+            _TOKEN_CACHE[cache_key] = ("", _SCOPE_DENIED, time.time() + _SCOPE_DENIED_TTL)
+            return None
+        if code == _FS_ERR_INVALID_TOKEN:
+            _TOKEN_CACHE.pop(cache_key, None)
+        raise FatSecretUpstreamError(f"FatSecret returned error code {code}", code=code)
+    if resp.status_code != 200:
+        if resp.status_code in (401, 403):
+            _TOKEN_CACHE.pop(_scoped_token_cache_key(client_id, client_secret, scope), None)
+        raise FatSecretUpstreamError(f"FatSecret answered HTTP {resp.status_code}")
+    if not isinstance(payload, dict):
+        raise FatSecretUpstreamError("FatSecret sent an unreadable response")
+
+    out: List[Dict[str, Any]] = []
+    for raw in _as_list(payload.get("food_response")):
+        normalised = _normalise_meal_item(raw)
+        if normalised:
+            out.append(normalised)
+    return out
+
+
+async def describe_meal_fatsecret(
+    text: str,
+    client_id: str,
+    client_secret: str,
+    region: str = "GB",
+) -> Optional[List[Dict[str, Any]]]:
+    """Natural-language meal description -> foods with macros. None when the key has no "nlp" scope."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return []
+    body = {
+        "user_input": cleaned[:FATSECRET_NLP_MAX_CHARS],
+        "include_food_data": True,
+        "region": normalize_region(region),
+        "language": "en",
+    }
+    return await _call_addon_api(
+        "nlp",
+        "https://platform.fatsecret.com/rest/natural-language-processing/v1",
+        body,
+        client_id,
+        client_secret,
+        timeout=20.0,
+    )
+
+
+def clean_image_b64(raw: str) -> str:
+    """Drops a data-URL prefix and whitespace (Android's Base64.DEFAULT wraps lines) and fixes URL-safe alphabets.
+
+    Returns "" when what is left is not base64.
+    """
+    text = (raw or "").strip()
+    if text[:5].lower() == "data:":
+        _, _, text = text.partition(",")
+    text = "".join(text.split()).replace("-", "+").replace("_", "/")
+    if not text or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", text):
+        return ""
+    text = text.rstrip("=")
+    if len(text) % 4 == 1:
+        return ""
+    return text + "=" * (-len(text) % 4)
+
+
+async def recognise_meal_photo_fatsecret(
+    image_b64: str,
+    client_id: str,
+    client_secret: str,
+    region: str = "GB",
+) -> Optional[List[Dict[str, Any]]]:
+    """Meal photo (base64 JPG/PNG/WebP) -> foods with macros. None when the key has no "image-recognition" scope."""
+    cleaned = clean_image_b64(image_b64)
+    if not cleaned:
+        return []
+    body = {
+        "image_b64": cleaned,
+        "include_food_data": True,
+        "region": normalize_region(region),
+        "language": "en",
+    }
+    return await _call_addon_api(
+        "image-recognition",
+        "https://platform.fatsecret.com/rest/image-recognition/v2",
+        body,
+        client_id,
+        client_secret,
+        timeout=30.0,
+    )

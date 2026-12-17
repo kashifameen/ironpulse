@@ -449,7 +449,7 @@ class WidgetsAndRemindersUiTest {
                 MealsScreen(
                     vm = vm,
                     initialSubTab = 0,
-                    onOpenScanner = { _, _ -> },
+                    onOpenScanner = { _, _, _ -> },
                 )
             },
         ) {

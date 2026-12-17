@@ -113,6 +113,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -164,6 +167,8 @@ fun BarcodeScannerDialog(
     initialMode: Int = 0, // 0 = Camera Scan, 1 = Multi-DB Search, 2 = Quick / Vault, 3 = Label OCR
     defaultMealSlot: String = "snacks",
     onDismiss: () -> Unit,
+    /** Diary day to log to (YYYY-MM-DD); null means today. */
+    dateKey: String? = null,
     barcodePreviewContent: (@Composable (torchEnabled: Boolean, zoomRatio: Float, resetNonce: Int, onBarcodeDetected: (String) -> Unit, onCameraError: (String?) -> Unit) -> Unit)? = null,
     ocrPreviewContent: (@Composable (torchEnabled: Boolean, captureRequested: Boolean, onCaptureHandled: () -> Unit, onTextRecognized: (String) -> Unit, onCameraError: (String?) -> Unit) -> Unit)? = null,
 ) {
@@ -173,6 +178,18 @@ fun BarcodeScannerDialog(
     val settings by vm.settings.collectAsState()
     val vaultFoods by vm.customBarcodedFoods.collectAsState()
     val recentFoods by vm.recentFoods.collectAsState()
+    val favoriteFoods by vm.favoriteFoods.collectAsState()
+    val addOns by vm.foodAddOns.collectAsState()
+    val logDateKey = dateKey ?: vm.todayDateKey()
+    LaunchedEffect(Unit) { vm.refreshFoodAddOns() }
+
+    // Search suggestions (FatSecret autocomplete), fetched a moment after typing stops
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    // "Describe or photo a meal": recognised foods waiting for review
+    var describeText by remember { mutableStateOf("") }
+    val describedFoods = remember { mutableStateListOf<Pair<ScannedFoodProduct, Double>>() }
+    var describeBusy by remember { mutableStateOf(false) }
+    var describeError by remember { mutableStateOf<String?>(null) }
 
     // Map incoming initialMode cleanly onto our 4 tabs: 0=Scan, 1=Label OCR, 2=Search, 3=Vault/Quick
     var mode by remember {
@@ -376,6 +393,62 @@ fun BarcodeScannerDialog(
                 }
             }
         }
+    }
+
+    fun runSearch(query: String) {
+        if (query.trim().length < 2) return
+        isLoading = true
+        errorMsg = null
+        suggestions = emptyList()
+        scope.launch {
+            val res = vm.searchFoodProducts(query)
+            isLoading = false
+            res.onSuccess { searchResults = it }
+                .onFailure { errorMsg = it.message }
+        }
+    }
+
+    LaunchedEffect(searchQuery, mode, addOns.suggestions) {
+        suggestions = emptyList()
+        if (mode == 2 && addOns.suggestions && searchQuery.trim().length >= 2) {
+            delay(250)
+            suggestions = vm.autocompleteFoods(searchQuery).filterNot { it.equals(searchQuery.trim(), ignoreCase = true) }
+        }
+    }
+
+    fun runRecognition(call: suspend () -> Result<List<Pair<ScannedFoodProduct, Double>>>) {
+        if (describeBusy) return
+        describeBusy = true
+        describeError = null
+        scope.launch {
+            val res = call()
+            describeBusy = false
+            res.onSuccess { found ->
+                describedFoods.clear()
+                describedFoods.addAll(found)
+            }.onFailure { describeError = it.message ?: "Couldn't recognise that meal." }
+        }
+    }
+
+    fun recognisePhoto(uri: Uri) {
+        runRecognition {
+            val b64 = withContext(Dispatchers.IO) { MealPhotoEncoder.encode(context, uri) }
+            if (b64 == null) Result.failure(IllegalStateException("Couldn't read that photo. Try another one."))
+            else vm.recogniseMealPhoto(b64)
+        }
+    }
+
+    val mealPhotoUri = remember {
+        runCatching {
+            val dir = java.io.File(context.cacheDir, "meal_photos").apply { mkdirs() }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", java.io.File(dir, "meal.jpg"))
+        }.getOrNull()
+    }
+    val mealCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        if (saved && mealPhotoUri != null) recognisePhoto(mealPhotoUri)
+    }
+    val mealPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) recognisePhoto(uri)
     }
 
     // Gallery Image Barcode / Label OCR Picker!
@@ -602,6 +675,22 @@ fun BarcodeScannerDialog(
                     label = { Text("📦 Vault (${vaultFoods.size}) / Quick", fontSize = 11.sp) },
                     modifier = Modifier.testTag("tab_vault"),
                 )
+                if (addOns.describe || addOns.photo) {
+                    FilterChip(
+                        selected = mode == 4,
+                        onClick = {
+                            mode = 4
+                            selectedProduct = null
+                            editingVaultProduct = null
+                            errorMsg = null
+                            ocrCaptureRequested = false
+                            barcodeCameraError = null
+                            ocrCameraError = null
+                        },
+                        label = { Text(if (addOns.photo) "✍️ Describe / Photo" else "✍️ Describe", fontSize = 11.sp) },
+                        modifier = Modifier.testTag("tab_describe"),
+                    )
+                }
             }
 
             // Meal Slot Selector
@@ -644,7 +733,7 @@ fun BarcodeScannerDialog(
                     },
                     onSaveAndLog = { saved, logGrams ->
                         vm.saveCustomBarcodedFood(saved)
-                        vm.logScannedFood(saved, logGrams, mealSlot, source = "barcode")
+                        vm.logScannedFood(saved, logGrams, mealSlot, source = "barcode", dateKey = logDateKey)
                         onDismiss()
                     },
                     onCancel = {
@@ -662,6 +751,9 @@ fun BarcodeScannerDialog(
                         ?.coerceIn(1.0, 5000.0)
                         ?: product.servingGrams.safeFinite(100.0).coerceIn(1.0, 5000.0)
                     val scaled = NutritionEngine.scaleProductByGrams(product, grams)
+                    var servingBase by remember(product) { mutableStateOf<Double?>(null) }
+                    var servingQty by remember(product) { mutableStateOf(1.0) }
+                    val isFavorite = remember(favoriteFoods, product) { vm.isFavoriteFood(product) }
 
                     Column(
                         modifier = Modifier
@@ -821,6 +913,57 @@ fun BarcodeScannerDialog(
                             }
                         }
 
+                        // Named servings from the food database ("1 slice", "1 cup") with a quantity stepper
+                        if (product.servings.isNotEmpty()) {
+                            Text("Servings", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                product.servings.forEach { srv ->
+                                    FilterChip(
+                                        selected = servingBase == srv.grams,
+                                        onClick = {
+                                            servingBase = srv.grams
+                                            servingQty = 1.0
+                                            gramsInput = NutritionEngine.formatAmount(srv.grams)
+                                        },
+                                        label = { Text("${srv.label} (${srv.grams.safeRoundToInt()}g)", fontSize = 11.sp) },
+                                        modifier = Modifier.testTag("serving_chip"),
+                                    )
+                                }
+                            }
+                            servingBase?.let { base ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            servingQty = (servingQty - 0.5).coerceAtLeast(0.5)
+                                            gramsInput = NutritionEngine.formatAmount(base * servingQty)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("serving_minus"),
+                                    ) { Text("−", fontWeight = FontWeight.Bold) }
+                                    Text(
+                                        "${NutritionEngine.formatAmount(servingQty)} ×",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.testTag("serving_qty"),
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            servingQty = (servingQty + 0.5).coerceAtMost(20.0)
+                                            gramsInput = NutritionEngine.formatAmount(base * servingQty)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("serving_plus"),
+                                    ) { Text("+", fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+
                         // Quick Portion Presets + Exact Grams Input (with Math support!)
                         Text("Portion Size (grams / ml)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Row(
@@ -855,6 +998,19 @@ fun BarcodeScannerDialog(
                             modifier = Modifier.fillMaxWidth().testTag("grams_input"),
                             shape = RoundedCornerShape(12.dp),
                         )
+
+                        OutlinedButton(
+                            onClick = { vm.toggleFavoriteFood(product) },
+                            modifier = Modifier.fillMaxWidth().testTag("favorite_food_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                if (isFavorite) "★ In your favourites (tap to remove)" else "☆ Add to favourites",
+                                color = GoldPr,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
 
                         // Edit & Save Override to Personal Barcode Vault
                         OutlinedButton(
@@ -892,6 +1048,7 @@ fun BarcodeScannerDialog(
                                         grams = grams,
                                         mealSlot = mealSlot,
                                         source = if (mode == 0) "barcode" else "search",
+                                        dateKey = logDateKey,
                                     )
                                     onDismiss()
                                 },
@@ -1188,7 +1345,7 @@ fun BarcodeScannerDialog(
                                             )
                                             Button(
                                                 onClick = {
-                                                    vm.logScanBasket(scanBasket.toList(), mealSlot)
+                                                    vm.logScanBasket(scanBasket.toList(), mealSlot, dateKey = logDateKey)
                                                     onDismiss()
                                                 },
                                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
@@ -1455,16 +1612,7 @@ fun BarcodeScannerDialog(
                                         shape = RoundedCornerShape(12.dp),
                                     )
                                     Button(
-                                        onClick = {
-                                            isLoading = true
-                                            errorMsg = null
-                                            scope.launch {
-                                                val res = vm.searchFoodProducts(searchQuery)
-                                                isLoading = false
-                                                res.onSuccess { searchResults = it }
-                                                    .onFailure { errorMsg = it.message }
-                                            }
-                                        },
+                                        onClick = { runSearch(searchQuery) },
                                         enabled = !isLoading && searchQuery.trim().length >= 2,
                                         modifier = Modifier.height(54.dp).testTag("search_btn"),
                                         shape = RoundedCornerShape(12.dp),
@@ -1474,15 +1622,43 @@ fun BarcodeScannerDialog(
                                     }
                                 }
 
+                                if (suggestions.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        suggestions.forEach { suggestion ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    searchQuery = suggestion
+                                                    runSearch(suggestion)
+                                                },
+                                                label = { Text(suggestion, fontSize = 11.sp) },
+                                                modifier = Modifier.testTag("search_suggestion"),
+                                            )
+                                        }
+                                    }
+                                }
+
                                 errorMsg?.let { Text(it, color = CoralPrimary, fontSize = 12.sp) }
 
                                 Column(
                                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
+                                    if (searchResults.isEmpty() && !isLoading && favoriteFoods.isNotEmpty()) {
+                                        Text("★ FAVOURITES", color = GoldPr, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        favoriteFoods.take(12).forEach { prod ->
+                                            FoodSearchResultRow(prod) {
+                                                selectedProduct = prod
+                                                gramsInput = prod.servingGrams.safeFinite(100.0).coerceIn(1.0, 5000.0).safeRoundToInt(100).toString()
+                                            }
+                                        }
+                                    }
                                     if (searchResults.isEmpty() && !isLoading) {
                                         Text(
-                                            "Searches My Vault, Open Food Facts (4M+ UK/EU/Global) & USDA FoodData Central (+ Nutritionix/Edamam if linked) in parallel!",
+                                            "Searches FatSecret, My Vault, Open Food Facts and USDA together.",
                                             color = TextMuted,
                                             fontSize = 11.sp,
                                         )
@@ -1504,6 +1680,43 @@ fun BarcodeScannerDialog(
                                     }
                                 }
                             }
+                        }
+
+                        4 -> {
+                            DescribeMealTab(
+                                modifier = Modifier.weight(1f),
+                                canDescribe = addOns.describe,
+                                canPhoto = addOns.photo,
+                                text = describeText,
+                                onTextChange = { describeText = it },
+                                busy = describeBusy,
+                                error = describeError,
+                                foods = describedFoods,
+                                mealSlot = mealSlot,
+                                onDescribe = { runRecognition { vm.describeMeal(describeText) } },
+                                onTakePhoto = {
+                                    if (!hasCameraPermission) {
+                                        requestCameraPermission()
+                                    } else if (mealPhotoUri != null) {
+                                        runCatching { mealCameraLauncher.launch(mealPhotoUri) }
+                                            .onFailure { describeError = "Couldn't open the camera. Pick a photo instead." }
+                                    }
+                                },
+                                onPickPhoto = {
+                                    runCatching { mealPhotoPicker.launch("image/*") }
+                                        .onFailure { describeError = "Couldn't open your photos." }
+                                },
+                                onChangeGrams = { index, grams ->
+                                    if (index in describedFoods.indices) {
+                                        describedFoods[index] = describedFoods[index].first to grams.coerceIn(1.0, 5000.0)
+                                    }
+                                },
+                                onRemove = { index -> if (index in describedFoods.indices) describedFoods.removeAt(index) },
+                                onLogAll = {
+                                    vm.logScanBasket(describedFoods.toList(), mealSlot, dateKey = logDateKey, source = "describe")
+                                    onDismiss()
+                                },
+                            )
                         }
 
                         3 -> {
@@ -1637,6 +1850,7 @@ fun BarcodeScannerDialog(
                                             carbs = c,
                                             fat = f,
                                             mealSlot = mealSlot,
+                                            dateKey = logDateKey,
                                         )
                                         onDismiss()
                                     },
@@ -1827,6 +2041,130 @@ private fun VaultFoodEditorView(
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text("Save & Log", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DescribeMealTab(
+    modifier: Modifier,
+    canDescribe: Boolean,
+    canPhoto: Boolean,
+    text: String,
+    onTextChange: (String) -> Unit,
+    busy: Boolean,
+    error: String?,
+    foods: List<Pair<ScannedFoodProduct, Double>>,
+    mealSlot: String,
+    onDescribe: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onChangeGrams: (Int, Double) -> Unit,
+    onRemove: (Int) -> Unit,
+    onLogAll: () -> Unit,
+) {
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (canDescribe) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = onTextChange,
+                label = { Text("What did you eat?") },
+                placeholder = { Text("e.g. 2 scrambled eggs, 2 slices of toast with butter and a banana") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().testTag("describe_input"),
+                shape = RoundedCornerShape(12.dp),
+            )
+            Button(
+                onClick = onDescribe,
+                enabled = !busy && text.trim().length >= 3,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("describe_btn"),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("Find these foods", color = Color.Black, fontWeight = FontWeight.ExtraBold) }
+        }
+        if (canPhoto) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onTakePhoto,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("📷 Photo of my plate", fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = onPickPhoto,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("🖼 Pick a photo", fontSize = 12.sp) }
+            }
+        }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = EmeraldPr)
+                Text("Working out what's in it…", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+        error?.let { Text(it, color = CoralPrimary, fontSize = 12.sp) }
+
+        if (foods.isNotEmpty()) {
+            Text(
+                "Check the amounts, then log. These are estimates.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            foods.forEachIndexed { index, (prod, grams) ->
+                val m = NutritionEngine.scaleProductByGrams(prod, grams)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceDark, RoundedCornerShape(12.dp))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(prod.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${grams.safeRoundToInt()}g • ${m.calories} kcal • ${m.proteinGrams.safeRoundToInt()}g P • ${m.carbsGrams.safeRoundToInt()}g C • ${m.fatGrams.safeRoundToInt()}g F",
+                            color = EmeraldPr,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onChangeGrams(index, (grams * 0.8).coerceAtLeast(1.0)) },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                    ) { Text("−") }
+                    OutlinedButton(
+                        onClick = { onChangeGrams(index, grams * 1.25) },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                    ) { Text("+") }
+                    IconButton(onClick = { onRemove(index) }) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove ${prod.name}", tint = TextMuted)
+                    }
+                }
+            }
+            val totalKcal = foods.sumOf { (p, g) -> NutritionEngine.scaleProductByGrams(p, g).calories }
+            val totalProtein = foods.sumOf { (p, g) -> NutritionEngine.scaleProductByGrams(p, g).proteinGrams }
+            Button(
+                onClick = onLogAll,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("describe_log_btn"),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    "Log ${foods.size} to ${mealSlot.replaceFirstChar { it.uppercase() }} • $totalKcal kcal • ${totalProtein.safeRoundToInt()}g P",
+                    color = Color.Black,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                )
             }
         }
     }

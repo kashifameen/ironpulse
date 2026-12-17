@@ -11,6 +11,7 @@ import com.ironpulse.app.R
 import com.ironpulse.app.data.LocalStore
 import com.ironpulse.app.data.StoreChange
 import com.ironpulse.app.data.StoreSyncBus
+import kotlinx.coroutines.launch
 
 /**
  * Widget 1: Interactive Water Intake home-screen widget (+250ml, +500ml, +1L, -250 undo).
@@ -37,9 +38,21 @@ class WaterWidgetProvider : AppWidgetProvider() {
             val delta = intent.getIntExtra(EXTRA_DELTA_ML, 0)
             if (delta !in ALLOWED_DELTAS_ML) return
             val appContext = context.applicationContext ?: context
-            LocalStore(appContext).addWaterMlAtomic(delta)
+            val (updated, newMl) = LocalStore(appContext).addWaterMlAtomic(delta)
             StoreSyncBus.emit(StoreChange.SETTINGS)
             IronPulseWidgetUpdater.refreshWaterWidgets(appContext)
+            if (updated.writeFoodToHealthConnect) {
+                val version = System.currentTimeMillis()
+                val dateKey = java.time.LocalDate.now().toString()
+                val pending = runCatching { goAsync() }.getOrNull()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        com.ironpulse.app.data.HealthConnectSyncManager.writeWaterTotal(appContext, dateKey, newMl, version)
+                    } finally {
+                        runCatching { pending?.finish() }
+                    }
+                }
+            }
         }
     }
 

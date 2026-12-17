@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -104,8 +105,10 @@ fun SettingsScreen(
     val hcContract = remember {
         runCatching { PermissionController.createRequestPermissionResultContract() }.getOrNull()
     }
+    var hcPromptGaveNothing by remember { mutableStateOf(false) }
     val hcPermissionLauncher = if (hcContract != null) {
         rememberLauncherForActivityResult(contract = hcContract) { granted ->
+            hcPromptGaveNothing = granted.isEmpty()
             vm.onHealthConnectPermissionsResult(granted)
         }
     } else null
@@ -762,6 +765,29 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        if (hcPromptGaveNothing && !healthConnectGranted) {
+                            Text(
+                                "Nothing was allowed. If the permission screen didn't appear, open Health Connect below and allow IronPulse there.",
+                                color = SunsetOrange,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (!com.ironpulse.app.ui.openHealthConnectPermissions(context)) {
+                                    hcPromptGaveNothing = true
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("open_hc_permissions_btn"),
+                        ) {
+                            Text("Open Health Connect permissions", fontSize = 12.sp)
+                        }
+                        Text(
+                            "Health Connect is part of Android's settings, not a separate app. \"Not allowed\" there means a permission is still switched off.",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                        )
                     }
                     HealthConnectAvailability.NOT_INSTALLED -> {
                         Button(
@@ -792,13 +818,13 @@ fun SettingsScreen(
                     }
                 }
 
-                // Food diary ownership (MyFitnessPal by default)
+                // Food diary ownership (logged in IronPulse by default)
                 Text("Food diary source", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
+                        com.ironpulse.shared.FoodSource.IRONPULSE to "In IronPulse",
                         com.ironpulse.shared.FoodSource.MYFITNESSPAL to "MyFitnessPal",
                         com.ironpulse.shared.FoodSource.ANY to "Any HC app",
-                        com.ironpulse.shared.FoodSource.IRONPULSE to "IronPulse only",
                     ).forEach { (key, label) ->
                         FilterChip(
                             selected = settings.foodSource == key,
@@ -812,7 +838,7 @@ fun SettingsScreen(
                         com.ironpulse.shared.FoodSource.MYFITNESSPAL ->
                             "Log food in MyFitnessPal. IronPulse mirrors the last 7 days every 30 min (edits & deletes included) and ignores other apps so nothing is counted twice."
                         com.ironpulse.shared.FoodSource.ANY -> "Mirrors meals from every app writing nutrition to Health Connect."
-                        else -> "No food import — use IronPulse's own scanner and search."
+                        else -> "Log food here: search, barcode scan, favourites, recipes and usual meals. Nothing is imported."
                     },
                     color = TextMuted,
                     fontSize = 11.sp,
@@ -829,6 +855,27 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.exportWorkoutsToHealthConnect,
                         onCheckedChange = { on -> vm.updateSettings { it.copy(exportWorkoutsToHealthConnect = on) } },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Send food and water to Health Connect", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Google Health and other apps then see what you log in IronPulse", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = settings.writeFoodToHealthConnect,
+                        onCheckedChange = { on ->
+                            vm.setWriteFoodToHealthConnect(on)
+                            if (on) {
+                                runCatching { hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUESTED_PERMISSIONS) }
+                            }
+                        },
+                        modifier = Modifier.testTag("write_food_hc_switch"),
                     )
                 }
 

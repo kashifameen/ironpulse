@@ -436,11 +436,17 @@ private fun IronPulseApp(
                     onOpenWidgetsStudio = { showWidgetsStudio = true },
                     onOpenSettings = { showSettings = true },
                 )
-                1 -> WorkoutScreen(vm = vm)
+                1 -> WorkoutScreen(
+                    vm = vm,
+                    onLogFood = {
+                        val slot = com.ironpulse.app.data.NutritionEngine.mealSlotForHour(java.time.LocalTime.now().hour)
+                        scannerRequest = "1:$slot"
+                    },
+                )
                 2 -> MealsScreen(
                     vm = vm,
                     initialSubTab = mealsSubTab,
-                    onOpenScanner = { mode, slot -> scannerRequest = "$mode:$slot" },
+                    onOpenScanner = { mode, slot, dateKey -> scannerRequest = "$mode:$slot:$dateKey" },
                 )
                 3 -> PlanScreen(
                     vm = vm,
@@ -488,11 +494,14 @@ private fun IronPulseApp(
         val parts = req.split(":")
         val mode = parts.getOrNull(0)?.toIntOrNull() ?: 0
         val slot = parts.getOrNull(1) ?: "snacks"
+        // Optional third part: the diary day to log to (Meals screen while viewing a past day).
+        val logDate = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
         BarcodeScannerDialog(
             vm = vm,
             initialMode = mode,
             defaultMealSlot = slot,
             onDismiss = { scannerRequest = null },
+            dateKey = logDate,
         )
     }
 

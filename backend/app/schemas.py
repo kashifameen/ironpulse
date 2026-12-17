@@ -343,3 +343,34 @@ class AppleHealthWebhookOut(BaseModel):
     entries: List[NutritionEntryOut] = []
 
 
+
+
+class FatSecretDescribeIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    region: Optional[str] = "GB"
+
+
+class FatSecretPhotoIn(BaseModel):
+    # Length is checked in the route so an oversized image gets 413 rather than a validation error
+    image_b64: str = Field(min_length=1)
+    region: Optional[str] = "GB"
+
+
+class FatSecretMealItemOut(BaseModel):
+    food_id: str = ""
+    name: str
+    brand: str = ""
+    serving_label: str = ""
+    grams: float = 0.0
+    calories: float = 0.0
+    protein: float = 0.0
+    carbs: float = 0.0
+    fat: float = 0.0
+    fiber: float = 0.0
+    sugar: float = 0.0
+    saturated_fat: float = 0.0
+    sodium_mg: float = 0.0
+
+
+class FatSecretMealItemsOut(BaseModel):
+    items: List[FatSecretMealItemOut] = Field(default_factory=list)

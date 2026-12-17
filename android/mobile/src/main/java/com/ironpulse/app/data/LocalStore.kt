@@ -13,6 +13,7 @@ import com.ironpulse.shared.NutritionLogEntry
 import com.ironpulse.shared.ProgressPhotoEntry
 import com.ironpulse.shared.SavedCustomMeal
 import com.ironpulse.shared.ScannedFoodProduct
+import com.ironpulse.shared.UserRecipe
 import com.ironpulse.shared.WorkoutPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,6 +62,7 @@ class LocalStore(private val context: Context) {
             "body_measurements.json", "daily_checkins.json", "nutrition_logs.json", "recent_foods.json",
             "custom_barcoded_foods.json", "custom_meals.json", "progress_photos.json",
             "daily_reminders.json", "biometric_history.json",
+            "favorite_foods.json", "user_recipes.json",
         )
         private const val BIOMETRIC_HISTORY_FILE = "biometric_history.json"
         private const val FITBIT_LATEST_FILE = "fitbit_air_latest.json"
@@ -168,6 +170,20 @@ class LocalStore(private val context: Context) {
 
     fun saveSettings(settings: AppSettings) {
         atomicSave("settings.json", settings)
+    }
+
+    /**
+     * Whether the saved settings file names [key]. Null when there is no readable settings file
+     * (a fresh install). Lets an upgrade tell "the user chose this" from "an older version never
+     * wrote this setting, so it is showing the new default".
+     */
+    fun savedSettingsHaveKey(key: String): Boolean? = synchronized(ioLock) {
+        val raw = sequenceOf("settings.json", "settings.json.bak")
+            .map { file(it) }
+            .filter { it.exists() }
+            .mapNotNull { f -> runCatching { json.parseToJsonElement(f.readText()) }.getOrNull() }
+            .firstOrNull() as? kotlinx.serialization.json.JsonObject
+        raw?.containsKey(key)
     }
 
     fun loadActivePlan(): WorkoutPlan? {
@@ -364,6 +380,22 @@ class LocalStore(private val context: Context) {
 
     fun saveRecentFoods(items: List<ScannedFoodProduct>) {
         atomicSave("recent_foods.json", items)
+    }
+
+    fun loadFavoriteFoods(): List<ScannedFoodProduct> {
+        return (loadJson<List<ScannedFoodProduct>>("favorite_foods.json") ?: emptyList())
+    }
+
+    fun saveFavoriteFoods(items: List<ScannedFoodProduct>) {
+        atomicSave("favorite_foods.json", items)
+    }
+
+    fun loadUserRecipes(): List<UserRecipe> {
+        return (loadJson<List<UserRecipe>>("user_recipes.json") ?: emptyList())
+    }
+
+    fun saveUserRecipes(recipes: List<UserRecipe>) {
+        atomicSave("user_recipes.json", recipes)
     }
 
     fun loadCustomBarcodedFoods(): List<ScannedFoodProduct> {

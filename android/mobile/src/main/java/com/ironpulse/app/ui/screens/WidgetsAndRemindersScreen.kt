@@ -97,6 +97,7 @@ import com.ironpulse.app.widget.HabitsWidgetProvider
 import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.app.widget.MacrosWorkoutWidgetProvider
 import com.ironpulse.app.widget.PinWidgetResult
+import com.ironpulse.app.widget.QuickLogWidgetProvider
 import com.ironpulse.app.widget.WaterWidgetProvider
 import com.ironpulse.shared.CustomDailyReminder
 import java.time.Instant
@@ -169,6 +170,7 @@ fun WidgetsAndRemindersScreen(
 
     var pinRefreshTick by remember { mutableIntStateOf(0) }
     var waterPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, WaterWidgetProvider::class.java)) }
+    var quickLogPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, QuickLogWidgetProvider::class.java)) }
     var macrosPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, MacrosWorkoutWidgetProvider::class.java)) }
     var habitsPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, HabitsWidgetProvider::class.java)) }
     var biometricsPinnedCount by remember { mutableIntStateOf(safePinnedCount(context, BiometricsWidgetProvider::class.java)) }
@@ -202,6 +204,7 @@ fun WidgetsAndRemindersScreen(
 
     LaunchedEffect(pinRefreshTick) {
         waterPinnedCount = safePinnedCount(context, WaterWidgetProvider::class.java)
+        quickLogPinnedCount = safePinnedCount(context, QuickLogWidgetProvider::class.java)
         macrosPinnedCount = safePinnedCount(context, MacrosWorkoutWidgetProvider::class.java)
         habitsPinnedCount = safePinnedCount(context, HabitsWidgetProvider::class.java)
         biometricsPinnedCount = safePinnedCount(context, BiometricsWidgetProvider::class.java)
@@ -426,6 +429,22 @@ fun WidgetsAndRemindersScreen(
                 )
                 Text(
                     text = "Live preview from your IronPulse data",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+            }
+
+            // 0. Quick Log Food Widget Card
+            WidgetStudioCard(
+                title = "⚡ Quick Log Food Widget",
+                subtitle = "Log a starred food or usual meal with one tap, with undo",
+                accentColor = EmeraldPr,
+                pinnedCount = quickLogPinnedCount,
+                addButtonTag = "pin_quick_log_widget_btn",
+                onAddWidget = { requestPin(QuickLogWidgetProvider::class.java, "Quick Log Food") },
+            ) {
+                Text(
+                    text = "Shows your first four starred foods and usual meals. Star foods from the food search to fill it.",
                     color = TextMuted,
                     fontSize = 12.sp,
                 )

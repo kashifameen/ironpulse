@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,12 +122,14 @@ import java.util.Locale
 fun MealsScreen(
     vm: IronPulseViewModel,
     initialSubTab: Int = 0, // 0 = Macro Tracker & Barcode Scan, 1 = Clean Cooking (500 High-Protein Halal Recipes)
-    onOpenScanner: (Int, String) -> Unit,
+    onOpenScanner: (mode: Int, slot: String, dateKey: String) -> Unit,
 ) {
     val settings by vm.settings.collectAsState()
     val nutritionLogs by vm.nutritionLogs.collectAsState()
     val recentFoods by vm.recentFoods.collectAsState()
     val customMeals by vm.customMeals.collectAsState()
+    val favoriteFoods by vm.favoriteFoods.collectAsState()
+    val userRecipes by vm.userRecipes.collectAsState()
     val measurements by vm.measurements.collectAsState()
     val workout by vm.workout.collectAsState()
     val activePlan by vm.activePlan.collectAsState()
@@ -140,12 +143,19 @@ fun MealsScreen(
     var copyBannerMsg by remember { mutableStateOf<String?>(null) }
     var saveMealSlotDialog by remember { mutableStateOf<String?>(null) }
     var saveMealNameDraft by remember { mutableStateOf("") }
+    var editingEntry by remember { mutableStateOf<com.ironpulse.shared.NutritionLogEntry?>(null) }
+    var pendingMeal by remember { mutableStateOf<com.ironpulse.shared.SavedCustomMeal?>(null) }
+    var pendingFood by remember { mutableStateOf<com.ironpulse.shared.ScannedFoodProduct?>(null) }
+    var pendingRecipe by remember { mutableStateOf<com.ironpulse.shared.UserRecipe?>(null) }
+    var recipeBuilderOpen by remember { mutableStateOf(false) }
+    var recipeBeingEdited by remember { mutableStateOf<com.ironpulse.shared.UserRecipe?>(null) }
 
     val targets = remember(settings, measurements, workout.isActive, activePlan, fitbit) { vm.dailyMacroTargets() }
     val realTodayKey = vm.todayDateKey()
     var selectedDateKey by remember { mutableStateOf(realTodayKey) }
     val isToday = selectedDateKey == realTodayKey
-    // "today*" names below now mean "the selected day"; adding food stays on today.
+    val defaultSlot = remember { com.ironpulse.app.data.NutritionEngine.mealSlotForHour(java.time.LocalTime.now().hour) }
+    // "today*" names below mean "the selected day"; food and water are added to that day.
     val todaySummary = remember(nutritionLogs, selectedDateKey) { vm.macroSummaryFor(selectedDateKey) }
     val todayEntries = remember(nutritionLogs, selectedDateKey) { vm.nutritionEntriesFor(selectedDateKey) }
     val todayWater = remember(settings.dailyWaterMlByDate, selectedDateKey) { vm.waterMlFor(selectedDateKey) }
@@ -212,10 +222,37 @@ fun MealsScreen(
                 WeeklyFoodCard(weekStats, targets.targetCalories, targets.targetProteinGrams)
                 if (!isToday) {
                     Text(
-                        "Viewing a past day. New food is always logged to today.",
+                        "Viewing a past day. Anything you add or change here goes on this day.",
                         color = TextMuted,
                         fontSize = 11.sp,
                     )
+                }
+                // MyFitnessPal is the source but nothing has arrived for days: offer to log here instead.
+                val recentImport = remember(nutritionLogs) {
+                    val cutoff = java.time.LocalDate.now().minusDays(3).toString()
+                    nutritionLogs.any { it.isImported && it.dateKey >= cutoff }
+                }
+                if (mfpIsSource && !recentImport) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, GoldPr.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("No food has arrived from MyFitnessPal", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                "Nothing has come through in the last few days. You can log food here in IronPulse instead: search, barcode scan and favourites.",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                            )
+                            Button(
+                                onClick = { vm.updateSettings { it.copy(foodSource = FoodSource.IRONPULSE) } },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("switch_to_ironpulse_food"),
+                            ) { Text("Log food in IronPulse", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) }
+                        }
+                    }
                 }
                 // Hero Daily Calories & Macro Progress Card
                 val calPct = (todaySummary.calories.toFloat() / targets.targetCalories.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
@@ -303,7 +340,7 @@ fun MealsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("Fiber: ${todaySummary.fiberGrams.toInt()}g / 30g", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Fiber: ${todaySummary.fiberGrams.toInt()}g / ${targets.targetFiberGrams}g", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             Text("Protein Ratio: $proteinPctOfCals% of kcal", color = GoldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
@@ -331,7 +368,7 @@ fun MealsScreen(
                         // Action Buttons Row: Barcode Scan, Search Food, Copy Yesterday, Quick Add
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { onOpenScanner(0, "snacks") },
+                                onClick = { onOpenScanner(0, defaultSlot, selectedDateKey) },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPr),
                                 modifier = Modifier.weight(1f).height(46.dp),
                                 shape = RoundedCornerShape(12.dp),
@@ -341,7 +378,7 @@ fun MealsScreen(
                                 Text("Scan Barcode", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                             }
                             OutlinedButton(
-                                onClick = { onOpenScanner(1, "snacks") },
+                                onClick = { onOpenScanner(1, defaultSlot, selectedDateKey) },
                                 modifier = Modifier.height(46.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
@@ -351,13 +388,13 @@ fun MealsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val count = vm.copyYesterdaysMeals()
-                                    copyBannerMsg = if (count > 0) "Copied $count items from yesterday!" else "No logged foods found for yesterday."
+                                    val count = vm.copyYesterdaysMeals(dateKey = selectedDateKey)
+                                    copyBannerMsg = if (count > 0) "Copied $count items from the day before." else "Nothing was logged the day before."
                                 },
                                 modifier = Modifier.height(46.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Yesterday", tint = GoldPr, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy the day before", tint = GoldPr, modifier = Modifier.size(17.dp))
                             }
                         }
                         copyBannerMsg?.let {
@@ -466,7 +503,7 @@ fun MealsScreen(
                                         .width(170.dp)
                                         .background(SurfaceDark, RoundedCornerShape(12.dp))
                                         .border(1.dp, GoldPr.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                        .clickable { vm.logCustomMeal(meal, "lunch") }
+                                        .clickable { pendingMeal = meal }
                                         .padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
@@ -517,26 +554,71 @@ fun MealsScreen(
                             color = CyanAccent,
                             trackColor = SurfaceElevated,
                         )
-                        if (isToday) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
-                                onClick = { vm.addWaterMl(250) },
+                                onClick = { vm.addWaterMl(250, selectedDateKey) },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             ) { Text("+250 ml", fontSize = 11.sp, maxLines = 1) }
                             OutlinedButton(
-                                onClick = { vm.addWaterMl(500) },
+                                onClick = { vm.addWaterMl(500, selectedDateKey) },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             ) { Text("+500 ml", fontSize = 11.sp, maxLines = 1) }
                             OutlinedButton(
-                                onClick = { vm.addWaterMl(1000) },
+                                onClick = { vm.addWaterMl(1000, selectedDateKey) },
                                 modifier = Modifier.weight(0.9f),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             ) { Text("+1L", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyanAccent, maxLines = 1) }
                             OutlinedButton(
-                                onClick = { vm.addWaterMl(-250) },
+                                onClick = { vm.addWaterMl(-250, selectedDateKey) },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             ) { Text("-250", fontSize = 11.sp, color = TextMuted, maxLines = 1) }
+                        }
+                    }
+                }
+
+                if (!mfpIsSource || settings.labsEnabled) {
+                    RecipesRow(
+                        recipes = userRecipes,
+                        onNew = { recipeBeingEdited = null; recipeBuilderOpen = true },
+                        onLog = { pendingRecipe = it },
+                        onEdit = { recipeBeingEdited = it; recipeBuilderOpen = true },
+                        onDelete = { vm.deleteUserRecipe(it.id) },
+                    )
+                }
+
+                if (favoriteFoods.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("★ Favourite Foods", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            favoriteFoods.take(20).forEach { prod ->
+                                val oneServing = com.ironpulse.app.data.NutritionEngine.scaleProductByGrams(prod, prod.servingGrams)
+                                Column(
+                                    modifier = Modifier
+                                        .width(155.dp)
+                                        .background(SurfaceDark, RoundedCornerShape(12.dp))
+                                        .border(1.dp, GoldPr.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .clickable { pendingFood = prod }
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(prod.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                                        Text(
+                                            "★",
+                                            color = GoldPr,
+                                            fontSize = 15.sp,
+                                            modifier = Modifier.clickable { vm.toggleFavoriteFood(prod) }.padding(start = 6.dp),
+                                        )
+                                    }
+                                    Text("${oneServing.calories} kcal • ${oneServing.proteinGrams.toInt()}g P", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("+ Tap to log ${prod.servingGrams.toInt()}g", color = CyanAccent, fontSize = 10.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -556,13 +638,20 @@ fun MealsScreen(
                                         .width(155.dp)
                                         .background(SurfaceDark, RoundedCornerShape(12.dp))
                                         .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            vm.logScannedFood(prod, prod.servingGrams, "snacks", "barcode")
-                                        }
+                                        .clickable { pendingFood = prod }
                                         .padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Text(prod.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    val starred = favoriteFoods.any { it.barcode == prod.barcode && it.name.equals(prod.name, ignoreCase = true) }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(prod.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                                        Text(
+                                            if (starred) "★" else "☆",
+                                            color = GoldPr,
+                                            fontSize = 15.sp,
+                                            modifier = Modifier.clickable { vm.toggleFavoriteFood(prod) }.padding(start = 6.dp),
+                                        )
+                                    }
                                     Text("${oneServing.calories} kcal • ${oneServing.proteinGrams.toInt()}g P", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     Text("+ Tap to log ${prod.servingGrams.toInt()}g", color = CyanAccent, fontSize = 10.sp)
                                 }
@@ -610,11 +699,22 @@ fun MealsScreen(
                                             Icon(Icons.Default.BookmarkAdd, contentDescription = "Save as Custom Meal", tint = GoldPr, modifier = Modifier.size(19.dp))
                                         }
                                     }
-                                    if (isToday && (!mfpIsSource || settings.labsEnabled)) {
-                                        IconButton(onClick = { onOpenScanner(0, slotKey) }, modifier = Modifier.size(34.dp)) {
+                                    if (!mfpIsSource || settings.labsEnabled) {
+                                        if (slotEntries.isEmpty()) {
+                                            IconButton(
+                                                onClick = {
+                                                    val count = vm.copyYesterdaysMeals(slotKey, selectedDateKey)
+                                                    copyBannerMsg = if (count > 0) "Copied $count items from the day before." else "Nothing in this meal the day before."
+                                                },
+                                                modifier = Modifier.size(34.dp),
+                                            ) {
+                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy this meal from the day before", tint = GoldPr, modifier = Modifier.size(17.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { onOpenScanner(0, slotKey, selectedDateKey) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan", tint = CyanAccent, modifier = Modifier.size(19.dp))
                                         }
-                                        IconButton(onClick = { onOpenScanner(2, slotKey) }, modifier = Modifier.size(34.dp)) {
+                                        IconButton(onClick = { onOpenScanner(1, slotKey, selectedDateKey) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.Default.Add, contentDescription = "Add", tint = EmeraldPr, modifier = Modifier.size(20.dp))
                                         }
                                     }
@@ -622,13 +722,14 @@ fun MealsScreen(
                             }
 
                             if (slotEntries.isEmpty()) {
-                                Text("Nothing logged yet — scan a barcode, copy yesterday, or add a Halal recipe.", color = TextMuted, fontSize = 11.sp)
+                                Text("Nothing logged yet. Search, scan a barcode, or copy this meal from the day before.", color = TextMuted, fontSize = 11.sp)
                             } else {
                                 slotEntries.forEach { item ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(SurfaceElevated, RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !item.isImported) { editingEntry = item }
                                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
@@ -688,12 +789,76 @@ fun MealsScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    vm.saveSlotAsCustomMeal(saveMealNameDraft, slot)
+                    vm.saveSlotAsCustomMeal(saveMealNameDraft, slot, selectedDateKey)
                     saveMealSlotDialog = null
                 }) { Text("Save Meal") }
             },
             dismissButton = {
                 TextButton(onClick = { saveMealSlotDialog = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    editingEntry?.let { entry ->
+        EditFoodEntryDialog(
+            entry = entry,
+            onDismiss = { editingEntry = null },
+            onSave = { factor, slot ->
+                vm.updateNutritionEntry(entry.id, factor, slot)
+                editingEntry = null
+            },
+            onDelete = {
+                vm.deleteNutritionEntry(entry.id)
+                editingEntry = null
+            },
+        )
+    }
+    pendingMeal?.let { meal ->
+        LogToMealDialog(
+            title = meal.name,
+            detail = "${meal.items.size} items • ${meal.totalCalories} kcal • ${meal.totalProtein.toInt()}g protein",
+            onDismiss = { pendingMeal = null },
+            onLog = { slot, _ ->
+                vm.logCustomMeal(meal, slot, selectedDateKey)
+                pendingMeal = null
+            },
+        )
+    }
+    pendingFood?.let { prod ->
+        val one = com.ironpulse.app.data.NutritionEngine.scaleProductByGrams(prod, prod.servingGrams)
+        LogToMealDialog(
+            title = prod.name,
+            detail = "${prod.servingGrams.toInt()}g • ${one.calories} kcal • ${one.proteinGrams.toInt()}g protein",
+            portionsLabel = "× ${prod.servingGrams.toInt()}g",
+            onDismiss = { pendingFood = null },
+            onLog = { slot, portions ->
+                vm.logScannedFood(prod, prod.servingGrams * portions, slot, "favorite", selectedDateKey)
+                pendingFood = null
+            },
+        )
+    }
+    pendingRecipe?.let { recipe ->
+        val one = com.ironpulse.app.data.NutritionEngine.recipePortionMacros(recipe, 1.0)
+        LogToMealDialog(
+            title = recipe.name,
+            detail = "Per portion: ${one.calories} kcal • ${one.proteinGrams.toInt()}g protein",
+            portionsLabel = "portions",
+            onDismiss = { pendingRecipe = null },
+            onLog = { slot, portions ->
+                vm.logUserRecipe(recipe, portions, slot, selectedDateKey)
+                pendingRecipe = null
+            },
+        )
+    }
+    if (recipeBuilderOpen) {
+        RecipeBuilderDialog(
+            initial = recipeBeingEdited,
+            quickPicks = (favoriteFoods + recentFoods).distinctBy { it.barcode + "|" + it.name.lowercase() },
+            onSearch = { vm.searchFoodProducts(it) },
+            onDismiss = { recipeBuilderOpen = false },
+            onSave = { recipe ->
+                vm.saveUserRecipe(recipe)
+                recipeBuilderOpen = false
             },
         )
     }

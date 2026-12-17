@@ -346,7 +346,7 @@ class BarcodeScannerDialogUiTest {
                 MealsScreen(
                     vm = vm,
                     initialSubTab = 0,
-                    onOpenScanner = { mode, slot -> openedRequests.add(mode to slot) },
+                    onOpenScanner = { mode, slot, _ -> openedRequests.add(mode to slot) },
                 )
             }
         ) {
@@ -356,7 +356,9 @@ class BarcodeScannerDialogUiTest {
                 .performClick()
             pumpFrames()
 
-            assertEquals(listOf(0 to "snacks"), openedRequests)
+            // The hero buttons open on the meal for the time of day.
+            val slotNow = com.ironpulse.app.data.NutritionEngine.mealSlotForHour(java.time.LocalTime.now().hour)
+            assertEquals(listOf(0 to slotNow), openedRequests)
 
             composeRule.onNodeWithText("Search")
                 .safeScrollTo()
@@ -364,7 +366,7 @@ class BarcodeScannerDialogUiTest {
                 .performClick()
             pumpFrames()
 
-            assertEquals(listOf(0 to "snacks", 1 to "snacks"), openedRequests)
+            assertEquals(listOf(0 to slotNow, 1 to slotNow), openedRequests)
         }
     }
 

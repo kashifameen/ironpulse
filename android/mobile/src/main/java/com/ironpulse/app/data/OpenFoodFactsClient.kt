@@ -1,6 +1,7 @@
 package com.ironpulse.app.data
 
 import com.ironpulse.shared.AppSettings
+import com.ironpulse.shared.FoodServing
 import com.ironpulse.shared.ScannedFoodProduct
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,8 +19,10 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import okhttp3.Credentials
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -39,6 +42,13 @@ import kotlin.math.roundToInt
  * 7. Edamam Food Database API v2 (900K+ foods — optional App ID + Key)
  * 8. UPCitemdb Fallback (free 100/day product name/brand/photo lookup -> prompts Label OCR!)
  */
+/** FatSecret extras available with the keys in use. */
+data class FoodAddOns(
+    val suggestions: Boolean = false,
+    val describe: Boolean = false,
+    val photo: Boolean = false,
+)
+
 class OpenFoodFactsClient(
     client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -55,6 +65,15 @@ class OpenFoodFactsClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val http: OkHttpClient = client
+
+    /** Recognising a meal takes the server up to ~30 s, far longer than a barcode lookup. */
+    private val slowHttp: OkHttpClient by lazy {
+        client.newBuilder()
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val tokenLock = Any()
     private val fatSecretTokenCache = HashMap<String, Pair<String, Long>>()
@@ -148,9 +167,13 @@ class OpenFoodFactsClient(
                 val offDeferred = async { runCatchingNonCancel { searchOpenFoodFacts(q) }.getOrDefault(emptyList()) }
                 val usdaDeferred = async { runCatchingNonCancel { searchUsdaFoods(q, settings.usdaApiKey.trim()) }.getOrDefault(emptyList()) }
                 val fsDeferred = async {
-                    if (settings.useServerBarcodeProxy && sanitizeBaseUrl(settings.serverUrl) != null) {
+                    val viaProxy = if (settings.useServerBarcodeProxy && sanitizeBaseUrl(settings.serverUrl) != null) {
                         runCatchingNonCancel { searchFatSecretViaProxy(q, settings) }.getOrDefault(emptyList())
                     } else emptyList()
+                    // With the proxy off or empty-handed, the app's own FatSecret keys are used directly.
+                    viaProxy.ifEmpty {
+                        runCatchingNonCancel { searchFatSecretDirect(q, settings) }.getOrDefault(emptyList())
+                    }
                 }
                 val nixDeferred = async {
                     if (nixId.isNotEmpty() && nixKey.isNotEmpty()) {
@@ -569,13 +592,9 @@ class OpenFoodFactsClient(
     private fun searchFatSecretViaProxy(query: String, settings: AppSettings): List<ScannedFoodProduct> {
         val proxyBase = sanitizeBaseUrl(settings.serverUrl) ?: return emptyList()
         val encoded = encodeQueryParam(query)
-        val url = "$proxyBase/api/v1/nutrition/fatsecret/search?q=$encoded&limit=6"
-        val builder = Request.Builder().url(url).get()
-        val cleanClientId = sanitizeHeaderValue(settings.fatSecretClientId)
-        val cleanClientSecret = sanitizeHeaderValue(settings.fatSecretClientSecret)
-        if (cleanClientId.isNotEmpty()) builder.header("X-FatSecret-Client-Id", cleanClientId)
-        if (cleanClientSecret.isNotEmpty()) builder.header("X-FatSecret-Client-Secret", cleanClientSecret)
-        applyProxyAuth(builder, settings)
+        val region = encodeQueryParam(normalizeRegion(settings.fatSecretRegion))
+        val url = "$proxyBase/api/v1/nutrition/fatsecret/search?q=$encoded&limit=12&region=$region"
+        val builder = proxyRequest(url, settings).get()
         return http.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return@use emptyList()
             val root = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: return@use emptyList()
@@ -587,6 +606,153 @@ class OpenFoodFactsClient(
                 }.getOrNull()
             }
         }
+    }
+
+    /** A request to the IronPulse server's FatSecret proxy, carrying the user's own keys and login. */
+    private fun proxyRequest(url: String, settings: AppSettings): Request.Builder {
+        val builder = Request.Builder().url(url)
+        val cleanClientId = sanitizeHeaderValue(settings.fatSecretClientId)
+        val cleanClientSecret = sanitizeHeaderValue(settings.fatSecretClientSecret)
+        if (cleanClientId.isNotEmpty()) builder.header("X-FatSecret-Client-Id", cleanClientId)
+        if (cleanClientSecret.isNotEmpty()) builder.header("X-FatSecret-Client-Secret", cleanClientSecret)
+        applyProxyAuth(builder, settings)
+        return builder
+    }
+
+    /** FatSecret search with the app's own keys: one v3 call on Premier, else v1 plus details. */
+    private fun searchFatSecretDirect(query: String, settings: AppSettings): List<ScannedFoodProduct> {
+        val token = sanitizeHeaderValue(
+            fetchFatSecretOAuthToken(settings.fatSecretClientId, settings.fatSecretClientSecret) ?: return emptyList(),
+        )
+        if (token.isEmpty()) return emptyList()
+        val apiBase = fatSecretApiBaseUrl.trim().trimEnd('/')
+        val q = encodeQueryParam(query)
+
+        fun get(url: String): JsonObject? = runCatchingNonCancel {
+            val req = Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else parseJsonObjectOrNull(resp.body?.string().orEmpty())
+            }
+        }.getOrNull()
+
+        fun foodsOf(node: JsonElement?): List<JsonObject> = when (node) {
+            is JsonArray -> node.mapNotNull { it.asObjectOrNull() }
+            is JsonObject -> listOf(node)
+            else -> emptyList()
+        }
+
+        val v3 = get("$apiBase/rest/foods/search/v3?search_expression=$q&max_results=12&flag_default_serving=true&format=json")
+        val v3Foods = foodsOf(v3?.obj("foods_search")?.obj("results")?.get("food"))
+        if (v3Foods.isNotEmpty()) {
+            return v3Foods.mapNotNull { parseFatSecretFoodResponse("", JsonObject(mapOf("food" to it))) }
+        }
+
+        val v1 = get("$apiBase/rest/foods/search/v1?search_expression=$q&max_results=6&format=json")
+        return foodsOf(v1?.obj("foods")?.get("food")).take(5).mapNotNull { item ->
+            val id = item.str("food_id") ?: return@mapNotNull null
+            get("$apiBase/rest/food/v4?food_id=${encodeQueryParam(id)}&format=json")
+                ?.let { parseFatSecretFoodResponse("", it) }
+        }
+    }
+
+    /** Which FatSecret extras the keys in use allow (search suggestions, describe a meal, meal photo). */
+    suspend fun foodAddOns(settings: AppSettings): FoodAddOns = withContext(Dispatchers.IO) {
+        val proxyBase = (if (settings.useServerBarcodeProxy) sanitizeBaseUrl(settings.serverUrl) else null)
+            ?: return@withContext FoodAddOns()
+        runCatchingNonCancel {
+            val req = proxyRequest("$proxyBase/api/v1/nutrition/fatsecret/status", settings).get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use FoodAddOns()
+                val obj = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: return@use FoodAddOns()
+                FoodAddOns(
+                    suggestions = obj.safeBool("premier_scope") == true,
+                    describe = obj.safeBool("nlp_scope") == true,
+                    photo = obj.safeBool("image_scope") == true,
+                )
+            }
+        }.getOrDefault(FoodAddOns())
+    }
+
+    /** Search suggestions as the user types. Empty on any failure: suggestions are a nicety. */
+    suspend fun autocompleteFoods(query: String, settings: AppSettings): List<String> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.length < 2 || !settings.useServerBarcodeProxy) return@withContext emptyList()
+        val proxyBase = sanitizeBaseUrl(settings.serverUrl) ?: return@withContext emptyList()
+        runCatchingNonCancel {
+            val region = encodeQueryParam(normalizeRegion(settings.fatSecretRegion))
+            val url = "$proxyBase/api/v1/nutrition/fatsecret/autocomplete?q=${encodeQueryParam(q)}&limit=6&region=$region"
+            http.newCall(proxyRequest(url, settings).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val root = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: return@use emptyList()
+                root.arr("suggestions").orEmpty().mapNotNull { it.asStringOrNull()?.trim()?.takeIf(String::isNotEmpty) }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** "2 eggs and a slice of toast" → foods with amounts, ready to review and log. */
+    suspend fun describeMeal(text: String, settings: AppSettings): Result<List<Pair<ScannedFoodProduct, Double>>> =
+        postMealRecognition("describe", """{"text":${JsonPrimitive(text.trim().take(1000))},"region":${JsonPrimitive(normalizeRegion(settings.fatSecretRegion))}}""", settings)
+
+    /** A photo of a plate (base64 JPEG) → foods with amounts, ready to review and log. */
+    suspend fun recogniseMealPhoto(imageB64: String, settings: AppSettings): Result<List<Pair<ScannedFoodProduct, Double>>> =
+        postMealRecognition("photo", """{"image_b64":${JsonPrimitive(imageB64)},"region":${JsonPrimitive(normalizeRegion(settings.fatSecretRegion))}}""", settings)
+
+    private suspend fun postMealRecognition(
+        endpoint: String,
+        jsonBody: String,
+        settings: AppSettings,
+    ): Result<List<Pair<ScannedFoodProduct, Double>>> = withContext(Dispatchers.IO) {
+        runCatchingNonCancel {
+            val proxyBase = (if (settings.useServerBarcodeProxy) sanitizeBaseUrl(settings.serverUrl) else null)
+                ?: error("Turn on the IronPulse server in Settings to use this.")
+            val req = proxyRequest("$proxyBase/api/v1/nutrition/fatsecret/$endpoint", settings)
+                .post(jsonBody.toRequestBody("application/json".toMediaType()))
+                .build()
+            val response = try {
+                slowHttp.newCall(req).execute()
+            } catch (e: java.io.IOException) {
+                error("Couldn't reach the food service. Check your connection and try again.")
+            }
+            response.use { resp ->
+                when (resp.code) {
+                    401 -> error("Sign in to your IronPulse account in Settings to use this.")
+                    413 -> error("That photo is too large. Try again a little further from the plate.")
+                    501 -> error("Your FatSecret plan doesn't include this feature.")
+                }
+                if (!resp.isSuccessful) error("The food service didn't answer (${resp.code}). Try again in a moment.")
+                val root = parseJsonObjectOrNull(resp.body?.string().orEmpty()) ?: error("Unreadable answer from the server.")
+                val items = root.arr("items").orEmpty().mapNotNull { it.asObjectOrNull()?.let(::parseRecognisedFood) }
+                if (items.isEmpty()) error("No foods recognised. Try describing it differently.")
+                items
+            }
+        }
+    }
+
+    /** A recognised food with the amount eaten; per-100g values are derived from that amount. */
+    internal fun parseRecognisedFood(item: JsonObject): Pair<ScannedFoodProduct, Double>? {
+        val name = item.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // Without a metric amount the totals are stored as "per 100" and logged at 100, i.e. unchanged.
+        val grams = item.finiteDouble("grams")?.takeIf { it > 0.0 }?.coerceIn(1.0, 5000.0) ?: 100.0
+        val scale = 100.0 / grams
+        fun per100(key: String): Double = round1((item.finiteDouble(key) ?: 0.0).coerceAtLeast(0.0) * scale)
+        val label = item.str("serving_label")?.trim().orEmpty().ifBlank { "${grams.roundToInt()}g" }
+        val product = ScannedFoodProduct(
+            barcode = "",
+            name = name,
+            brand = item.str("brand").orEmpty(),
+            servingSizeLabel = label,
+            servingGrams = round1(grams),
+            caloriesPer100g = per100("calories"),
+            proteinPer100g = per100("protein"),
+            carbsPer100g = per100("carbs"),
+            fatPer100g = per100("fat"),
+            fiberPer100g = per100("fiber"),
+            sugarPer100g = per100("sugar"),
+            saturatedFatPer100g = per100("saturated_fat"),
+            sodiumMgPer100g = per100("sodium_mg"),
+            sourceDatabase = "FatSecret",
+        )
+        return product to grams
     }
 
     private fun checkFatSecretProxyStatus(settings: AppSettings): String? {
@@ -690,7 +856,8 @@ class OpenFoodFactsClient(
             val unit = s.str("metric_serving_unit")?.lowercase()
             amt != null && abs(amt - 100.0) < 0.01 && (unit == "g" || unit == "ml")
         }
-        val primary = servingsList.first()
+        // Search v3 flags the serving people normally eat; otherwise the first one is used.
+        val primary = servingsList.firstOrNull { it.str("is_default") == "1" } ?: servingsList.first()
         val rawSrvLabel = primary.str("serving_description").orEmpty()
         val primaryGrams = (metricServingGrams(primary)
             ?: extractGramsFromServingLabel(rawSrvLabel)
@@ -718,6 +885,11 @@ class OpenFoodFactsClient(
             saturatedFatPer100g = num("saturated_fat"),
             sodiumMgPer100g = num("sodium"),
             sourceDatabase = "FatSecret",
+            servings = servingsList.mapNotNull { s ->
+                val label = s.str("serving_description")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val grams = (metricServingGrams(s) ?: extractGramsFromServingLabel(label)) ?: return@mapNotNull null
+                FoodServing(label = label.take(40), grams = round1(grams.coerceIn(1.0, 5000.0)))
+            }.distinctBy { it.label.lowercase() }.take(8),
         )
     }
 
