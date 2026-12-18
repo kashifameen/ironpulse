@@ -1268,7 +1268,7 @@
         <div class="btn-grid-3">
           <button class="btn btn-sm ${activeTab === 'csv' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="csv">CSV Import</button>
           <button class="btn btn-sm ${activeTab === 'apple' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="apple">iPhone Health</button>
-          <button class="btn btn-sm ${activeTab === 'android' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="android">Android HC</button>
+          <button class="btn btn-sm ${activeTab === 'android' ? 'btn-cyan' : 'btn-ghost'}" data-mfp-tab="android">Android</button>
         </div>
 
         ${activeTab === 'csv' ? `
@@ -1320,12 +1320,13 @@
 
         ${activeTab === 'android' ? `
           <div class="card stack-sm" style="background:var(--bg-elevated)">
-            <div class="card-eyebrow">ANDROID HEALTH CONNECT (AUTOMATIC)</div>
+            <div class="card-eyebrow">ANDROID APP</div>
             <p class="card-sub" style="line-height:1.55">
-              IronPulse Android (v3.7.0+) automatically reads <strong>MyFitnessPal meals, macros, water &amp; weight</strong> directly from <strong>Android Health Connect</strong> every 30 minutes:<br/><br/>
-              1. Open <strong>MyFitnessPal</strong> → <em>More → Apps &amp; Devices → Health Connect</em> → enable <strong>Write Nutrition, Hydration &amp; Weight</strong>.<br/>
-              2. Open <strong>IronPulse Android</strong> → <em>Settings → Health Connect</em> → tap <strong>Grant Permissions</strong> (allow Nutrition, Hydration &amp; Weight).<br/>
-              3. Every meal you log in MyFitnessPal will automatically populate your IronPulse <strong>Meals</strong>, <strong>Home Screen Macros Widget</strong>, and <strong>Web App</strong>!
+              On Android, food is logged in the <strong>IronPulse app itself</strong> (search, barcode, serving sizes, favourites, recipes), so MyFitnessPal is not needed. On many phones MyFitnessPal does not appear as a source in Health Connect at all.<br/><br/>
+              1. Update <strong>IronPulse Android</strong> to <strong>v3.12.0 or later</strong> (open the app → <em>Update Available</em>).<br/>
+              2. Open <em>Settings → Health Connect</em> → tap <strong>Allow everything in Health Connect</strong>, then <strong>Allow all</strong> on Android's screen. This brings in steps, heart rate, sleep and weight, and sends your workouts, food and water to Health Connect.<br/>
+              3. Prefer MyFitnessPal's diary? In the app set <em>Settings → Health Connect → Food diary source</em> to <strong>MyFitnessPal</strong>. That only works if MyFitnessPal shows up in Health Connect on your phone; otherwise use <strong>CSV Import</strong> here.<br/><br/>
+              Food logged in the Android app stays on the phone; it does not appear on this website.
             </p>
           </div>
         ` : ''}

@@ -39,3 +39,13 @@ def test_clean_cooking_embedded_served_and_health_intact():
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
+
+
+def test_android_instructions_match_the_current_app():
+    js = client.get("/js/app.js")
+    assert js.status_code == 200
+    # The old page told people to tap a button the app no longer has, on a version long gone.
+    assert "v3.7.0+" not in js.text
+    assert "Grant Permissions" not in js.text
+    assert "Allow everything in Health Connect" in js.text
+
