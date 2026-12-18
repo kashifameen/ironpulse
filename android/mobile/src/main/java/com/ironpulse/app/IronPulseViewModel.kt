@@ -712,12 +712,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         // Settings saved before the food-source setting existed don't name it, and those installs
         // were importing from MyFitnessPal: don't let the new default switch a working import off.
         val savedSource = if (store.savedSettingsHaveKey("foodSource") == false) FoodSource.MYFITNESSPAL else current.foodSource
-        val next = current.copy(
-            foodSourceMigrated = true,
-            foodSource = chooseFoodSourceOnUpgrade(savedSource, _nutritionLogs.value),
-        )
-        _settings.value = next
-        persist { store.saveSettings(next) }
+        val source = chooseFoodSourceOnUpgrade(savedSource, _nutritionLogs.value)
+        // Written straight away and merged into the saved file. A queued save of this snapshot
+        // would overwrite any setting changed before the background writer got to it.
+        _settings.value = store.updateSettingsAtomic { it.copy(foodSourceMigrated = true, foodSource = source) }
     }
 
     fun todayNutritionEntries(): List<NutritionLogEntry> {
