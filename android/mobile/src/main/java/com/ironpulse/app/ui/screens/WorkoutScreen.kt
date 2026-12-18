@@ -190,6 +190,11 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                 }
                 context.startActivity(Intent.createChooser(share, "Share Workout Recap"))
             },
+            onShareCard = {
+                com.ironpulse.app.ui.components.WorkoutShareCard.share(
+                    context, doneWk, settings.weightUnit, vm.buildWorkoutShareText(doneWk),
+                )
+            },
             onSaveAsRoutine = { vm.convertWorkoutToRoutine(doneWk) },
             onDismiss = { vm.dismissFinishedSummary() },
         )
@@ -1607,6 +1612,7 @@ private fun WorkoutSummaryDialog(
     showOpenFood: Boolean = false,
     openFoodLabel: String = "Log it now",
     onShare: () -> Unit,
+    onShareCard: () -> Unit = {},
     onSaveAsRoutine: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1678,6 +1684,7 @@ private fun WorkoutSummaryDialog(
             ) { Text("Awesome!", color = Color.Black, fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
+            OutlinedButton(onClick = onShareCard) { Text("Share card") }
             OutlinedButton(onClick = onShare) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))

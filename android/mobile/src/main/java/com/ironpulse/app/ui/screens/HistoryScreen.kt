@@ -668,6 +668,21 @@ fun HistoryScreen(
                     )
                 }
 
+                // Same recap as a picture; the plain-text share stays below.
+                OutlinedButton(
+                    onClick = {
+                        com.ironpulse.app.ui.components.WorkoutShareCard.share(
+                            context, wk, settings.weightUnit, vm.buildWorkoutShareText(wk),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share card", fontWeight = FontWeight.Bold)
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {

@@ -30,6 +30,7 @@ object StoreSyncBus {
         "com.ironpulse.app.widget.HabitsWidgetProvider",
         "com.ironpulse.app.widget.BiometricsWidgetProvider",
         "com.ironpulse.app.widget.QuickLogWidgetProvider",
+        "com.ironpulse.app.widget.TrainingWidgetProvider",
     )
 
     /**

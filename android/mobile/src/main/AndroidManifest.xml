@@ -165,6 +165,18 @@
         </receiver>
 
         <receiver
+            android:name=".widget.TrainingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_training_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_training_info" />
+        </receiver>
+
+        <receiver
             android:name=".widget.HabitsWidgetProvider"
             android:exported="true"
             android:label="@string/widget_habits_label">

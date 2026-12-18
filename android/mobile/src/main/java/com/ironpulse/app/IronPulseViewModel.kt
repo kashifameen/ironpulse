@@ -2608,6 +2608,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             ActiveWorkoutWidgetCache.update(null)
         }
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(getApplication()) }
+        // The training widget reads history from disk, so it is redrawn once the queued saves have landed.
+        persist { runCatching { IronPulseWidgetUpdater.refreshTrainingWidgets(getApplication()) } }
     }
 
     private fun startElapsedClock() {

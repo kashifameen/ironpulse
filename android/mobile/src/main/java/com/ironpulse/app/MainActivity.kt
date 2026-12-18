@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     private fun consumeDeepLinkIntent(intent: Intent?) {
         val dest = intent?.getStringExtra(IronPulseDeepLinks.EXTRA_DEEP_LINK)?.takeIf { it.isNotBlank() } ?: return
+        if (IronPulseDeepLinks.isReplayedStartLink(intent, dest)) return
         _pendingDeepLink.value = deepLinkNonce.incrementAndGet() to dest
         intent.removeExtra(IronPulseDeepLinks.EXTRA_DEEP_LINK)
     }
@@ -177,6 +178,10 @@ private fun IronPulseApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 vm.reloadExternalChanges()
                 runCatching { IronPulseWidgetUpdater.refreshAll(context) }
+            }
+            // Plan and routine edits made in the app reach the training widget when the user leaves.
+            if (event == Lifecycle.Event.ON_STOP) {
+                runCatching { IronPulseWidgetUpdater.refreshTrainingWidgets(context) }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -250,6 +255,15 @@ private fun IronPulseApp(
                 showWidgetsStudio = false
                 showExercisesOverlay = false
                 selectedTab = 0
+            }
+            else -> if (dest.startsWith(IronPulseDeepLinks.DEST_START_ROUTINE)) {
+                // Training widget's Start button: begin that routine unless a workout is already running.
+                showSettings = false
+                showWidgetsStudio = false
+                showExercisesOverlay = false
+                IronPulseDeepLinks.routineToStart(dest, vm.activePlan.value, vm.workout.value.isActive)
+                    ?.let { vm.startWorkoutFromRoutine(it) }
+                selectedTab = 1
             }
         }
         onConsumeDeepLink()
