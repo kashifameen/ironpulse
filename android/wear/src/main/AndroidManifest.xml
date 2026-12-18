@@ -39,6 +39,29 @@
                     android:host="*"
                     android:pathPrefix="/ironpulse" />
             </intent-filter>
+            <!-- Routine list from the phone, so the tile stays current while the app is closed. -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:path="/ironpulse/routines" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".NextRoutineTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="@string/tile_next_routine_label"
+            android:description="@string/tile_next_routine_description"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_launcher" />
         </service>
     </application>
 </manifest>
