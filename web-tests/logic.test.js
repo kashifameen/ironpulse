@@ -179,6 +179,14 @@ test('weight trend smooths weigh-ins and reads newest-first lists', () => {
     { dateKey: '2026-12-01', weightKg: 0 },
   ]);
   assert.deepEqual(trend.map((p) => p.trend), [80, 80, 80.25]);
+
+  // Two weigh-ins on one day: only the later one (listed first) counts.
+  const sameDay = L.weightTrend([
+    { dateKey: '2026-12-05', weightKg: 81 },
+    { dateKey: '2026-12-05', weightKg: 88 },
+    { dateKey: '2026-12-01', weightKg: 80 },
+  ]);
+  assert.deepEqual(sameDay.map((p) => p.raw), [80, 81]);
 });
 
 test('adaptive target needs data, then follows intake and weight change', () => {
@@ -202,6 +210,33 @@ test('adaptive target needs data, then follows intake and weight change', () => 
   });
   assert.ok(losing.tdee > steady.tdee, 'losing weight on the same intake means a higher burn');
   assert.ok(losing.weeklyDeltaKg < 0);
+});
+
+test('adaptive target ignores scale noise: weigh-ins must be a week apart and recent', () => {
+  const logs = [];
+  for (let d = 1; d <= 14; d += 1) logs.push({ dateKey: `2026-12-${String(d).padStart(2, '0')}`, calories: 2600 });
+  const ask = (measurements, todayKey = '2026-12-15') =>
+    L.adaptiveExpenditure({ measurements, logs, todayKey, formulaTdee: 2600, goalDelta: -450 });
+
+  // A kilo up overnight is water, not 7,700 kcal of surplus.
+  const overnight = ask([{ dateKey: '2026-12-14', weightKg: 81 }, { dateKey: '2026-12-13', weightKg: 80 }]);
+  assert.equal(overnight.hasEnoughData, false);
+  assert.equal(overnight.suggestedCalories, 2150);
+
+  // A mistyped weigh-in that was corrected the same day must not count.
+  const typo = ask([{ dateKey: '2026-12-14', weightKg: 81 }, { dateKey: '2026-12-14', weightKg: 88 }, { dateKey: '2026-12-09', weightKg: 82 }]);
+  assert.equal(typo.hasEnoughData, false);
+  assert.equal(typo.weighIns, 2);
+
+  // Old weigh-ins say nothing about this month's food.
+  const stale = ask([{ dateKey: '2026-10-10', weightKg: 80 }, { dateKey: '2026-10-01', weightKg: 80 }]);
+  assert.equal(stale.hasEnoughData, false);
+  const farApart = ask([{ dateKey: '2026-12-14', weightKg: 80 }, { dateKey: '2026-08-01', weightKg: 90 }]);
+  assert.equal(farApart.hasEnoughData, false);
+
+  const week = ask([{ dateKey: '2026-12-14', weightKg: 80 }, { dateKey: '2026-12-07', weightKg: 80 }]);
+  assert.equal(week.hasEnoughData, true);
+  assert.equal(week.tdee, 2600);
 });
 
 test('weekly food stats average only the days with food logged', () => {
@@ -241,6 +276,12 @@ test('server food answers become a per-100g product with named servings', () => 
   const single = L.parseFatSecretFood({ food: { food_name: 'Milk', servings: { serving: { serving_description: '1 cup (250 ml)', calories: '160', protein: '8' } } } });
   assert.equal(single.servingGrams, 250);
   assert.equal(single.caloriesPer100g, 64);
+
+  // A serving lighter than 5 g keeps its real weight in the maths.
+  const sugar = L.parseFatSecretFood({ food: { food_name: 'Sugar', servings: { serving: { serving_description: '1 tsp', metric_serving_amount: '4.000', metric_serving_unit: 'g', calories: '16', carbohydrate: '4' } } } });
+  assert.equal(sugar.caloriesPer100g, 400);
+  assert.equal(sugar.servingGrams, 4);
+  assert.equal(L.scaleProduct(sugar, 4).calories, 16);
   assert.equal(L.parseFatSecretFood({ name: 'old flat shape' }), null);
   assert.equal(L.parseFatSecretFood({ food: { food_name: 'No servings' } }), null);
 });

@@ -1,6 +1,21 @@
 (() => {
   'use strict';
 
+  // A page cached before logic.js existed does not load it: fetch it, then run this file again.
+  if (!window.IronPulseLogic) {
+    if (window.ironPulseLogicAsked) return;
+    window.ironPulseLogicAsked = true;
+    const logic = document.createElement('script');
+    logic.src = '/js/logic.js';
+    logic.onload = () => {
+      const again = document.createElement('script');
+      again.src = '/js/app.js';
+      document.head.appendChild(again);
+    };
+    document.head.appendChild(logic);
+    return;
+  }
+
   const L = window.IronPulseLogic;
 
   const STORAGE_KEY = 'ironpulse_pwa_state_v1';
@@ -86,6 +101,7 @@
       activeWorkout: null,
       history: [],
       measurements: [],
+      hiddenSynced: [], // foods from the account that were deleted here
       fitbit: null,
       fitbitHistory: [],
       recipes: [],
@@ -114,6 +130,7 @@
         reminders: Array.isArray(parsed.reminders) ? parsed.reminders : base.reminders,
         plan: parsed.plan && Array.isArray(parsed.plan.routines) ? parsed.plan : base.plan,
         recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
+        hiddenSynced: Array.isArray(parsed.hiddenSynced) ? parsed.hiddenSynced : [],
         settings: { ...base.settings, ...(parsed.settings || {}) },
       };
     } catch (_) {
@@ -132,7 +149,9 @@
   let restInterval = null;
   let restRemaining = 0;
   let elapsedInterval = null;
-  let mealsDateKey = todayKey(); // the day the Meals tab is showing
+  let mealsPastDay = null; // an earlier day chosen on the Meals tab; null follows today
+  const mealsDay = () => (mealsPastDay && mealsPastDay < todayKey() ? mealsPastDay : todayKey());
+  let renderedDay = '';
   let editingRoutineId = null; // routine open in the plan editor
 
   function saveState() {
@@ -833,19 +852,26 @@
   }
 
   // ==================== MODALS ====================
-  function openModal(html, onBind) {
+  // The window that drew the current modal, so a slow answer cannot redraw over a different one.
+  let modalOwner = null;
+
+  /** opts.owner: token for [modalOwner]. opts.onBackdrop: runs instead of closing on an outside tap. */
+  function openModal(html, onBind, opts = {}) {
     stopActiveScanner();
+    modalOwner = opts.owner || null;
     const root = document.getElementById('modal-root');
     root.innerHTML = `<div class="modal-sheet">${html}</div>`;
     root.classList.remove('hidden');
     root.onclick = (e) => {
-      if (e.target === root) closeModal();
+      if (e.target !== root) return;
+      if (opts.onBackdrop) opts.onBackdrop(); else closeModal();
     };
     if (onBind) onBind(root);
   }
 
   function closeModal() {
     stopActiveScanner();
+    modalOwner = null;
     const root = document.getElementById('modal-root');
     root.classList.add('hidden');
     root.innerHTML = '';
@@ -1198,13 +1224,15 @@
       const existingKeys = new Set(
         state.nutritionLogs.map((e) => e.externalId || e.id)
       );
+      const hidden = new Set(state.hiddenSynced || []);
       let added = 0;
       rows.forEach((r) => {
         const key = r.external_id || `srv_${r.id}`;
+        if (hidden.has(key)) return; // deleted here
         if (existingKeys.has(key)) {
           // Update macros if daily Apple Health summary changed
           const idx = state.nutritionLogs.findIndex((e) => (e.externalId || e.id) === key);
-          if (idx >= 0) {
+          if (idx >= 0 && !state.nutritionLogs[idx].editedHere) {
             state.nutritionLogs[idx].calories = Math.round(Number(r.calories) || 0);
             state.nutritionLogs[idx].protein = Math.round(Number(r.protein_g) || 0);
             state.nutritionLogs[idx].carbs = Math.round(Number(r.carbs_g) || 0);
@@ -1558,9 +1586,13 @@
     let searchQuery = '';
     let searched = false;
     let suggestSeq = 0;
+    let searchSeq = 0;
     const dateKey = opts.dateKey || todayKey();
     const onPick = opts.onPick || null;
     const close = () => { if (opts.onCancel) opts.onCancel(); else closeModal(); };
+    const me = {};
+    const modalOpts = { owner: me, onBackdrop: close };
+    const showing = () => modalOwner === me; // false once closed or replaced by another window
     const dayNote = dateKey === todayKey() ? '' : ` (${L.dayLabel(dateKey, todayKey())})`;
 
     const finish = (item, product) => {
@@ -1654,7 +1686,7 @@
             const s = L.scaleProduct(prod, grams);
             finish({ name: prod.name, brand: prod.brand || '', grams: Math.round(grams * 10) / 10, ...s }, prod);
           };
-        });
+        }, modalOpts);
         return;
       }
 
@@ -1769,6 +1801,7 @@
             statusEl.textContent = `Looking up ${code} across databases...`;
             try {
               const prod = await lookupBarcodeWaterfall(code);
+              if (!showing()) return;
               playBeep();
               selectedProduct = prod;
               renderScannerModal();
@@ -1816,10 +1849,14 @@
             if (q.length < 2) return;
             searchQuery = q;
             suggestSeq += 1; // drop suggestions still on their way
+            const seq = (searchSeq += 1);
             root.querySelector('#search-results').innerHTML = '<p class="card-sub">Searching databases...</p>';
-            searchResults = await searchFoodsMultiDb(q);
+            const found = await searchFoodsMultiDb(q);
+            // An older search finishing late must not swap the foods behind the rows on screen.
+            if (seq !== searchSeq || !showing()) return;
+            searchResults = found;
             searched = true;
-            if (tab === 'search' && !selectedProduct && searchQuery === q) renderScannerModal();
+            if (tab === 'search' && !selectedProduct) renderScannerModal();
           };
           root.querySelector('#btn-food-search').onclick = runSearch;
           input.onkeydown = (e) => { if (e.key === 'Enter') runSearch(); };
@@ -1827,7 +1864,7 @@
           input.oninput = () => {
             clearTimeout(suggestTimer);
             const typed = input.value;
-            if (searched && !typed.trim()) { searched = false; searchResults = []; searchQuery = ''; renderScannerModal(); return; }
+            if (searched && !typed.trim()) { searched = false; searchSeq += 1; searchResults = []; searchQuery = ''; renderScannerModal(); return; }
             suggestTimer = setTimeout(async () => {
               const seq = (suggestSeq += 1);
               const list = await fetchFoodSuggestions(typed);
@@ -1892,7 +1929,7 @@
             };
           });
         }
-      });
+      }, modalOpts);
     }
     renderScannerModal();
   }
@@ -1978,7 +2015,7 @@
           showToast(`Saved ${draft.name}`);
           done();
         };
-      });
+      }, { onBackdrop: done });
     };
     draw();
   }
@@ -1989,16 +2026,24 @@
     if (!entry) return;
     // Foods with a known weight are edited in grams; everything else by number of portions
     const byGrams = !!entry.product && Number(entry.grams) > 0;
-    const baseAmount = byGrams ? Number(entry.grams) : 1;
+    // Always worked out from the source (the food per 100 g, or one portion as first logged),
+    // never from the last rounded result, so changing the amount back gives the same numbers back.
+    const onePortion = entry.perPortion || {
+      calories: Number(entry.calories) || 0,
+      protein: Number(entry.protein) || 0,
+      carbs: Number(entry.carbs) || 0,
+      fat: Number(entry.fat) || 0,
+    };
+    const baseAmount = byGrams ? Number(entry.grams) : (entry.perPortion && Number(entry.portions) > 0 ? Number(entry.portions) : 1);
     let amount = baseAmount;
     let slot = entry.mealSlot || 'snacks';
     const scaled = () => {
-      const f = amount / baseAmount;
+      if (byGrams) return L.scaleProduct(entry.product, amount);
       return {
-        calories: Math.round((Number(entry.calories) || 0) * f),
-        protein: Math.round((Number(entry.protein) || 0) * f * 10) / 10,
-        carbs: Math.round((Number(entry.carbs) || 0) * f * 10) / 10,
-        fat: Math.round((Number(entry.fat) || 0) * f * 10) / 10,
+        calories: Math.round(onePortion.calories * amount),
+        protein: Math.round(onePortion.protein * amount * 10) / 10,
+        carbs: Math.round(onePortion.carbs * amount * 10) / 10,
+        fat: Math.round(onePortion.fat * amount * 10) / 10,
       };
     };
     const line = (m) => `${m.calories} kcal • ${m.protein}g P • ${m.carbs}g C • ${m.fat}g F`;
@@ -2040,13 +2085,19 @@
       });
       root.querySelector('#edit-delete').onclick = () => {
         state.nutritionLogs = state.nutritionLogs.filter((e) => e.id !== entryId);
+        // A food that came from the account stays deleted when the account is read again
+        if (entry.externalId) state.hiddenSynced = [entry.externalId, ...(state.hiddenSynced || [])].slice(0, 500);
         saveState();
         closeModal();
         render();
       };
       root.querySelector('#edit-save').onclick = () => {
-        Object.assign(entry, scaled(), { mealSlot: slot });
+        const amountChanged = amount !== baseAmount;
+        if (amountChanged) Object.assign(entry, scaled());
+        entry.mealSlot = slot;
         if (byGrams) entry.grams = Math.round(amount * 10) / 10;
+        else if (amountChanged) { entry.perPortion = onePortion; entry.portions = amount; }
+        if (amountChanged && entry.externalId) entry.editedHere = true; // the account's copy no longer overwrites it
         saveState();
         closeModal();
         render();
@@ -2055,7 +2106,7 @@
       const again = root.querySelector('#edit-again');
       if (again) {
         again.onclick = () => {
-          const { id, externalId, source, ...rest } = entry;
+          const { id, externalId, source, editedHere, perPortion, portions, ...rest } = entry;
           addFoodEntry({ ...rest, ...scaled(), dateKey: todayKey(), mealSlot: slot, grams: byGrams ? Math.round(amount * 10) / 10 : entry.grams });
           closeModal();
           render();
@@ -2074,8 +2125,12 @@
       const days = s.trainingWeekdays || [];
       const adaptive = getAdaptive();
       const t = getMacroTargets();
-      const trainT = L.macroTargets(state.profile, { carbCycling: true, isTrainingDay: true, trainingDaysPerWeek: days.length });
-      const restT = L.macroTargets(state.profile, { carbCycling: true, isTrainingDay: false, trainingDaysPerWeek: days.length });
+      const adaptiveCalories = s.adaptiveTarget && adaptive.hasEnoughData ? adaptive.suggestedCalories : null;
+      const dayTarget = (training) => L.macroTargets(state.profile, {
+        adaptiveCalories, carbCycling: true, isTrainingDay: training, trainingDaysPerWeek: days.length,
+      });
+      const trainT = dayTarget(true);
+      const restT = dayTarget(false);
       openModal(`
         <div class="row-between">
           <div>
@@ -2094,7 +2149,7 @@
             <div>
               <strong>More carbs on training days</strong>
               <p class="card-sub">${days.length > 0 && days.length < 7
-                ? `Training days ${trainT.calories} kcal, rest days ${restT.calories} kcal. The week's total stays the same.`
+                ? `Training days ${trainT.calories.toLocaleString()} kcal, rest days ${restT.calories.toLocaleString()} kcal. The week's total stays the same.`
                 : 'Pick between 1 and 6 training days to use this.'}</p>
             </div>
             <button class="btn btn-sm ${s.carbCycling ? 'btn-primary' : 'btn-ghost'}" id="tg-cycle">${s.carbCycling ? 'On' : 'Off'}</button>
@@ -2107,7 +2162,7 @@
               <strong>Learn from my weight and food</strong>
               <p class="card-sub">${adaptive.hasEnoughData
                 ? `You burn about ${adaptive.tdee.toLocaleString()} kcal a day (formula says ${Math.round(L.macroTargets(state.profile).tdee).toLocaleString()}). Trend weight ${adaptive.trendWeight} kg, ${adaptive.weeklyDeltaKg >= 0 ? '+' : ''}${adaptive.weeklyDeltaKg} kg a week. Suggested target ${adaptive.suggestedCalories.toLocaleString()} kcal.`
-                : `Needs 2 weigh-ins and 3 full days of logged food. So far: ${adaptive.weighIns} weigh-in${adaptive.weighIns === 1 ? '' : 's'}, ${adaptive.daysLogged} day${adaptive.daysLogged === 1 ? '' : 's'}. Until then the formula is used.`}</p>
+                : `Needs 3 full days of logged food and two weigh-ins one to four weeks apart, the latest in the last two weeks. So far: ${adaptive.weighIns} weigh-in${adaptive.weighIns === 1 ? '' : 's'}, ${adaptive.daysLogged} day${adaptive.daysLogged === 1 ? '' : 's'}. Until then the formula is used.`}</p>
             </div>
             <button class="btn btn-sm ${s.adaptiveTarget ? 'btn-primary' : 'btn-ghost'}" id="tg-adaptive">${s.adaptiveTarget ? 'On' : 'Off'}</button>
           </div>
@@ -2208,22 +2263,37 @@
             const chosen = res.flatItems[Number(el.dataset.pickSwap)];
             if (!chosen) return;
             const muscle = (chosen.primary_muscles && chosen.primary_muscles[0]) || currentExercise.muscle || '';
-            if (context === 'workout' && state.activeWorkout) {
+            const cardio = isCardioExercise(chosen);
+            const inWorkout = context === 'workout' && state.activeWorkout;
+            // The plan can be edited while a workout is open, so find its exercise by id, not position
+            const oldId = inWorkout ? state.activeWorkout.exercises[exerciseIdx].id : currentExercise.id;
+            if (inWorkout) {
               const old = state.activeWorkout.exercises[exerciseIdx];
+              let sets = old.sets;
+              if (!!old.cardio !== cardio) {
+                // Weight and reps cannot become time and distance (or back): start the sets again
+                const ticked = old.sets.filter((x) => x.done).length;
+                if (ticked && !window.confirm(`${chosen.name} is logged differently, so the ${ticked} set${ticked === 1 ? '' : 's'} you have ticked off for ${old.name} will be cleared. Swap anyway?`)) return;
+                const reps = L.parseRepRange(old.targetReps || 10)[0];
+                sets = old.sets.map(() => blankSet(reps, cardio));
+              }
               state.activeWorkout.exercises[exerciseIdx] = {
                 ...old,
                 id: chosen.id,
                 name: chosen.name,
                 muscle,
                 muscles: chosen.primary_muscles || [],
+                cardio,
+                sets,
               };
             }
             if (alsoUpdatePlan && routineId) {
               state.plan.routines = state.plan.routines.map((r) => {
                 if (r.id !== routineId) return r;
                 const nextEx = [...r.exercises];
-                if (nextEx[exerciseIdx]) {
-                  nextEx[exerciseIdx] = { ...nextEx[exerciseIdx], id: chosen.id, name: chosen.name, muscle, muscles: chosen.primary_muscles || [] };
+                const at = inWorkout ? nextEx.findIndex((e) => e.id === oldId) : exerciseIdx;
+                if (nextEx[at]) {
+                  nextEx[at] = { ...nextEx[at], id: chosen.id, name: chosen.name, muscle, muscles: chosen.primary_muscles || [], cardio };
                 }
                 return { ...r, exercises: nextEx };
               });
@@ -2934,7 +3004,7 @@
 
   function renderMealsTab() {
     const today = todayKey();
-    if (mealsDateKey > today) mealsDateKey = today;
+    const mealsDateKey = mealsDay();
     const viewingToday = mealsDateKey === today;
     const dayName = L.dayLabel(mealsDateKey, today);
     const targets = getMacroTargets(mealsDateKey);
@@ -3262,6 +3332,7 @@
 
   // ==================== MAIN RENDER & BINDING ====================
   function render() {
+    renderedDay = todayKey();
     const main = document.getElementById('main-content');
     const liveBadge = document.getElementById('live-workout-badge');
     liveBadge.classList.toggle('hidden', !state.activeWorkout);
@@ -3404,6 +3475,8 @@
         b.onclick = () => {
           const wk = state.activeWorkout;
           const ex = wk.exercises[Number(b.dataset.exMode)];
+          const filled = ex.sets.filter((x) => x.done || [x.weight, x.minutes, x.distance].some((v) => v !== '' && v != null)).length;
+          if (filled && !window.confirm(`Switching clears the ${filled} set${filled === 1 ? '' : 's'} you have filled in for ${ex.name}. Switch anyway?`)) return;
           ex.cardio = !ex.cardio;
           const reps = L.parseRepRange(ex.targetReps || 10)[0];
           ex.sets = ex.sets.map(() => blankSet(reps, ex.cardio));
@@ -3447,8 +3520,8 @@
       main.querySelectorAll('[data-msub]').forEach((b) => {
         b.onclick = () => { mealsSubTab = b.dataset.msub; render(); };
       });
-      const foodOpts = () => ({ dateKey: mealsDateKey });
-      const defaultSlot = () => (mealsDateKey === todayKey() ? L.mealSlotForHour(new Date().getHours()) : 'snacks');
+      const foodOpts = () => ({ dateKey: mealsDay() });
+      const defaultSlot = () => (mealsDay() === todayKey() ? L.mealSlotForHour(new Date().getHours()) : 'snacks');
       main.querySelectorAll('[data-open-scan]').forEach((b) => {
         b.onclick = () => openBarcodeModal(defaultSlot(), b.dataset.openScan, foodOpts());
       });
@@ -3456,11 +3529,11 @@
       if (btnMfp) btnMfp.onclick = () => openMyFitnessPalModal('csv');
       const btnTargets = main.querySelector('#btn-open-targets');
       if (btnTargets) btnTargets.onclick = openTargetsModal;
-      const goDay = (key) => { mealsDateKey = key > todayKey() ? todayKey() : key; render(); };
+      const goDay = (key) => { mealsPastDay = key >= todayKey() ? null : key; render(); };
       const bPrev = main.querySelector('#meals-prev');
-      if (bPrev) bPrev.onclick = () => goDay(L.addDays(mealsDateKey, -1));
+      if (bPrev) bPrev.onclick = () => goDay(L.addDays(mealsDay(), -1));
       const bNext = main.querySelector('#meals-next');
-      if (bNext) bNext.onclick = () => goDay(L.addDays(mealsDateKey, 1));
+      if (bNext) bNext.onclick = () => goDay(L.addDays(mealsDay(), 1));
       const bToday = main.querySelector('#meals-today');
       if (bToday) bToday.onclick = () => goDay(todayKey());
       main.querySelectorAll('[data-slot-scan]').forEach((b) => {
@@ -3479,11 +3552,11 @@
       });
       main.querySelectorAll('[data-copy-slot]').forEach((b) => {
         b.onclick = () => {
-          const from = getDayNutrition(L.addDays(mealsDateKey, -1)).entries.filter((e) => e.mealSlot === b.dataset.copySlot);
+          const from = getDayNutrition(L.addDays(mealsDay(), -1)).entries.filter((e) => e.mealSlot === b.dataset.copySlot);
           // Oldest first so the copies keep the order they were eaten in
           from.slice().reverse().forEach((e) => {
             const { id, externalId, source, ...rest } = e;
-            addFoodEntry({ ...rest, dateKey: mealsDateKey });
+            addFoodEntry({ ...rest, dateKey: mealsDay() });
           });
           render();
           showToast(`Copied ${from.length} item${from.length === 1 ? '' : 's'}`);
@@ -3491,7 +3564,7 @@
       });
       main.querySelectorAll('[data-save-slot]').forEach((b) => {
         b.onclick = () => {
-          const items = getDayNutrition(mealsDateKey).entries.filter((e) => e.mealSlot === b.dataset.saveSlot);
+          const items = getDayNutrition(mealsDay()).entries.filter((e) => e.mealSlot === b.dataset.saveSlot);
           openRecipeEditor({
             id: `meal_${Date.now()}`,
             name: '',
@@ -3784,6 +3857,14 @@
 
     render();
 
+    // Left open overnight: show the new day when the app comes back to the front
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || todayKey() === renderedDay) return;
+      const modalOpen = !document.getElementById('modal-root').classList.contains('hidden');
+      const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+      if (!modalOpen && !typing) render();
+    });
+
     if (!state.profile.hasCompletedOnboarding) {
       openOnboardingModal();
     }
@@ -3800,5 +3881,6 @@
     }, 30000);
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();

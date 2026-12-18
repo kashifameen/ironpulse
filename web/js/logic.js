@@ -497,13 +497,17 @@
     };
   }
 
-  /** Smoothed weight (25% of each new weigh-in), oldest first. Measurements: { dateKey, weightKg }. */
+  /**
+   * Smoothed weight (25% of each new weigh-in), oldest first, one point a day (the day's latest
+   * weigh-in wins, so a corrected typo does not count twice). Measurements: { dateKey, weightKg }.
+   */
   function weightTrend(measurements) {
-    const rows = (measurements || [])
+    const sorted = (measurements || [])
       .map((m, i) => ({ dateKey: m.dateKey, raw: num(m.weightKg), i }))
       .filter((m) => m.dateKey && m.raw > 0)
       // The website keeps newest first, so within one day the later weigh-in has the lower index.
       .sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : b.i - a.i));
+    const rows = sorted.filter((m, i) => i === sorted.length - 1 || sorted[i + 1].dateKey !== m.dateKey);
     let ema = 0;
     return rows.map((m, i) => {
       ema = i === 0 ? m.raw : 0.25 * m.raw + 0.75 * ema;
@@ -513,9 +517,15 @@
 
   const KCAL_PER_KG = 7700;
 
+  const ADAPTIVE_MIN_SPAN_DAYS = 7;
+  const ADAPTIVE_MAX_SPAN_DAYS = 28;
+  const ADAPTIVE_STALE_DAYS = 14;
+
   /**
    * Real daily burn worked out from what was eaten and how the weight trend moved, blended with
-   * the formula while there is little data. Needs two weigh-ins and three logged days besides today.
+   * the formula while there is little data. Needs three logged days besides today and two
+   * weigh-ins one to four weeks apart, the later one in the last two weeks: a day or two of
+   * scale noise is mostly water, and would swing the answer by hundreds of calories.
    */
   function adaptiveExpenditure({ measurements, logs, todayKey, formulaTdee: formula, goalDelta }) {
     const trend = weightTrend(measurements);
@@ -535,10 +545,13 @@
       weighIns: trend.length,
     };
     if (trend.length < 2 || days.length < 3) return fallback;
+    if (todayKey && daysBetween(latest.dateKey, todayKey) > ADAPTIVE_STALE_DAYS) return fallback;
 
-    const windowStart = addDays(latest.dateKey, -14);
-    const baseline = trend.find((p) => p.dateKey >= windowStart) || trend[0];
-    const span = Math.max(1, daysBetween(baseline.dateKey, latest.dateKey));
+    const newestStart = addDays(latest.dateKey, -ADAPTIVE_MIN_SPAN_DAYS);
+    const oldestStart = addDays(latest.dateKey, -ADAPTIVE_MAX_SPAN_DAYS);
+    const baseline = trend.find((p) => p.dateKey >= oldestStart && p.dateKey <= newestStart);
+    if (!baseline) return fallback;
+    const span = daysBetween(baseline.dateKey, latest.dateKey);
     const delta = latest.trend - baseline.trend;
     const aligned = days.filter((k) => k >= baseline.dateKey && k <= latest.dateKey);
     const used = (aligned.length >= 3 ? aligned : days).sort().reverse().slice(0, 14);
@@ -658,9 +671,11 @@
       ['g', 'ml'].includes(String(s.metric_serving_unit || '').toLowerCase()));
     const primary = servings.find((s) => String(s.is_default) === '1') || servings[0];
     const label = String(primary.serving_description || '').trim();
-    const primaryGrams = clamp(metricServingGrams(primary) || gramsFromLabel(label) || 100, 5, 2000);
+    const statedGrams = metricServingGrams(primary) || gramsFromLabel(label) || 100;
+    const primaryGrams = clamp(statedGrams, 1, 2000);
     const src = per100 || primary;
-    const scale = per100 ? 1 : 100 / primaryGrams;
+    // Scale by the serving's real weight: a 4 g teaspoon must not be read as 5 g.
+    const scale = per100 ? 1 : 100 / Math.max(0.5, statedGrams);
     const per = (key) => round1(Math.max(0, num(src[key])) * scale);
     const named = [];
     servings.forEach((s) => {
