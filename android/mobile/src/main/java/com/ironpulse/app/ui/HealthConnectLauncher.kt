@@ -3,7 +3,14 @@ package com.ironpulse.app.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import com.ironpulse.app.IronPulseViewModel
+import com.ironpulse.app.data.HealthConnectSyncManager
 
 /**
  * Opens Health Connect's own screens. Used when the in-app permission prompt doesn't appear
@@ -28,4 +35,32 @@ fun openHealthConnectPermissions(context: Context): Boolean {
         if (opened) return true
     }
     return false
+}
+
+/**
+ * The action behind "Allow everything in Health Connect": asks for every permission in one sheet
+ * (the sheet has its own "Allow all" switch; an app can't grant these itself). If the sheet
+ * doesn't open, or closes with anything still off, Health Connect's page for IronPulse is opened
+ * so the rest can be switched on there. [onNothingOpened] runs when neither screen could be shown.
+ */
+@Composable
+fun rememberHealthConnectAllowAll(vm: IronPulseViewModel, onNothingOpened: () -> Unit = {}): () -> Unit {
+    val context = LocalContext.current
+    val contract = remember {
+        runCatching { PermissionController.createRequestPermissionResultContract() }.getOrNull()
+    }
+    val launcher = if (contract != null) {
+        rememberLauncherForActivityResult(contract) { granted ->
+            vm.onHealthConnectPermissionsResult(granted, enableAll = true)
+            val wanted = HealthConnectSyncManager.requestedPermissions(context)
+            if (!granted.containsAll(wanted) && !openHealthConnectPermissions(context)) onNothingOpened()
+        }
+    } else null
+    return {
+        vm.beginHealthConnectAllowAll()
+        val launched = launcher != null && runCatching {
+            launcher.launch(HealthConnectSyncManager.requestedPermissions(context))
+        }.isSuccess
+        if (!launched && !openHealthConnectPermissions(context)) onNothingOpened()
+    }
 }

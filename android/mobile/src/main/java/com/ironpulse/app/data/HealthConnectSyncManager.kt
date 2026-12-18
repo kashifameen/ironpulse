@@ -3,6 +3,7 @@ package com.ironpulse.app.data
 import android.content.Context
 import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.HeartRateRecord
@@ -102,6 +103,57 @@ object HealthConnectSyncManager {
             HealthPermission.getReadPermission(HeartRateRecord::class) in granted ||
             HealthPermission.getReadPermission(NutritionRecord::class) in granted
     }.getOrDefault(false)
+
+    /**
+     * Everything to ask for in one go: [REQUESTED_PERMISSIONS] plus background reading where this
+     * phone's Health Connect offers it (asking for it elsewhere could stop the sheet from opening).
+     */
+    fun requestedPermissions(context: Context): Set<String> =
+        if (backgroundReadAvailable(context)) REQUESTED_PERMISSIONS + BACKGROUND_READ_PERMISSION else REQUESTED_PERMISSIONS
+
+    private fun backgroundReadAvailable(context: Context): Boolean = runCatching {
+        val client = clientOrNull(context) ?: return@runCatching false
+        client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+
+    /** What Health Connect currently allows IronPulse, or null when it can't be asked. */
+    suspend fun grantedPermissions(context: Context): Set<String>? = runCatching {
+        clientOrNull(context)?.permissionController?.getGrantedPermissions()
+    }.getOrNull()
+
+    private val PERMISSION_LABELS = linkedMapOf(
+        "READ_STEPS" to "Steps",
+        "READ_HEART_RATE" to "Heart rate",
+        "READ_RESTING_HEART_RATE" to "Resting heart rate",
+        "READ_HEART_RATE_VARIABILITY" to "Heart rate variability",
+        "READ_ACTIVE_CALORIES_BURNED" to "Active calories",
+        "READ_TOTAL_CALORIES_BURNED" to "Total calories",
+        "READ_SLEEP" to "Sleep",
+        "READ_OXYGEN_SATURATION" to "Oxygen saturation",
+        "READ_WEIGHT" to "Weight",
+        "READ_NUTRITION" to "Food",
+        "READ_HYDRATION" to "Water",
+        "WRITE_EXERCISE" to "Workouts (write)",
+        "WRITE_ACTIVE_CALORIES_BURNED" to "Active calories (write)",
+        "WRITE_NUTRITION" to "Food (write)",
+        "WRITE_HYDRATION" to "Water (write)",
+        "READ_HEALTH_DATA_IN_BACKGROUND" to "Background reading",
+    )
+
+    /** "android.permission.health.READ_SLEEP" → "Sleep", as Health Connect's own screen names it. */
+    fun permissionLabel(permission: String): String {
+        val key = permission.substringAfterLast('.')
+        return PERMISSION_LABELS[key] ?: key.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+
+    /** Names of the [requested] permissions that are not in [granted], in the order the app lists them. */
+    fun missingLabels(granted: Set<String>, requested: Set<String>): List<String> {
+        val order = PERMISSION_LABELS.keys.toList()
+        return (requested - granted)
+            .sortedBy { p -> order.indexOf(p.substringAfterLast('.')).let { if (it < 0) Int.MAX_VALUE else it } }
+            .map { permissionLabel(it) }
+    }
 
     /** True when the app may read Health Connect data while in the background (Android 14+/HC 1.1). */
     suspend fun hasBackgroundPermission(context: Context): Boolean = runCatching {
