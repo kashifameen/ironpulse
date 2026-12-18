@@ -122,32 +122,11 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (food logging in IronPulse, exercise progress, cardio, start from the watch, new widgets)" \
+            --title "IronPulse $TAG (adaptive calorie target ignores scale noise)" \
             --notes "## What's New in $TAG
-          ### Training
-          - **Exercise progress page**: tap Progress on any exercise for top weight, estimated max and volume charts, your best lifts at 1, 3, 5, 8 and 10 reps, and every past session.
-          - **Stall helper**: when a lift hasn't moved for five sessions, IronPulse suggests one fix: one more set, a swap, or a different rep range.
-          - **Cardio**: cardio exercises are logged as time and distance, counted as minutes in your weekly review, and kept out of volume and records.
-          - **Rest timer buttons**: +15s and Skip on the rest notification, without opening the app.
-          - **Supersets**: pair an exercise with the next one when editing a routine.
-          - **Plate calculator**: tick the plates you own; it warns when a weight can't be loaded and shows the nearest you can make.
-          - **Measurement charts**: waist, chest, arms, thighs and body fat over time in the Body Tracker.
-          - **Share card**: share a finished workout as a picture, from the finish screen or History.
-          ### Watch and home screen
-          - **Start a workout from the watch**: the watch lists your routines; tap one to start. If IronPulse is closed on the phone, open it there to log sets from the watch (the phone shows a reminder).
-          - **Watch Tile**: your next routine, one swipe from the watch face.
-          - **Training widget**: week streak, workouts this week, today's routine and a Start button.
           ### Food
-          - **Log food in IronPulse**: food logging no longer depends on MyFitnessPal. If nothing ever arrived from MyFitnessPal, IronPulse switches to its own logger for you (change it back in Settings, Health Connect).
-          - **Faster, better search**: suggestions as you type, every serving size for a food (1 slice, 1 cup, 100 g) with a quantity stepper, and quicker results.
-          - **Edit what you logged**: tap any food to change the amount, move it to another meal, or delete it.
-          - **Log to any day**: step back to an earlier day on Meals and add food or water there.
-          - **Favourites**: star a food and it stays one tap away on Meals and in Search.
-          - **Recipes**: build a recipe from ingredients, set how many portions it makes, and log portions.
-          - **Quick-log widget**: a home-screen widget with your favourites and usual meals; one tap logs it, with Undo.
-          - **Describe or photograph a meal**: type what you ate or take a photo and IronPulse fills in the foods. This appears only if the FatSecret plan on your server includes it.
-          - **Send food to Google Health** (optional): Settings, Health Connect, Send food and water to Health Connect.
-          - **Health Connect fix**: if the permission screen doesn't appear, Settings now has an Open Health Connect permissions button.
-          - **Allow everything in Health Connect**: one button, on Home and in Settings, asks for every permission at once. Tap Allow all on Android's screen (Android doesn't let an app switch these on by itself) and IronPulse turns on sending workouts, food and water for you. If anything is left off, it names it and opens Health Connect's page so you can finish there. Background reading is now requested too.
-          - **Smaller things**: My Usuals asks which meal, copy one meal from the day before, fibre target follows your calories, saturated fat and sodium are kept.
+          - **Adaptive calorie target ignores scale noise**: a kilo up overnight is water, not a week of overeating, and it used to be able to drop a fat-loss target to the 1,400 kcal minimum. The adaptive target now needs 3 full days of logged food and two weigh-ins one to four weeks apart, with the latest in the last two weeks. Until then your formula target is used. This is the same rule the website uses.
+          - **One weigh-in a day**: if you weigh in twice on the same day, only the later one counts towards your weight trend, so a corrected typo no longer bends it.
+          - **Old weigh-ins no longer count**: weigh-ins from months ago are not set against this month's food.
+          - **Clearer wording**: the Adaptive Diet Coach card and Settings say what the adaptive target needs and how many weigh-ins and logged days you have so far.
           - **Update**: open IronPulse and tap **Update Available** (or **Menu → Check for Updates**) to install in place."

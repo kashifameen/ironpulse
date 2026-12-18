@@ -162,7 +162,7 @@ object TrainingInsights {
         val planned = plan?.trainingDays?.size ?: 0
         val low = lowMuscles(volumes)
 
-        val trend = RedditAllStarAnalytics.computeWeightTrend(measurements)
+        val trend = RedditAllStarAnalytics.computeWeightTrend(measurements, zone)
         val endMs = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val startMs = end.minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli()
         val inWeek = trend.filter { it.dateEpochMs in startMs until endMs }

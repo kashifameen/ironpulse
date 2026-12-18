@@ -9,6 +9,7 @@ import com.ironpulse.shared.SetType
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -56,17 +57,27 @@ object RedditAllStarAnalytics {
     /**
      * MacroFactor's signature EMA "True Weight Trend" smoothing (alpha = 0.25).
      * Filters out daily water/glycogen/sodium scale noise so you see your real direction.
+     * One point a day: the day's latest weigh-in wins, so a corrected typo does not count twice.
      */
-    fun computeWeightTrend(measurements: List<BodyMeasurement>): List<WeightTrendPoint> {
-        val chronological = measurements
-            .filter { it.bodyWeight != null && (it.bodyWeight ?: 0.0) > 0.0 }
-            .sortedBy { it.dateEpochMs }
-        if (chronological.isEmpty()) return emptyList()
+    fun computeWeightTrend(
+        measurements: List<BodyMeasurement>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<WeightTrendPoint> {
+        // The app keeps newest first, so of two weigh-ins saved in the same instant the one
+        // listed first is the later one: sort it last.
+        val chronological = measurements.withIndex()
+            .filter { (_, m) -> (m.bodyWeight ?: 0.0) > 0.0 }
+            .sortedWith(compareBy<IndexedValue<BodyMeasurement>> { it.value.dateEpochMs }.thenByDescending { it.index })
+            .map { it.value }
+        val daily = chronological.filterIndexed { i, m ->
+            i == chronological.lastIndex ||
+                dayOf(chronological[i + 1].dateEpochMs, zone) != dayOf(m.dateEpochMs, zone)
+        }
 
         val alpha = 0.25
         val out = mutableListOf<WeightTrendPoint>()
-        var ema = chronological.first().bodyWeight ?: 0.0
-        for (m in chronological) {
+        var ema = 0.0
+        for (m in daily) {
             val w = m.bodyWeight ?: continue
             ema = if (out.isEmpty()) w else (alpha * w) + ((1.0 - alpha) * ema)
             val roundedEma = (ema * 100.0).roundToInt() / 100.0
@@ -75,10 +86,24 @@ object RedditAllStarAnalytics {
         return out
     }
 
+    private fun dayOf(epochMs: Long, zone: ZoneId): LocalDate =
+        Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+
+    // The same rule as the website (web/js/logic.js, adaptiveExpenditure). A day or two of scale
+    // movement is mostly water and would swing the answer by hundreds of calories, so the weight
+    // change is only read across one to four weeks, from a weigh-in in the last two weeks.
+    private const val ADAPTIVE_MIN_SPAN_DAYS = 7L
+    private const val ADAPTIVE_MAX_SPAN_DAYS = 28L
+    private const val ADAPTIVE_STALE_DAYS = 14L
+
     /**
      * MacroFactor-inspired Dynamic TDEE / Adaptive Expenditure Check-in.
      * Adherence-neutral: never judges off-plan days — computes real expenditure from
      * logged intake + EMA weight trend delta and suggests updated calorie targets.
+     *
+     * Not enough data (the formula is used) unless there are three logged days besides today,
+     * the latest weigh-in is no more than 14 days old, and there is a baseline weigh-in 7 to 28
+     * days before it (the earliest in that range).
      */
     fun computeAdaptiveExpenditure(
         settings: AppSettings,
@@ -86,12 +111,13 @@ object RedditAllStarAnalytics {
         nutritionLogs: List<NutritionLogEntry>,
         biometricsHistory: List<FitbitAirSnapshot> = emptyList(),
         todayKey: String = java.time.LocalDate.now().toString(),
+        zone: ZoneId = ZoneId.systemDefault(),
     ): AdaptiveExpenditureInsight {
         val baseTargets = NutritionEngine.calculateTargets(
             settings = settings,
             latestMeasurement = measurements.firstOrNull { it.bodyWeight != null },
         )
-        val trend = computeWeightTrend(measurements)
+        val trend = computeWeightTrend(measurements, zone)
         val latestRaw = trend.lastOrNull()?.rawWeight
         val latestTrend = trend.lastOrNull()?.trendWeight
 
@@ -102,7 +128,24 @@ object RedditAllStarAnalytics {
             .mapValues { (_, items) -> items.sumOf { it.calories } }
             .filterValues { it >= 500 }
 
-        if (trend.size < 2 || dailyCalsByDate.size < 3) {
+        val newest = trend.lastOrNull()
+        val newestDay = newest?.let { dayOf(it.dateEpochMs, zone) }
+        val today = runCatching { LocalDate.parse(todayKey) }.getOrNull()
+        val stale = newestDay != null && today != null &&
+            ChronoUnit.DAYS.between(newestDay, today) > ADAPTIVE_STALE_DAYS
+        // The earliest weigh-in one to four weeks before the latest one.
+        val baseline = if (newestDay == null || trend.size < 2 || dailyCalsByDate.size < 3 || stale) {
+            null
+        } else {
+            trend.firstOrNull {
+                ChronoUnit.DAYS.between(dayOf(it.dateEpochMs, zone), newestDay) in
+                    ADAPTIVE_MIN_SPAN_DAYS..ADAPTIVE_MAX_SPAN_DAYS
+            }
+        }
+
+        if (newest == null || newestDay == null || baseline == null) {
+            val weighIns = trend.size
+            val days = dailyCalsByDate.size
             return AdaptiveExpenditureInsight(
                 hasEnoughData = false,
                 latestRawWeight = latestRaw,
@@ -112,15 +155,15 @@ object RedditAllStarAnalytics {
                 formulaTdee = baseTargets.tdee,
                 suggestedCalories = baseTargets.targetCalories,
                 headline = "Adaptive Coach Learning Your Metabolism",
-                detail = "Log bodyweight & meals for 3+ days to unlock MacroFactor-style True Trend Weight and dynamic TDEE coaching." +
+                detail = "Needs 3 full days of logged food and two weigh-ins one to four weeks apart, " +
+                    "the latest in the last two weeks. So far: $weighIns weigh-in${if (weighIns == 1) "" else "s"}, " +
+                    "$days day${if (days == 1) "" else "s"}. Until then the formula is used." +
                     wearableActivityNote(biometricsHistory),
             )
         }
 
-        val newest = trend.last()
-        val windowStartMs = newest.dateEpochMs - (14L * 86_400_000L)
-        val baseline = trend.firstOrNull { it.dateEpochMs >= windowStartMs } ?: trend.first()
-        val daysSpan = ((newest.dateEpochMs - baseline.dateEpochMs) / 86_400_000.0).coerceAtLeast(1.0)
+        val baselineDay = dayOf(baseline.dateEpochMs, zone)
+        val daysSpan = ChronoUnit.DAYS.between(baselineDay, newestDay).toDouble()
         val deltaUnit = newest.trendWeight - baseline.trendWeight
         val weeklyDeltaUnit = ((deltaUnit / daysSpan) * 7.0 * 100.0).roundToInt() / 100.0
 
@@ -128,9 +171,8 @@ object RedditAllStarAnalytics {
         val kcalPerUnit = if (isLb) 3500.0 else 7700.0
         // Use intake from the same days the weight change was measured over; fall back to the
         // 14 most recent complete days when too few logged days overlap that window.
-        val zone = java.time.ZoneId.systemDefault()
-        val fromKey = java.time.Instant.ofEpochMilli(baseline.dateEpochMs).atZone(zone).toLocalDate().toString()
-        val toKey = java.time.Instant.ofEpochMilli(newest.dateEpochMs).atZone(zone).toLocalDate().toString()
+        val fromKey = baselineDay.toString()
+        val toKey = newestDay.toString()
         val aligned = dailyCalsByDate.filterKeys { it in fromKey..toKey }
         val intakeDays = if (aligned.size >= 3) aligned else dailyCalsByDate
         val avgDailyIntake = intakeDays.entries
