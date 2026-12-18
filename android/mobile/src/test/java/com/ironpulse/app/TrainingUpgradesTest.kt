@@ -215,6 +215,21 @@ class TrainingUpgradesTest {
         assertEquals(listOf(20.0, 10.0, 5.0), LocalStore(app).loadSettings().platesOwned)
     }
 
+    @Test
+    fun aSettingChangedRightAfterStartupSurvivesTheOneTimeFoodSourceMigration() {
+        // First launch after the upgrade: the migration has not run yet.
+        LocalStore(app).saveSettings(LocalStore(app).loadSettings().copy(foodSourceMigrated = false))
+        val vm = IronPulseViewModel(app)
+        vm.setPlatesOwned(listOf(25.0, 5.0)) // no waiting: nothing queued at startup may overwrite this
+        vm.flushWrites()
+
+        val saved = LocalStore(app).loadSettings()
+        assertEquals(listOf(25.0, 5.0), saved.platesOwned)
+        assertTrue(saved.foodSourceMigrated)
+        assertEquals(saved.platesOwned, vm.settings.value.platesOwned)
+        assertTrue(vm.settings.value.foodSourceMigrated)
+    }
+
     // ---------------- cardio ----------------
 
     @Test
