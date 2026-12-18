@@ -21,6 +21,15 @@ def test_health_and_seeded_datasets():
     assert body["status"] == "ok"
     assert body["exercises_count"] >= 800
     assert body["programs_count"] >= 12
+    # Same answer under the API prefix, which some clients ask for.
+    assert client.get("/api/v1/health").json() == body
+
+
+def test_database_connections_are_checked_before_use():
+    from app.database import engine
+
+    # Without this the first request after a database restart fails on a dead pooled connection.
+    assert engine.pool._pre_ping is True
 
 
 def test_community_programs_library():

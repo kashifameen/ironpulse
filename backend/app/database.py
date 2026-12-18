@@ -8,7 +8,9 @@ connect_args = (
     else {}
 )
 
-engine = create_engine(settings.database_url, connect_args=connect_args)
+# pool_pre_ping: test a pooled connection before using it, so the first request after the
+# database restarts reconnects instead of failing with "server closed the connection".
+engine = create_engine(settings.database_url, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

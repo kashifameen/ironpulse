@@ -196,6 +196,7 @@ def _measurement_to_out(m: BodyMeasurement) -> BodyMeasurementOut:
 
 
 @app.get("/health")
+@app.get("/api/v1/health", include_in_schema=False)
 def health(db: Session = Depends(get_db)):
     ex_count = db.query(Exercise).count()
     prog_count = db.query(CommunityProgram).count()
