@@ -441,7 +441,7 @@ fun MealsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     if (targets.adaptiveApplied) "Adaptive target on: your calories follow your weight trend."
-                                    else "Adaptive target on: it kicks in once there's enough weight and food data.",
+                                    else "Adaptive target on: it starts once you have 3 full days of food and weigh-ins one to four weeks apart, the latest in the last two weeks.",
                                     color = PurpleAccent,
                                     fontSize = 12.sp,
                                     modifier = Modifier.weight(1f),

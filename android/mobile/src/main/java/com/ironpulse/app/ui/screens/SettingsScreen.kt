@@ -1058,7 +1058,7 @@ fun SettingsScreen(
                 )
                 CoachSwitch(
                     title = "Adaptive calorie target",
-                    detail = "Calories follow your real weight trend once there's 2+ weeks of data.",
+                    detail = "Calories follow your real weight trend. Needs 3 full days of logged food and two weigh-ins one to four weeks apart, the latest in the last two weeks.",
                     checked = settings.adaptiveAutoUpdate,
                     onChange = { on -> vm.setAdaptiveAutoUpdate(on) },
                 )
