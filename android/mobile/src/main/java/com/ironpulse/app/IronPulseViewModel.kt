@@ -268,6 +268,16 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     private val _healthConnectGranted = MutableStateFlow(false)
     val healthConnectGranted: StateFlow<Boolean> = _healthConnectGranted.asStateFlow()
 
+    /** Health Connect permissions that are still off, by name. Null until it has been checked. */
+    private val _healthConnectMissing = MutableStateFlow<List<String>?>(null)
+    val healthConnectMissing: StateFlow<List<String>?> = _healthConnectMissing.asStateFlow()
+
+    // "Allow everything": for a while after the button is tapped, each of IronPulse's own Health
+    // Connect switches is turned on once as soon as its permission is granted, including when the
+    // user allows it on Health Connect's own page and comes back.
+    private var allowAllUntilMs = 0L
+    private val allowAllDone = mutableSetOf<String>()
+
     private val _biometricsSyncing = MutableStateFlow(false)
     val biometricsSyncing: StateFlow<Boolean> = _biometricsSyncing.asStateFlow()
 
@@ -2462,8 +2472,35 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshHealthConnectState() {
         val app = getApplication<Application>()
         _healthConnectAvailability.value = HealthConnectSyncManager.checkAvailability(app)
-        viewModelScope.launch(Dispatchers.IO) {
-            _healthConnectGranted.value = HealthConnectSyncManager.hasCorePermissions(app)
+        viewModelScope.launch {
+            val granted = withContext(Dispatchers.IO) { HealthConnectSyncManager.grantedPermissions(app) }
+            val wanted = withContext(Dispatchers.IO) { HealthConnectSyncManager.requestedPermissions(app) }
+            _healthConnectGranted.value = withContext(Dispatchers.IO) { HealthConnectSyncManager.hasCorePermissions(app) }
+            // When Health Connect can't be asked, keep what the permission sheet last reported.
+            if (granted != null) {
+                _healthConnectMissing.value = HealthConnectSyncManager.missingLabels(granted, wanted)
+                applyAllowAll(granted)
+            }
+        }
+    }
+
+    /** The "Allow everything in Health Connect" button was tapped. */
+    fun beginHealthConnectAllowAll(nowMs: Long = System.currentTimeMillis()) {
+        allowAllUntilMs = nowMs + ALLOW_ALL_WINDOW_MS
+        allowAllDone.clear()
+    }
+
+    /** Turns on "send workouts" and "send food and water" once each, when their permissions are in [granted]. */
+    private fun applyAllowAll(granted: Set<String>, nowMs: Long = System.currentTimeMillis()) {
+        if (nowMs > allowAllUntilMs) return
+        if (granted.containsAll(HealthConnectSyncManager.WRITE_PERMISSIONS) && allowAllDone.add("workouts")) {
+            if (!_settings.value.exportWorkoutsToHealthConnect) updateSettings { it.copy(exportWorkoutsToHealthConnect = true) }
+        }
+        if (granted.containsAll(HealthConnectSyncManager.FOOD_WRITE_PERMISSIONS) && allowAllDone.add("food")) {
+            if (!_settings.value.writeFoodToHealthConnect) setWriteFoodToHealthConnect(true)
+        }
+        if (granted.any { it in HealthConnectSyncManager.REQUIRED_READ_PERMISSIONS } && allowAllDone.add("read")) {
+            if (!_settings.value.healthConnectEnabled) updateSettings { it.copy(healthConnectEnabled = true) }
         }
     }
 
@@ -2486,13 +2523,22 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun onHealthConnectPermissionsResult(granted: Set<String>) {
+    /**
+     * [granted] is what the permission sheet reports as allowed. With [enableAll] (the "Allow
+     * everything" button) IronPulse's own Health Connect switches are turned on to match.
+     */
+    fun onHealthConnectPermissionsResult(granted: Set<String>, enableAll: Boolean = false) {
+        if (enableAll) {
+            if (System.currentTimeMillis() > allowAllUntilMs) beginHealthConnectAllowAll()
+            applyAllowAll(granted)
+        }
         backfillFoodToHealthConnect()
         viewModelScope.launch {
             val app = getApplication<Application>()
             // "Send food to Health Connect" can't stay on without the permission: it would silently do nothing.
             if (_settings.value.writeFoodToHealthConnect) {
-                val canWrite = withContext(Dispatchers.IO) { HealthConnectSyncManager.hasFoodWritePermission(app) }
+                val canWrite = granted.containsAll(HealthConnectSyncManager.FOOD_WRITE_PERMISSIONS) ||
+                    withContext(Dispatchers.IO) { HealthConnectSyncManager.hasFoodWritePermission(app) }
                 if (!canWrite) {
                     updateSettings { it.copy(writeFoodToHealthConnect = false) }
                     _foodSyncStatus.value = "Allow Nutrition and Hydration (write) in Health Connect to send food there."
@@ -2502,6 +2548,9 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 HealthConnectSyncManager.hasCorePermissions(app)
             } || granted.any { it.endsWith(".READ_STEPS") || it.endsWith(".READ_HEART_RATE") }
             _healthConnectGranted.value = coreGranted
+            val nowGranted = withContext(Dispatchers.IO) { HealthConnectSyncManager.grantedPermissions(app) } ?: granted
+            val wanted = withContext(Dispatchers.IO) { HealthConnectSyncManager.requestedPermissions(app) }
+            _healthConnectMissing.value = HealthConnectSyncManager.missingLabels(nowGranted, wanted)
             if (coreGranted) {
                 updateSettings { it.copy(healthConnectEnabled = true) }
                 syncAllBiometricsNow(triggerWatchPull = true)
@@ -2747,6 +2796,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS = 5 * 60_000L
+        private const val ALLOW_ALL_WINDOW_MS = 10 * 60_000L
         internal fun sanitizeProduct(product: ScannedFoodProduct): ScannedFoodProduct {
             val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(5.0, 5000.0)
             return product.copy(

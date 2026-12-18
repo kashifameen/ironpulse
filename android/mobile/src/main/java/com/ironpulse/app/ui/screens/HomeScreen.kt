@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,6 +121,8 @@ fun HomeScreen(
     val dailyReminders by vm.dailyReminders.collectAsState()
     val connectedWatch by vm.connectedWatch.collectAsState()
     val healthConnectGranted by vm.healthConnectGranted.collectAsState()
+    val healthConnectAvailability by vm.healthConnectAvailability.collectAsState()
+    val allowAllInHealthConnect = com.ironpulse.app.ui.rememberHealthConnectAllowAll(vm) { onOpenSettings() }
     val biometricsSyncing by vm.biometricsSyncing.collectAsState()
     val biometricsSyncStatus by vm.biometricsSyncStatus.collectAsState()
     val nutritionLogs by vm.nutritionLogs.collectAsState()
@@ -948,13 +951,29 @@ fun HomeScreen(
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
                             )
+                            val hcOnPhone = healthConnectAvailability == com.ironpulse.app.data.HealthConnectAvailability.AVAILABLE
                             Button(
-                                onClick = onOpenSettings,
+                                // One tap asks Health Connect for everything; without it on the phone, setup is in Settings.
+                                onClick = if (hcOnPhone) allowAllInHealthConnect else onOpenSettings,
                                 colors = ButtonDefaults.buttonColors(containerColor = TealBright),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().testTag("home_hc_allow_all_btn"),
                             ) {
-                                Text("Connect Health Connect / Watch in Settings", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                Text(
+                                    if (hcOnPhone) "Allow everything in Health Connect" else "Connect Health Connect / Watch in Settings",
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (hcOnPhone) {
+                                OutlinedButton(
+                                    onClick = onOpenSettings,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Watch & Fitbit setup in Settings", fontSize = 12.sp)
+                                }
                             }
                         }
                     }

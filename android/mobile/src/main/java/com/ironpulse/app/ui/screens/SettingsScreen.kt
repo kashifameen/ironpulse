@@ -112,6 +112,8 @@ fun SettingsScreen(
             vm.onHealthConnectPermissionsResult(granted)
         }
     } else null
+    val healthConnectMissing by vm.healthConnectMissing.collectAsState()
+    val allowAllInHealthConnect = com.ironpulse.app.ui.rememberHealthConnectAllowAll(vm) { hcPromptGaveNothing = true }
 
     val backupScope = rememberCoroutineScope()
     var backupStatus by remember { mutableStateOf<String?>(null) }
@@ -721,49 +723,52 @@ fun SettingsScreen(
 
                 when (healthConnectAvailability) {
                     HealthConnectAvailability.AVAILABLE -> {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!healthConnectGranted) {
-                                Button(
-                                    onClick = {
-                                        runCatching {
-                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUESTED_PERMISSIONS)
-                                        }.onFailure {
-                                            vm.refreshHealthConnectState()
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = TealBright),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Connect Health Connect", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = {
-                                        runCatching {
-                                            hcPermissionLauncher?.launch(HealthConnectSyncManager.REQUESTED_PERMISSIONS)
-                                        }.onFailure {
-                                            vm.refreshHealthConnectState()
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Permissions", fontSize = 12.sp)
-                                }
-                            }
-                            Button(
-                                onClick = { vm.syncAllBiometricsNow(triggerWatchPull = true) },
-                                enabled = !biometricsSyncing,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    if (biometricsSyncing) "Syncing..." else "Sync Watch & Fitbit Now",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
-                            }
+                        val missing = healthConnectMissing
+                        val everythingAllowed = missing != null && missing.isEmpty()
+                        Button(
+                            onClick = allowAllInHealthConnect,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (everythingAllowed) SurfaceDark else TealBright),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("hc_allow_all_btn"),
+                        ) {
+                            Text(
+                                if (everythingAllowed) "Everything allowed · review permissions" else "Allow everything in Health Connect",
+                                color = if (everythingAllowed) TextPrimary else Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (missing != null) {
+                            Text(
+                                text = if (missing.isEmpty()) {
+                                    "Everything is allowed. Workouts, food and water are sent to Health Connect."
+                                } else {
+                                    "Still off: " + missing.take(6).joinToString(", ") +
+                                        (if (missing.size > 6) " and ${missing.size - 6} more" else "") +
+                                        ". Tap the button, then Allow all on Android's screen."
+                                },
+                                color = if (missing.isEmpty()) EmeraldPr else SunsetOrange,
+                                fontSize = 11.sp,
+                                modifier = Modifier.testTag("hc_missing_text"),
+                            )
+                        } else if (!healthConnectGranted) {
+                            Text(
+                                "One tap opens Android's permission screen with everything IronPulse uses. Tap Allow all there; Android doesn't let an app switch these on by itself.",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Button(
+                            onClick = { vm.syncAllBiometricsNow(triggerWatchPull = true) },
+                            enabled = !biometricsSyncing,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (biometricsSyncing) "Syncing..." else "Sync Watch & Fitbit Now",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                            )
                         }
                         if (hcPromptGaveNothing && !healthConnectGranted) {
                             Text(
