@@ -122,8 +122,11 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (food logging in IronPulse, exercise progress, cardio, start from the watch, new widgets)" \
+            --title "IronPulse $TAG (steadier adaptive calorie target)" \
             --notes "## What's New in $TAG
+          ### Fixed in 3.12.1
+          - **Steadier adaptive calorie target**: it now waits for two weigh-ins one to four weeks apart, the latest in the last two weeks, and counts only one weigh-in a day (the day's last). Before, two weigh-ins a day apart could move your target by hundreds of calories, because a day or two on the scale is mostly water. Until there is enough data, IronPulse uses the formula target and tells you what it still needs.
+          ## Also in 3.12
           ### Training
           - **Exercise progress page**: tap Progress on any exercise for top weight, estimated max and volume charts, your best lifts at 1, 3, 5, 8 and 10 reps, and every past session.
           - **Stall helper**: when a lift hasn't moved for five sessions, IronPulse suggests one fix: one more set, a swap, or a different rep range.
