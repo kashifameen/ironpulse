@@ -49,3 +49,20 @@ def test_android_instructions_match_the_current_app():
     assert "Grant Permissions" not in js.text
     assert "Allow everything in Health Connect" in js.text
 
+
+def test_website_logic_file_is_served_loaded_and_cached_for_offline():
+    logic = client.get("/js/logic.js")
+    assert logic.status_code == 200
+    assert "IronPulseLogic" in logic.text
+
+    # The page must load the logic before the app that uses it.
+    html = client.get("/").text
+    assert html.index("/js/logic.js") < html.index("/js/app.js")
+
+    # Installed copies work offline only if the service worker keeps both files.
+    sw = client.get("/sw.js").text
+    assert "'/js/logic.js'" in sw and "'/js/app.js'" in sw
+
+    app_js = client.get("/js/app.js").text
+    assert "window.IronPulseLogic" in app_js
+

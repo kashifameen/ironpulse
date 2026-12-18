@@ -1,6 +1,23 @@
 (() => {
   'use strict';
 
+  // A page cached before logic.js existed does not load it: fetch it, then run this file again.
+  if (!window.IronPulseLogic) {
+    if (window.ironPulseLogicAsked) return;
+    window.ironPulseLogicAsked = true;
+    const logic = document.createElement('script');
+    logic.src = '/js/logic.js';
+    logic.onload = () => {
+      const again = document.createElement('script');
+      again.src = '/js/app.js';
+      document.head.appendChild(again);
+    };
+    document.head.appendChild(logic);
+    return;
+  }
+
+  const L = window.IronPulseLogic;
+
   const STORAGE_KEY = 'ironpulse_pwa_state_v1';
   const API_BASE = ''; // Same origin (https://ironpulse.kashjelly.vip)
 
@@ -84,8 +101,18 @@
       activeWorkout: null,
       history: [],
       measurements: [],
+      hiddenSynced: [], // foods from the account that were deleted here
       fitbit: null,
       fitbitHistory: [],
+      recipes: [],
+      settings: {
+        carbCycling: false,
+        adaptiveTarget: false,
+        trainingWeekdays: [], // 0 = Sunday ... 6 = Saturday
+        barWeight: null,
+        platesOwned: [],
+        stallSnoozedUntil: {},
+      },
     };
   }
 
@@ -102,6 +129,9 @@
         auth: { ...base.auth, ...(parsed.auth || {}) },
         reminders: Array.isArray(parsed.reminders) ? parsed.reminders : base.reminders,
         plan: parsed.plan && Array.isArray(parsed.plan.routines) ? parsed.plan : base.plan,
+        recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
+        hiddenSynced: Array.isArray(parsed.hiddenSynced) ? parsed.hiddenSynced : [],
+        settings: { ...base.settings, ...(parsed.settings || {}) },
       };
     } catch (_) {
       return defaultState();
@@ -119,6 +149,10 @@
   let restInterval = null;
   let restRemaining = 0;
   let elapsedInterval = null;
+  let mealsPastDay = null; // an earlier day chosen on the Meals tab; null follows today
+  const mealsDay = () => (mealsPastDay && mealsPastDay < todayKey() ? mealsPastDay : todayKey());
+  let renderedDay = '';
+  let editingRoutineId = null; // routine open in the plan editor
 
   function saveState() {
     try {
@@ -173,49 +207,97 @@
     return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   }
 
-  // Daily Macro Targets (Mifflin-St Jeor)
-  function getMacroTargets() {
-    const p = state.profile;
-    const w = Math.max(40, Math.min(250, Number(p.weightKg) || 80));
-    const h = Math.max(120, Math.min(230, Number(p.heightCm) || 175));
-    const age = Math.max(15, Math.min(90, Number(p.age) || 28));
-    const bmr = 10 * w + 6.25 * h - 5 * age + (p.sex === 'female' ? -161 : 5);
-    const tdee = bmr * 1.5;
-    let delta = 0;
-    let goalLabel = 'Recomp';
-    let proPerKg = 2.0;
-    if (p.goal === 'cut') { delta = -450; goalLabel = 'Fat Loss'; proPerKg = 2.2; }
-    else if (p.goal === 'bulk') { delta = 300; goalLabel = 'Lean Bulk'; proPerKg = 1.9; }
-    else if (p.goal === 'maintain') { delta = 0; goalLabel = 'Maintain'; proPerKg = 1.8; }
+  function isTrainingDay(dateKey) {
+    return (state.settings.trainingWeekdays || []).includes(L.keyToDate(dateKey).getDay());
+  }
 
-    // Wearable activity bonus if synced today
+  // Real daily burn from logged food and the weight trend (see logic.js)
+  function getAdaptive() {
+    const base = L.macroTargets(state.profile);
+    return L.adaptiveExpenditure({
+      measurements: state.measurements,
+      logs: state.nutritionLogs,
+      todayKey: todayKey(),
+      formulaTdee: base.tdee,
+      goalDelta: base.goalDelta,
+    });
+  }
+
+  // Daily targets: formula (Mifflin-St Jeor) or adaptive, training/rest days, wearable bonus today
+  function getMacroTargets(dateKey = todayKey()) {
     let activeBonus = 0;
-    if (state.fitbit && state.fitbit.date === todayKey()) {
+    if (dateKey === todayKey() && state.fitbit && state.fitbit.date === dateKey) {
       const steps = Number(state.fitbit.steps) || 0;
       if (steps > 6000) activeBonus = Math.min(450, Math.round((steps - 6000) * 0.04));
     }
+    const s = state.settings;
+    const adaptive = s.adaptiveTarget ? getAdaptive() : null;
+    return L.macroTargets(state.profile, {
+      activeBonus,
+      adaptiveCalories: adaptive && adaptive.hasEnoughData ? adaptive.suggestedCalories : null,
+      carbCycling: s.carbCycling,
+      isTrainingDay: isTrainingDay(dateKey),
+      trainingDaysPerWeek: (s.trainingWeekdays || []).length,
+    });
+  }
 
-    const calories = Math.max(1400, Math.round(tdee + delta + activeBonus));
-    const protein = Math.max(80, Math.min(300, Math.round(w * proPerKg)));
-    const fat = Math.max(40, Math.round((calories * 0.25) / 9));
-    const carbs = Math.max(50, Math.round((calories - protein * 4 - fat * 9) / 4));
-    const waterGoalMl = Math.max(1500, Number(p.waterGoalMl) || 3000);
-    return { calories, protein, carbs, fat, waterGoalMl, goalLabel, activeBonus };
+  function getDayNutrition(dateKey) {
+    return L.summarizeDay(state.nutritionLogs, dateKey);
   }
 
   function getTodayNutrition() {
-    const t = todayKey();
-    const entries = state.nutritionLogs.filter((e) => e.dateKey === t);
-    const summary = entries.reduce(
-      (acc, e) => ({
-        calories: acc.calories + (Number(e.calories) || 0),
-        protein: acc.protein + (Number(e.protein) || 0),
-        carbs: acc.carbs + (Number(e.carbs) || 0),
-        fat: acc.fat + (Number(e.fat) || 0),
-      }),
-      { calories: 0, protein: 0, carbs: 0, fat: 0 }
-    );
-    return { entries, summary };
+    return getDayNutrition(todayKey());
+  }
+
+  const MAX_FOOD_ENTRIES = 1500;
+
+  function addFoodEntry(entry) {
+    state.nutritionLogs.unshift({
+      id: `food_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      brand: '',
+      ...entry,
+    });
+    if (state.nutritionLogs.length > MAX_FOOD_ENTRIES) {
+      // Drop the oldest days, not whatever happens to sit at the end of the list
+      state.nutritionLogs = state.nutritionLogs
+        .map((e, i) => ({ e, i }))
+        .sort((a, b) => (a.e.dateKey === b.e.dateKey ? a.i - b.i : a.e.dateKey < b.e.dateKey ? 1 : -1))
+        .slice(0, MAX_FOOD_ENTRIES)
+        .map((x) => x.e);
+    }
+    saveState();
+  }
+
+  // What an entry keeps of its food so it can be re-logged or re-portioned later
+  function compactProduct(prod) {
+    return {
+      barcode: prod.barcode || '',
+      name: prod.name,
+      brand: prod.brand || '',
+      servingGrams: prod.servingGrams || 100,
+      servingLabel: prod.servingLabel || '',
+      caloriesPer100g: prod.caloriesPer100g || 0,
+      proteinPer100g: prod.proteinPer100g || 0,
+      carbsPer100g: prod.carbsPer100g || 0,
+      fatPer100g: prod.fatPer100g || 0,
+      servings: (prod.servings || []).slice(0, 8),
+      source: prod.source || '',
+    };
+  }
+
+  // Favourites are the saved foods (the "vault"), one per food
+  function isFavourite(prod) {
+    const key = L.foodKey(prod);
+    return state.vaultFoods.some((f) => L.foodKey(f) === key);
+  }
+
+  function toggleFavourite(prod) {
+    const key = L.foodKey(prod);
+    const had = isFavourite(prod);
+    state.vaultFoods = state.vaultFoods.filter((f) => L.foodKey(f) !== key);
+    if (!had) state.vaultFoods = [{ ...prod, source: prod.source || 'Favourite' }, ...state.vaultFoods].slice(0, 200);
+    saveState();
+    return !had;
   }
 
   function getTodayWater() {
@@ -519,6 +601,10 @@
             name: p.product_name_en || p.product_name || `Product ${code}`,
             brand: p.brands || '',
             servingGrams: Math.max(5, Math.min(2000, srv)),
+            servingLabel: p.serving_size || '',
+            servings: parseFloat(p.serving_quantity) && p.serving_size
+              ? [{ label: String(p.serving_size).slice(0, 40), grams: Math.max(1, Math.min(5000, srv)) }]
+              : [],
             caloriesPer100g: Math.max(0, kcal),
             proteinPer100g: Math.max(0, pro),
             carbsPer100g: Math.max(0, carbs),
@@ -532,26 +618,14 @@
       }
     } catch (_) {}
 
-    // 3. IronPulse VPS FatSecret Proxy
-    try {
-      const fs = await apiFetch(`/api/v1/nutrition/fatsecret/barcode/${encodeURIComponent(code)}?region=GB`);
-      if (fs && fs.name) {
-        return {
-          barcode: code,
-          name: fs.name,
-          brand: fs.brand || '',
-          servingGrams: Number(fs.serving_grams) || 100,
-          caloriesPer100g: Number(fs.calories_per_100g) || 0,
-          proteinPer100g: Number(fs.protein_per_100g) || 0,
-          carbsPer100g: Number(fs.carbs_per_100g) || 0,
-          fatPer100g: Number(fs.fat_per_100g) || 0,
-          nutriScore: null,
-          ingredients: '',
-          halalWarning: null,
-          source: fs.source || 'FatSecret',
-        };
-      }
-    } catch (_) {}
+    // 3. IronPulse server's FatSecret access (signed-in accounts)
+    if (state.auth.token) {
+      try {
+        const fs = await apiFetch(`/api/v1/nutrition/fatsecret/barcode/${encodeURIComponent(code)}?region=GB`);
+        const prod = L.parseFatSecretFood(fs, code);
+        if (prod) return prod;
+      } catch (_) {}
+    }
 
     throw new Error(`Barcode ${code} not found — add it to your Personal Vault!`);
   }
@@ -559,16 +633,13 @@
   async function searchFoodsMultiDb(query) {
     const q = String(query || '').trim();
     if (q.length < 2) return [];
-    const results = [];
+    const lower = q.toLowerCase();
+    const saved = state.vaultFoods
+      .filter((f) => (f.name || '').toLowerCase().includes(lower) || (f.brand || '').toLowerCase().includes(lower))
+      .map((f) => ({ ...f, source: 'Favourite' }));
+    const fatSecret = [];
+    const openFood = [];
 
-    // Local Vault matches first
-    state.vaultFoods.forEach((f) => {
-      if (f.name.toLowerCase().includes(q.toLowerCase()) || (f.brand || '').toLowerCase().includes(q.toLowerCase())) {
-        results.push({ ...f, source: 'My Vault' });
-      }
-    });
-
-    // Parallel OFF + VPS FatSecret
     const tasks = [
       fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=10`)
         .then((r) => (r.ok ? r.json() : null))
@@ -578,11 +649,14 @@
             if (!name) return;
             const n = p.nutriments || {};
             const ing = p.ingredients_text_en || p.ingredients_text || '';
-            results.push({
+            const servingGrams = parseFloat(p.serving_quantity) || 0;
+            openFood.push({
               barcode: p.code || '',
               name,
               brand: p.brands || '',
-              servingGrams: parseFloat(p.serving_quantity) || 100,
+              servingGrams: servingGrams || 100,
+              servingLabel: p.serving_size || '',
+              servings: servingGrams && p.serving_size ? [{ label: String(p.serving_size).slice(0, 40), grams: servingGrams }] : [],
               caloriesPer100g: Number(n['energy-kcal_100g'] ?? n['energy-kcal']) || 0,
               proteinPer100g: Number(n.proteins_100g ?? n.proteins) || 0,
               carbsPer100g: Number(n.carbohydrates_100g ?? n.carbohydrates) || 0,
@@ -595,29 +669,33 @@
           });
         })
         .catch(() => {}),
-      apiFetch(`/api/v1/nutrition/fatsecret/search?q=${encodeURIComponent(q)}&region=GB`)
-        .then((j) => {
-          (j?.items || j?.results || []).forEach((f) => {
-            results.push({
-              barcode: f.barcode || '',
-              name: f.name,
-              brand: f.brand || '',
-              servingGrams: Number(f.serving_grams) || 100,
-              caloriesPer100g: Number(f.calories_per_100g) || 0,
-              proteinPer100g: Number(f.protein_per_100g) || 0,
-              carbsPer100g: Number(f.carbs_per_100g) || 0,
-              fatPer100g: Number(f.fat_per_100g) || 0,
-              nutriScore: null,
-              ingredients: '',
-              halalWarning: null,
-              source: 'FatSecret',
-            });
-          });
-        })
-        .catch(() => {}),
     ];
+    // FatSecret runs through the IronPulse server and needs a signed-in account
+    if (state.auth.token) {
+      tasks.push(
+        apiFetch(`/api/v1/nutrition/fatsecret/search?q=${encodeURIComponent(q)}&region=GB&limit=10`)
+          .then((j) => {
+            (j?.items || []).forEach((item) => {
+              const prod = L.parseFatSecretFood(item, '');
+              if (prod) fatSecret.push(prod);
+            });
+          })
+          .catch(() => {})
+      );
+    }
     await Promise.all(tasks);
-    return results.slice(0, 20);
+    return [...saved, ...fatSecret, ...openFood].slice(0, 25);
+  }
+
+  async function fetchFoodSuggestions(query) {
+    const q = String(query || '').trim();
+    if (q.length < 2 || !state.auth.token) return [];
+    try {
+      const j = await apiFetch(`/api/v1/nutrition/fatsecret/autocomplete?q=${encodeURIComponent(q)}&region=GB&limit=6`);
+      return Array.isArray(j?.suggestions) ? j.suggestions.map(String).slice(0, 6) : [];
+    } catch (_) {
+      return [];
+    }
   }
 
   // ==================== WORKOUT ENGINE ====================
@@ -626,15 +704,18 @@
       routineId: routine.id,
       name: routine.name,
       startedAt: Date.now(),
-      exercises: routine.exercises.map((ex) => ({
-        id: ex.id,
-        name: ex.name,
-        muscle: ex.muscle || '',
-        sets: Array.from({ length: ex.sets || 3 }, () => ({
-          weight: '',
-          reps: String(ex.reps || 10),
-          done: false,
-        })),
+      exercises: L.normalizeSupersets(routine.exercises.map((ex) => {
+        const [minReps] = L.parseRepRange(ex.reps || 10);
+        return {
+          id: ex.id,
+          name: ex.name,
+          muscle: ex.muscle || '',
+          muscles: ex.muscles || [],
+          cardio: !!ex.cardio,
+          supersetGroup: ex.supersetGroup || null,
+          targetReps: String(ex.reps || 10),
+          sets: Array.from({ length: Number(ex.sets) || 3 }, () => blankSet(minReps, !!ex.cardio)),
+        };
       })),
     };
     saveState();
@@ -680,13 +761,43 @@
   async function finishActiveWorkout() {
     const wk = state.activeWorkout;
     if (!wk) return;
-    const completedSets = wk.exercises.reduce((s, ex) => s + ex.sets.filter((st) => st.done).length, 0);
-    const totalVolume = wk.exercises.reduce(
-      (sum, ex) => sum + ex.sets.filter((st) => st.done).reduce((a, st) => a + (Number(st.weight) || 0) * (Number(st.reps) || 0), 0),
+    const unit = state.profile.weightUnit;
+    const bestBefore = L.bestE1RmByExercise(state.history);
+    let prCount = 0;
+    const exercises = wk.exercises.map((ex) => {
+      const info = exInfo(ex.id);
+      const sets = ex.sets.map((st) => (ex.cardio
+        ? {
+          done: !!st.done,
+          durationSec: Math.round(Math.max(0, L.num(st.minutes)) * 60),
+          distanceM: Math.round(Math.max(0, L.num(st.distance)) * L.metersPerDistanceUnit(unit)),
+        }
+        : { weight: st.weight, reps: st.reps, done: !!st.done }));
+      // A personal record needs something to beat: the best set must top every earlier session
+      const best = sets.filter((st) => L.isHardSet(st) && L.num(st.weight) > 0)
+        .reduce((a, st) => (!a || L.estimate1Rm(st.weight, st.reps) > L.estimate1Rm(a.weight, a.reps) ? st : a), null);
+      if (best && bestBefore[ex.id] > 0 && L.estimate1Rm(best.weight, best.reps) > bestBefore[ex.id] + 1e-6) {
+        best.pr = true;
+        prCount += 1;
+      }
+      return {
+        id: ex.id,
+        name: ex.name,
+        muscle: ex.muscle || '',
+        muscles: info ? info.primary_muscles || [] : ex.muscles || [],
+        cardio: !!ex.cardio,
+        supersetGroup: ex.supersetGroup || null,
+        sets,
+      };
+    });
+    const completedSets = exercises.reduce((n, ex) => n + ex.sets.filter((st) => st.done).length, 0);
+    const totalVolume = exercises.reduce(
+      (sum, ex) => sum + ex.sets.filter(L.isHardSet).reduce((a, st) => a + L.num(st.weight) * L.num(st.reps), 0),
       0
     );
     const record = {
       id: `wk_${Date.now()}`,
+      routineId: wk.routineId || null,
       name: wk.name,
       dateKey: todayKey(),
       startedAt: wk.startedAt,
@@ -694,7 +805,8 @@
       durationMin: Math.max(1, Math.round((Date.now() - wk.startedAt) / 60000)),
       completedSets,
       totalVolume: Math.round(totalVolume),
-      exercises: wk.exercises,
+      prCount,
+      exercises,
     };
     state.history = [record, ...state.history].slice(0, 200);
     state.activeWorkout = null;
@@ -702,19 +814,24 @@
     restRemaining = 0;
     saveState();
 
-    // Push to VPS if signed in
+    currentTab = 'today';
+    render();
+    openWorkoutSummary(record, true);
+
+    // Push to VPS if signed in (the server keeps weight and reps; cardio time and distance stay here)
     if (state.auth.token) {
       try {
         const flatSets = [];
-        wk.exercises.forEach((ex) => {
+        exercises.forEach((ex) => {
           ex.sets.forEach((st, idx) => {
             if (st.done) {
               flatSets.push({
                 exercise_id: ex.id,
                 exercise_name: ex.name,
                 set_number: idx + 1,
-                weight: Number(st.weight) || 0,
-                reps: Number(st.reps) || 0,
+                weight: L.num(st.weight),
+                reps: Math.round(L.num(st.reps)),
+                is_pr: !!st.pr,
                 completed: true,
               });
             }
@@ -732,26 +849,29 @@
         });
       } catch (_) {}
     }
-
-    currentTab = 'today';
-    render();
-    showToast(`Workout saved! ${completedSets} sets • ${record.totalVolume.toLocaleString()} ${state.profile.weightUnit}`);
   }
 
   // ==================== MODALS ====================
-  function openModal(html, onBind) {
+  // The window that drew the current modal, so a slow answer cannot redraw over a different one.
+  let modalOwner = null;
+
+  /** opts.owner: token for [modalOwner]. opts.onBackdrop: runs instead of closing on an outside tap. */
+  function openModal(html, onBind, opts = {}) {
     stopActiveScanner();
+    modalOwner = opts.owner || null;
     const root = document.getElementById('modal-root');
     root.innerHTML = `<div class="modal-sheet">${html}</div>`;
     root.classList.remove('hidden');
     root.onclick = (e) => {
-      if (e.target === root) closeModal();
+      if (e.target !== root) return;
+      if (opts.onBackdrop) opts.onBackdrop(); else closeModal();
     };
     if (onBind) onBind(root);
   }
 
   function closeModal() {
     stopActiveScanner();
+    modalOwner = null;
     const root = document.getElementById('modal-root');
     root.classList.add('hidden');
     root.innerHTML = '';
@@ -801,7 +921,11 @@
         <button class="btn btn-ghost btn-sm" id="modal-close">Done</button>
       </div>
       <div class="stack-sm">
-        <div class="list-item"><div><strong>Barcode Scanner &amp; Vault</strong><p class="card-sub">Tap the green scan icon in the top bar to scan food barcodes with your camera, search Open Food Facts + FatSecret, and log exact grams.</p></div></div>
+        <div class="list-item"><div><strong>Food Logging</strong><p class="card-sub">Scan a barcode or search, pick a real serving (1 slice, 1 cup) or type grams, and star foods you eat often. Recent foods log again in one tap, and <strong>My Meals</strong> saves a whole meal by portions. Use ‹ › on Meals to log a past day.</p></div></div>
+        <div class="list-item"><div><strong>Smarter Targets</strong><p class="card-sub">Meals → Targets: more carbs on training days with the week's total unchanged, and an adaptive target that learns your real burn from your weight and food.</p></div></div>
+        <div class="list-item"><div><strong>Training Help</strong><p class="card-sub">Each exercise shows what you did last time and what to aim for. Tick a set with the weight box empty to accept the suggested weight. There's a plate calculator, supersets, time/distance for cardio, and ways past a stalled lift.</p></div></div>
+        <div class="list-item"><div><strong>Edit Your Plan</strong><p class="card-sub">Plans → Edit on any routine to rename it, add, remove and reorder exercises, set sets and rep ranges, and link supersets.</p></div></div>
+        <div class="list-item"><div><strong>Weekly Review</strong><p class="card-sub">Progress shows your week: workouts, records, sets per muscle, food averages and one next step. Tap a past workout to see it or share it as a picture.</p></div></div>
         <div class="list-item"><div><strong>Water &amp; Daily Reminders</strong><p class="card-sub">Use 1-tap +250ml, +500ml, and +1L water buttons on Today or Meals, and check off custom daily reminders (resets automatically at midnight).</p></div></div>
         <div class="list-item"><div><strong>Mid-Workout Exercise Swap</strong><p class="card-sub">Machine taken? Tap the orange Swap button mid-workout or in Plans to replace any exercise for today only or permanently.</p></div></div>
         <div class="list-item"><div><strong>500 High-Protein Halal Recipes</strong><p class="card-sub">Open Meals → Clean Cooking for 500 high-protein Halal recipes with Instant Pot, Air Fryer &amp; batch prep guides.</p></div></div>
@@ -1100,13 +1224,15 @@
       const existingKeys = new Set(
         state.nutritionLogs.map((e) => e.externalId || e.id)
       );
+      const hidden = new Set(state.hiddenSynced || []);
       let added = 0;
       rows.forEach((r) => {
         const key = r.external_id || `srv_${r.id}`;
+        if (hidden.has(key)) return; // deleted here
         if (existingKeys.has(key)) {
           // Update macros if daily Apple Health summary changed
           const idx = state.nutritionLogs.findIndex((e) => (e.externalId || e.id) === key);
-          if (idx >= 0) {
+          if (idx >= 0 && !state.nutritionLogs[idx].editedHere) {
             state.nutritionLogs[idx].calories = Math.round(Number(r.calories) || 0);
             state.nutritionLogs[idx].protein = Math.round(Number(r.protein_g) || 0);
             state.nutritionLogs[idx].carbs = Math.round(Number(r.carbs_g) || 0);
@@ -1444,29 +1570,61 @@
     renderMfp();
   }
 
-  function openBarcodeModal(defaultSlot = 'snacks', initialTab = 'scan') {
-    let tab = initialTab; // scan | search | quick
+  const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner', 'snacks'];
+  const slotName = (s) => s[0].toUpperCase() + s.slice(1);
+
+  /**
+   * Food window: barcode, search (suggestions, favourites, recents), quick add and saved meals.
+   * opts.dateKey: the day to log to. opts.onPick: choose an ingredient instead of logging
+   * (receives { name, grams, calories, protein, carbs, fat }); opts.onCancel runs on Close.
+   */
+  function openBarcodeModal(defaultSlot = 'snacks', initialTab = 'scan', opts = {}) {
+    let tab = initialTab; // scan | search | quick | meals
     let mealSlot = defaultSlot;
     let selectedProduct = null;
     let searchResults = [];
+    let searchQuery = '';
+    let searched = false;
+    let suggestSeq = 0;
+    let searchSeq = 0;
+    const dateKey = opts.dateKey || todayKey();
+    const onPick = opts.onPick || null;
+    const close = () => { if (opts.onCancel) opts.onCancel(); else closeModal(); };
+    const me = {};
+    const modalOpts = { owner: me, onBackdrop: close };
+    const showing = () => modalOwner === me; // false once closed or replaced by another window
+    const dayNote = dateKey === todayKey() ? '' : ` (${L.dayLabel(dateKey, todayKey())})`;
+
+    const finish = (item, product) => {
+      if (onPick) {
+        onPick(item);
+        return;
+      }
+      addFoodEntry({ dateKey, mealSlot, ...item, ...(product ? { product: compactProduct(product) } : { unit: 'portion' }) });
+      closeModal();
+      render();
+      showToast(`Logged ${item.name} (${item.calories} kcal)${dayNote}`);
+    };
 
     function renderScannerModal() {
       stopActiveScanner();
-      const slots = ['breakfast', 'lunch', 'dinner', 'snacks'];
+      const slotChips = onPick ? '' : `
+        <div class="chip-row">
+          ${MEAL_SLOTS.map((s) => `<button class="chip ${mealSlot === s ? 'active' : ''}" data-slot="${s}">${slotName(s)}</button>`).join('')}
+        </div>`;
 
       if (selectedProduct) {
         const prod = selectedProduct;
         let grams = prod.servingGrams || 100;
-        const scale = (g) => {
-          const f = Math.max(1, g) / 100;
-          return {
-            kcal: Math.round(prod.caloriesPer100g * f),
-            pro: Math.round(prod.proteinPer100g * f * 10) / 10,
-            carbs: Math.round(prod.carbsPer100g * f * 10) / 10,
-            fat: Math.round(prod.fatPer100g * f * 10) / 10,
-          };
-        };
-        const sc = scale(grams);
+        const sc = L.scaleProduct(prod, grams);
+        const presets = [];
+        (prod.servings || []).forEach((s) => {
+          const shown = /\d\s*(g|ml)\b/i.test(s.label) ? s.label : `${s.label} (${Math.round(s.grams)}g)`;
+          if (!presets.some((x) => x.grams === s.grams)) presets.push({ label: shown, grams: s.grams });
+        });
+        [50, 100, 150, 200].forEach((g) => {
+          if (!presets.some((x) => x.grams === g)) presets.push({ label: `${g}g`, grams: g });
+        });
 
         openModal(`
           <div class="row-between">
@@ -1482,27 +1640,25 @@
           </div>
           ${prod.halalWarning ? `<div class="list-item" style="border-color:rgba(244,63,94,0.45);color:#fda4af">⚠️ Halal Check — ${esc(prod.halalWarning)}</div>` : ''}
           <div class="macro-grid" id="prod-macros">
-            <div class="metric-tile"><div class="metric-label">Calories</div><div class="metric-val tabular" id="m-kcal">${sc.kcal} kcal</div></div>
-            <div class="metric-tile"><div class="metric-label">Protein</div><div class="metric-val tabular" id="m-pro">${sc.pro}g</div></div>
+            <div class="metric-tile"><div class="metric-label">Calories</div><div class="metric-val tabular" id="m-kcal">${sc.calories} kcal</div></div>
+            <div class="metric-tile"><div class="metric-label">Protein</div><div class="metric-val tabular" id="m-pro">${sc.protein}g</div></div>
             <div class="metric-tile"><div class="metric-label">Carbs / Fat</div><div class="metric-val tabular" id="m-cf">${sc.carbs}g / ${sc.fat}g</div></div>
           </div>
-          <div class="chip-row">
-            ${slots.map((s) => `<button class="chip ${mealSlot === s ? 'active' : ''}" data-slot="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}
-          </div>
+          ${slotChips}
           <div>
-            <label class="field-label" for="grams-input">Portion (grams / ml — supports math e.g. 150+75)</label>
-            <input class="input" id="grams-input" value="${Math.round(grams)}" />
+            <label class="field-label" for="grams-input">Portion (grams / ml — supports math e.g. 40*2 or 150+75)</label>
+            <input class="input" id="grams-input" inputmode="decimal" value="${Math.round(grams * 10) / 10}" />
           </div>
-          <div class="chip-row">
-            ${[50, 100, 150, 200, Math.round(prod.servingGrams || 100)].filter((v, i, a) => a.indexOf(v) === i).map((g) => `<button class="chip" data-preset-g="${g}">${g}g</button>`).join('')}
+          <div class="chip-row" id="serving-chips">
+            ${presets.map((x) => `<button class="chip" data-preset-g="${x.grams}">${esc(x.label)}</button>`).join('')}
           </div>
           <div class="btn-grid-2">
-            <button class="btn btn-ghost" id="btn-save-vault">Save to Vault</button>
-            <button class="btn btn-primary" id="btn-log-prod">Log to ${mealSlot[0].toUpperCase() + mealSlot.slice(1)}</button>
+            <button class="btn btn-ghost" id="btn-save-vault">${isFavourite(prod) ? '★ Favourite' : '☆ Add Favourite'}</button>
+            <button class="btn btn-primary" id="btn-log-prod">${onPick ? 'Add to Meal' : `Log to ${slotName(mealSlot)}${esc(dayNote)}`}</button>
           </div>
-          <button class="btn btn-ghost btn-full btn-sm" id="btn-back-scan">← Scan Another</button>
+          <button class="btn btn-ghost btn-full btn-sm" id="btn-back-scan">← Back</button>
         `, (root) => {
-          root.querySelector('#modal-close').onclick = closeModal;
+          root.querySelector('#modal-close').onclick = close;
           root.querySelector('#btn-back-scan').onclick = () => { selectedProduct = null; renderScannerModal(); };
           root.querySelectorAll('[data-slot]').forEach((b) => {
             b.onclick = () => { mealSlot = b.dataset.slot; renderScannerModal(); };
@@ -1510,58 +1666,44 @@
           const gInput = root.querySelector('#grams-input');
           const refreshNumbers = () => {
             const val = evalMath(gInput.value);
-            grams = val && val > 0 ? val : (prod.servingGrams || 100);
-            const s = scale(grams);
-            root.querySelector('#m-kcal').textContent = `${s.kcal} kcal`;
-            root.querySelector('#m-pro').textContent = `${s.pro}g`;
+            grams = val && val > 0 ? Math.min(val, 5000) : (prod.servingGrams || 100);
+            const s = L.scaleProduct(prod, grams);
+            root.querySelector('#m-kcal').textContent = `${s.calories} kcal`;
+            root.querySelector('#m-pro').textContent = `${s.protein}g`;
             root.querySelector('#m-cf').textContent = `${s.carbs}g / ${s.fat}g`;
           };
           gInput.oninput = refreshNumbers;
           root.querySelectorAll('[data-preset-g]').forEach((b) => {
             b.onclick = () => { gInput.value = b.dataset.presetG; refreshNumbers(); };
           });
-          root.querySelector('#btn-save-vault').onclick = () => {
-            state.vaultFoods = [prod, ...state.vaultFoods.filter((f) => f.barcode !== prod.barcode || !prod.barcode)].slice(0, 200);
-            saveState();
-            showToast('Saved to Personal Barcode Vault (0ms offline!)');
+          const favBtn = root.querySelector('#btn-save-vault');
+          favBtn.onclick = () => {
+            const on = toggleFavourite(prod);
+            favBtn.textContent = on ? '★ Favourite' : '☆ Add Favourite';
+            showToast(on ? 'Added to favourites' : 'Removed from favourites');
           };
           root.querySelector('#btn-log-prod').onclick = () => {
-            const s = scale(grams);
-            state.nutritionLogs.unshift({
-              id: `food_${Date.now()}`,
-              dateKey: todayKey(),
-              mealSlot,
-              name: prod.name,
-              brand: prod.brand || '',
-              grams: Math.round(grams),
-              calories: s.kcal,
-              protein: s.pro,
-              carbs: s.carbs,
-              fat: s.fat,
-            });
-            state.nutritionLogs = state.nutritionLogs.slice(0, 500);
-            saveState();
-            closeModal();
-            render();
-            showToast(`Logged ${prod.name} (${s.kcal} kcal)`);
+            const s = L.scaleProduct(prod, grams);
+            finish({ name: prod.name, brand: prod.brand || '', grams: Math.round(grams * 10) / 10, ...s }, prod);
           };
-        });
+        }, modalOpts);
         return;
       }
 
+      const tabs = [['scan', 'Barcode'], ['search', 'Search'], ['quick', 'Quick Add']];
+      if (!onPick) tabs.push(['meals', 'My Meals']);
+      const recents = L.recentFoods(state.nutritionLogs, 10);
+      const favourites = state.vaultFoods.slice(0, 10);
+
       openModal(`
         <div class="row-between">
-          <h2 class="card-title">Barcode Scanner &amp; Food Log</h2>
-          <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+          <h2 class="card-title">${onPick ? 'Add Ingredient' : `Log Food${esc(dayNote)}`}</h2>
+          <button class="btn btn-ghost btn-sm" id="modal-close">${onPick ? 'Back' : 'Close'}</button>
         </div>
-        <div class="btn-grid-3">
-          <button class="btn btn-sm ${tab === 'scan' ? 'btn-cyan' : 'btn-ghost'}" data-btab="scan">Barcode</button>
-          <button class="btn btn-sm ${tab === 'search' ? 'btn-cyan' : 'btn-ghost'}" data-btab="search">Search</button>
-          <button class="btn btn-sm ${tab === 'quick' ? 'btn-cyan' : 'btn-ghost'}" data-btab="quick">Quick / Vault</button>
+        <div class="btn-grid-${tabs.length}">
+          ${tabs.map(([key, label]) => `<button class="btn btn-sm ${tab === key ? 'btn-cyan' : 'btn-ghost'}" data-btab="${key}">${label}</button>`).join('')}
         </div>
-        <div class="chip-row">
-          ${slots.map((s) => `<button class="chip ${mealSlot === s ? 'active' : ''}" data-slot="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}
-        </div>
+        ${slotChips}
 
         ${tab === 'scan' ? `
           <div id="qr-reader"></div>
@@ -1574,20 +1716,42 @@
 
         ${tab === 'search' ? `
           <div class="row-gap">
-            <input class="input" id="food-search-q" placeholder="Search Halal chicken, Greek yogurt, oats..." />
+            <input class="input" id="food-search-q" value="${esc(searchQuery)}" placeholder="Search Halal chicken, Greek yogurt, oats..." autocomplete="off" />
             <button class="btn btn-primary btn-sm" id="btn-food-search">Search</button>
           </div>
+          <div class="chip-row" id="food-suggest"></div>
           <div id="search-results" class="stack-sm">
             ${searchResults.map((p, idx) => `
               <div class="list-item" data-pick-search="${idx}" style="cursor:pointer">
                 <div>
                   <strong>${esc(p.name)}</strong>
-                  <p class="card-sub">${Math.round(p.caloriesPer100g)} kcal • ${Math.round(p.proteinPer100g)}g P / 100g • ${esc(p.source)}</p>
+                  <p class="card-sub">${p.brand ? `${esc(p.brand)} • ` : ''}${Math.round(p.caloriesPer100g)} kcal • ${Math.round(p.proteinPer100g)}g P / 100g • ${esc(p.source)}</p>
                 </div>
                 <span class="badge badge-cyan">Select</span>
               </div>
-            `).join('') || '<p class="card-sub">Searches Personal Vault, Open Food Facts &amp; FatSecret in parallel.</p>'}
+            `).join('') || (searched ? '<p class="card-sub">No foods found. Try a shorter name, or use Quick Add.</p>' : `
+              ${favourites.length ? `
+                <div class="card-eyebrow">FAVOURITES</div>
+                ${favourites.map((f, i) => `
+                  <div class="list-item" data-pick-fav="${i}" style="cursor:pointer">
+                    <div><strong>${esc(f.name)}</strong><p class="card-sub">${f.brand ? `${esc(f.brand)} • ` : ''}${Math.round(f.caloriesPer100g)} kcal • ${Math.round(f.proteinPer100g)}g P / 100g</p></div>
+                    <span class="badge badge-amber">★</span>
+                  </div>
+                `).join('')}
+              ` : ''}
+              ${recents.length ? `
+                <div class="card-eyebrow">RECENT</div>
+                ${recents.map((e, i) => `
+                  <div class="list-item" data-pick-recent="${i}" style="cursor:pointer">
+                    <div><strong>${esc(e.name)}</strong><p class="card-sub tabular">${e.calories} kcal • ${e.protein}g P${e.product ? ` • ${e.grams}g` : ''}</p></div>
+                    <span class="badge badge-emerald">${e.product ? 'Select' : onPick ? 'Add' : 'Log again'}</span>
+                  </div>
+                `).join('')}
+              ` : ''}
+              ${!favourites.length && !recents.length ? '<p class="card-sub">Foods you log show up here for one-tap logging. Star a food to keep it as a favourite.</p>' : ''}
+            `)}
           </div>
+          ${state.auth.token ? '' : '<p class="card-sub">Sign in via <strong>⋮ → Cloud Account</strong> to add FatSecret results with serving sizes and search suggestions.</p>'}
         ` : ''}
 
         ${tab === 'quick' ? `
@@ -1599,22 +1763,31 @@
               <input class="input" id="qm-carbs" placeholder="Carbs (g)" />
               <input class="input" id="qm-fat" placeholder="Fat (g)" />
             </div>
-            <button class="btn btn-primary btn-full" id="btn-qm-log">Log Quick Macros</button>
+            <button class="btn btn-primary btn-full" id="btn-qm-log">${onPick ? 'Add to Meal' : 'Log Quick Macros'}</button>
           </div>
-          ${state.vaultFoods.length ? `
-            <div class="card-eyebrow" style="margin-top:8px">MY PERSONAL BARCODE VAULT (${state.vaultFoods.length})</div>
-            <div class="stack-sm">
-              ${state.vaultFoods.slice(0, 12).map((f, i) => `
-                <div class="list-item" data-pick-vault="${i}" style="cursor:pointer">
-                  <div><strong>${esc(f.name)}</strong><p class="card-sub">${Math.round(f.caloriesPer100g)} kcal • ${f.proteinPer100g}g P / 100g</p></div>
-                  <span class="badge badge-emerald">Log</span>
-                </div>
-              `).join('')}
-            </div>
-          ` : ''}
+        ` : ''}
+
+        ${tab === 'meals' ? `
+          <div class="stack-sm">
+            ${state.recipes.map((r, i) => {
+              const m = L.recipePortionMacros(r, 1);
+              return `
+                <div class="list-item">
+                  <div>
+                    <strong>${esc(r.name)}</strong>
+                    <p class="card-sub tabular">${m.calories} kcal • ${m.protein}g P per portion • makes ${esc(r.portions)}</p>
+                  </div>
+                  <div class="row-gap">
+                    <button class="btn btn-ghost btn-sm" data-edit-recipe="${i}">Edit</button>
+                    <button class="btn btn-primary btn-sm" data-log-recipe="${i}">Log</button>
+                  </div>
+                </div>`;
+            }).join('') || '<p class="card-sub">Save a meal you eat often (several foods, any number of portions) and log one portion in a tap.</p>'}
+            <button class="btn btn-cyan btn-full" id="btn-new-recipe">+ New Saved Meal</button>
+          </div>
         ` : ''}
       `, (root) => {
-        root.querySelector('#modal-close').onclick = closeModal;
+        root.querySelector('#modal-close').onclick = close;
         root.querySelectorAll('[data-btab]').forEach((b) => {
           b.onclick = () => { tab = b.dataset.btab; renderScannerModal(); };
         });
@@ -1628,6 +1801,7 @@
             statusEl.textContent = `Looking up ${code} across databases...`;
             try {
               const prod = await lookupBarcodeWaterfall(code);
+              if (!showing()) return;
               playBeep();
               selectedProduct = prod;
               renderScannerModal();
@@ -1656,29 +1830,74 @@
                   doLookup(decodedText);
                 },
                 () => {}
-              ).catch((err) => {
+              ).catch(() => {
                 statusEl.textContent = 'Camera unavailable — allow camera access in Safari or type the barcode digits below.';
               });
             } catch (_) {
               statusEl.textContent = 'Camera unavailable — type barcode digits below.';
             }
           } else {
-            statusEl.textContent = 'Offline camera fallback — type barcode digits below or search your Vault.';
+            statusEl.textContent = 'Offline camera fallback — type barcode digits below or search your favourites.';
           }
         }
 
         if (tab === 'search') {
-          root.querySelector('#btn-food-search').onclick = async () => {
-            const q = root.querySelector('#food-search-q').value.trim();
+          const input = root.querySelector('#food-search-q');
+          const suggestBox = root.querySelector('#food-suggest');
+          const runSearch = async () => {
+            const q = input.value.trim();
             if (q.length < 2) return;
+            searchQuery = q;
+            suggestSeq += 1; // drop suggestions still on their way
+            const seq = (searchSeq += 1);
             root.querySelector('#search-results').innerHTML = '<p class="card-sub">Searching databases...</p>';
-            searchResults = await searchFoodsMultiDb(q);
-            renderScannerModal();
+            const found = await searchFoodsMultiDb(q);
+            // An older search finishing late must not swap the foods behind the rows on screen.
+            if (seq !== searchSeq || !showing()) return;
+            searchResults = found;
+            searched = true;
+            if (tab === 'search' && !selectedProduct) renderScannerModal();
+          };
+          root.querySelector('#btn-food-search').onclick = runSearch;
+          input.onkeydown = (e) => { if (e.key === 'Enter') runSearch(); };
+          let suggestTimer = null;
+          input.oninput = () => {
+            clearTimeout(suggestTimer);
+            const typed = input.value;
+            if (searched && !typed.trim()) { searched = false; searchSeq += 1; searchResults = []; searchQuery = ''; renderScannerModal(); return; }
+            suggestTimer = setTimeout(async () => {
+              const seq = (suggestSeq += 1);
+              const list = await fetchFoodSuggestions(typed);
+              if (seq !== suggestSeq || !suggestBox.isConnected) return;
+              suggestBox.innerHTML = list.map((t) => `<button class="chip" data-suggest="${esc(t)}">${esc(t)}</button>`).join('');
+              suggestBox.querySelectorAll('[data-suggest]').forEach((b) => {
+                b.onclick = () => { input.value = b.dataset.suggest; runSearch(); };
+              });
+            }, 250);
           };
           root.querySelectorAll('[data-pick-search]').forEach((el) => {
             el.onclick = () => {
               selectedProduct = searchResults[Number(el.dataset.pickSearch)];
               renderScannerModal();
+            };
+          });
+          root.querySelectorAll('[data-pick-fav]').forEach((el) => {
+            el.onclick = () => {
+              selectedProduct = favourites[Number(el.dataset.pickFav)];
+              renderScannerModal();
+            };
+          });
+          root.querySelectorAll('[data-pick-recent]').forEach((el) => {
+            el.onclick = () => {
+              const e = recents[Number(el.dataset.pickRecent)];
+              if (!e) return;
+              if (e.product) {
+                // Same food, same amount as last time, still adjustable
+                selectedProduct = { ...e.product, servingGrams: Number(e.grams) || e.product.servingGrams };
+                renderScannerModal();
+              } else {
+                finish({ name: e.name, brand: e.brand || '', grams: Number(e.grams) || 1, calories: e.calories, protein: e.protein, carbs: e.carbs, fat: e.fat });
+              }
             };
           });
         }
@@ -1691,33 +1910,278 @@
             const fat = Math.max(0, evalMath(root.querySelector('#qm-fat').value) || 0);
             const kcalRaw = evalMath(root.querySelector('#qm-kcal').value);
             const kcal = Math.max(0, Math.round(kcalRaw !== null ? kcalRaw : pro * 4 + carbs * 4 + fat * 9));
-            state.nutritionLogs.unshift({
-              id: `quick_${Date.now()}`,
-              dateKey: todayKey(),
-              mealSlot,
-              name,
-              brand: '',
-              grams: 100,
-              calories: kcal,
-              protein: pro,
-              carbs,
-              fat,
-            });
-            saveState();
-            closeModal();
-            render();
-            showToast(`Logged ${name} (${kcal} kcal)`);
+            finish({ name, brand: '', grams: 1, calories: kcal, protein: pro, carbs, fat });
           };
-          root.querySelectorAll('[data-pick-vault]').forEach((el) => {
-            el.onclick = () => {
-              selectedProduct = state.vaultFoods[Number(el.dataset.pickVault)];
-              renderScannerModal();
+        }
+
+        if (tab === 'meals') {
+          const back = () => openBarcodeModal(mealSlot, 'meals', opts);
+          root.querySelector('#btn-new-recipe').onclick = () => openRecipeEditor(null, back);
+          root.querySelectorAll('[data-edit-recipe]').forEach((b) => {
+            b.onclick = () => openRecipeEditor(state.recipes[Number(b.dataset.editRecipe)], back);
+          });
+          root.querySelectorAll('[data-log-recipe]').forEach((b) => {
+            b.onclick = () => {
+              const r = state.recipes[Number(b.dataset.logRecipe)];
+              if (!r) return;
+              const m = L.recipePortionMacros(r, 1);
+              finish({ name: r.name, brand: 'Saved meal', grams: 1, calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat });
             };
           });
         }
-      });
+      }, modalOpts);
     }
     renderScannerModal();
+  }
+
+  /** Create or edit a saved meal: several foods, shared out by portions. [back] reopens the caller. */
+  function openRecipeEditor(recipe, back) {
+    const draft = recipe
+      ? JSON.parse(JSON.stringify(recipe))
+      : { id: `meal_${Date.now()}`, name: '', portions: 1, ingredients: [] };
+    const isNew = !state.recipes.some((r) => r.id === draft.id);
+    const done = () => { if (back) back(); else closeModal(); };
+
+    const draw = () => {
+      const m = L.recipePortionMacros(draft, 1);
+      openModal(`
+        <div class="row-between">
+          <h2 class="card-title">${isNew ? 'New Saved Meal' : 'Edit Saved Meal'}</h2>
+          <button class="btn btn-ghost btn-sm" id="modal-close">Cancel</button>
+        </div>
+        <div>
+          <label class="field-label" for="rec-name">Name</label>
+          <input class="input" id="rec-name" value="${esc(draft.name)}" placeholder="e.g. Chicken &amp; rice bowl" />
+        </div>
+        <div>
+          <label class="field-label" for="rec-portions">Portions this makes</label>
+          <input class="input" id="rec-portions" inputmode="decimal" value="${esc(draft.portions)}" />
+        </div>
+        <div class="card-eyebrow">INGREDIENTS (${draft.ingredients.length})</div>
+        <div class="stack-sm">
+          ${draft.ingredients.map((ing, i) => `
+            <div class="list-item">
+              <div>
+                <strong>${esc(ing.name)}</strong>
+                <div class="card-sub tabular">${ing.grams > 1 ? `${ing.grams}g • ` : ''}${ing.calories} kcal • ${ing.protein}g P</div>
+              </div>
+              <button class="btn btn-danger btn-sm" data-del-ing="${i}" aria-label="Remove ${esc(ing.name)}">×</button>
+            </div>
+          `).join('') || '<p class="card-sub">Nothing added yet.</p>'}
+        </div>
+        <button class="btn btn-cyan btn-full" id="rec-add-ing">+ Add Ingredient</button>
+        <div class="card-sub tabular" id="rec-total">One portion: ${m.calories} kcal • ${m.protein}g P • ${m.carbs}g C • ${m.fat}g F</div>
+        <div class="btn-grid-2">
+          ${isNew ? '<span></span>' : '<button class="btn btn-danger" id="rec-delete">Delete</button>'}
+          <button class="btn btn-primary" id="rec-save">Save Meal</button>
+        </div>
+      `, (root) => {
+        const nameEl = root.querySelector('#rec-name');
+        const portionsEl = root.querySelector('#rec-portions');
+        nameEl.oninput = () => { draft.name = nameEl.value; };
+        portionsEl.oninput = () => {
+          const v = evalMath(portionsEl.value);
+          draft.portions = v && v > 0 ? Math.min(v, 100) : 1;
+          const t = L.recipePortionMacros(draft, 1);
+          root.querySelector('#rec-total').textContent = `One portion: ${t.calories} kcal • ${t.protein}g P • ${t.carbs}g C • ${t.fat}g F`;
+        };
+        root.querySelector('#modal-close').onclick = done;
+        root.querySelectorAll('[data-del-ing]').forEach((b) => {
+          b.onclick = () => { draft.ingredients.splice(Number(b.dataset.delIng), 1); draw(); };
+        });
+        root.querySelector('#rec-add-ing').onclick = () => {
+          openBarcodeModal('snacks', 'search', {
+            onPick: (item) => { draft.ingredients.push(item); draw(); },
+            onCancel: draw,
+          });
+        };
+        const del = root.querySelector('#rec-delete');
+        if (del) {
+          del.onclick = () => {
+            state.recipes = state.recipes.filter((r) => r.id !== draft.id);
+            saveState();
+            showToast('Saved meal deleted');
+            done();
+          };
+        }
+        root.querySelector('#rec-save').onclick = () => {
+          draft.name = draft.name.trim();
+          if (!draft.name) { showToast('Give the meal a name'); return; }
+          if (!draft.ingredients.length) { showToast('Add at least one ingredient'); return; }
+          state.recipes = isNew
+            ? [draft, ...state.recipes].slice(0, 100)
+            : state.recipes.map((r) => (r.id === draft.id ? draft : r));
+          saveState();
+          showToast(`Saved ${draft.name}`);
+          done();
+        };
+      }, { onBackdrop: done });
+    };
+    draw();
+  }
+
+  /** Change a logged food: amount, meal, or log it again today. */
+  function openEditEntryModal(entryId) {
+    const entry = state.nutritionLogs.find((e) => e.id === entryId);
+    if (!entry) return;
+    // Foods with a known weight are edited in grams; everything else by number of portions
+    const byGrams = !!entry.product && Number(entry.grams) > 0;
+    // Always worked out from the source (the food per 100 g, or one portion as first logged),
+    // never from the last rounded result, so changing the amount back gives the same numbers back.
+    const onePortion = entry.perPortion || {
+      calories: Number(entry.calories) || 0,
+      protein: Number(entry.protein) || 0,
+      carbs: Number(entry.carbs) || 0,
+      fat: Number(entry.fat) || 0,
+    };
+    const baseAmount = byGrams ? Number(entry.grams) : (entry.perPortion && Number(entry.portions) > 0 ? Number(entry.portions) : 1);
+    let amount = baseAmount;
+    let slot = entry.mealSlot || 'snacks';
+    const scaled = () => {
+      if (byGrams) return L.scaleProduct(entry.product, amount);
+      return {
+        calories: Math.round(onePortion.calories * amount),
+        protein: Math.round(onePortion.protein * amount * 10) / 10,
+        carbs: Math.round(onePortion.carbs * amount * 10) / 10,
+        fat: Math.round(onePortion.fat * amount * 10) / 10,
+      };
+    };
+    const line = (m) => `${m.calories} kcal • ${m.protein}g P • ${m.carbs}g C • ${m.fat}g F`;
+
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="card-eyebrow">${esc(L.dayLabel(entry.dateKey, todayKey()).toUpperCase())}</div>
+          <h2 class="card-title">${esc(entry.name)}</h2>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+      </div>
+      <div class="card-sub tabular" id="edit-macros">${line(scaled())}</div>
+      <div>
+        <label class="field-label" for="edit-amount">${byGrams ? 'Grams / ml' : 'Portions (1 = as logged)'} — supports math</label>
+        <input class="input" id="edit-amount" inputmode="decimal" value="${baseAmount}" />
+      </div>
+      <div class="chip-row">
+        ${MEAL_SLOTS.map((s) => `<button class="chip ${slot === s ? 'active' : ''}" data-edit-slot="${s}">${slotName(s)}</button>`).join('')}
+      </div>
+      <div class="btn-grid-2">
+        <button class="btn btn-danger" id="edit-delete">Delete</button>
+        <button class="btn btn-primary" id="edit-save">Save</button>
+      </div>
+      ${entry.dateKey === todayKey() ? '' : '<button class="btn btn-ghost btn-full btn-sm" id="edit-again">Log Again Today</button>'}
+    `, (root) => {
+      root.querySelector('#modal-close').onclick = closeModal;
+      const input = root.querySelector('#edit-amount');
+      input.oninput = () => {
+        const v = evalMath(input.value);
+        amount = v && v > 0 ? Math.min(v, byGrams ? 5000 : 50) : baseAmount;
+        root.querySelector('#edit-macros').textContent = line(scaled());
+      };
+      root.querySelectorAll('[data-edit-slot]').forEach((b) => {
+        b.onclick = () => {
+          slot = b.dataset.editSlot;
+          root.querySelectorAll('[data-edit-slot]').forEach((x) => x.classList.toggle('active', x.dataset.editSlot === slot));
+        };
+      });
+      root.querySelector('#edit-delete').onclick = () => {
+        state.nutritionLogs = state.nutritionLogs.filter((e) => e.id !== entryId);
+        // A food that came from the account stays deleted when the account is read again
+        if (entry.externalId) state.hiddenSynced = [entry.externalId, ...(state.hiddenSynced || [])].slice(0, 500);
+        saveState();
+        closeModal();
+        render();
+      };
+      root.querySelector('#edit-save').onclick = () => {
+        const amountChanged = amount !== baseAmount;
+        if (amountChanged) Object.assign(entry, scaled());
+        entry.mealSlot = slot;
+        if (byGrams) entry.grams = Math.round(amount * 10) / 10;
+        else if (amountChanged) { entry.perPortion = onePortion; entry.portions = amount; }
+        if (amountChanged && entry.externalId) entry.editedHere = true; // the account's copy no longer overwrites it
+        saveState();
+        closeModal();
+        render();
+        showToast('Updated');
+      };
+      const again = root.querySelector('#edit-again');
+      if (again) {
+        again.onclick = () => {
+          const { id, externalId, source, editedHere, perPortion, portions, ...rest } = entry;
+          addFoodEntry({ ...rest, ...scaled(), dateKey: todayKey(), mealSlot: slot, grams: byGrams ? Math.round(amount * 10) / 10 : entry.grams });
+          closeModal();
+          render();
+          showToast(`Logged ${entry.name} today`);
+        };
+      }
+    });
+  }
+
+  const WEEKDAY_CHIPS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+
+  /** Calorie target settings: training/rest day carb cycling and the adaptive target. */
+  function openTargetsModal() {
+    const draw = () => {
+      const s = state.settings;
+      const days = s.trainingWeekdays || [];
+      const adaptive = getAdaptive();
+      const t = getMacroTargets();
+      const adaptiveCalories = s.adaptiveTarget && adaptive.hasEnoughData ? adaptive.suggestedCalories : null;
+      const dayTarget = (training) => L.macroTargets(state.profile, {
+        adaptiveCalories, carbCycling: true, isTrainingDay: training, trainingDaysPerWeek: days.length,
+      });
+      const trainT = dayTarget(true);
+      const restT = dayTarget(false);
+      openModal(`
+        <div class="row-between">
+          <div>
+            <div class="card-eyebrow">TARGETS</div>
+            <h2 class="card-title">Today: ${t.calories.toLocaleString()} kcal</h2>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="modal-close">Done</button>
+        </div>
+        <div class="card stack-sm" style="background:var(--bg-elevated)">
+          <div class="card-eyebrow">TRAINING DAYS</div>
+          <p class="card-sub">Pick the days you normally train.</p>
+          <div class="chip-row">
+            ${WEEKDAY_CHIPS.map(([d, label]) => `<button class="chip ${days.includes(d) ? 'active' : ''}" data-weekday="${d}">${label}</button>`).join('')}
+          </div>
+          <div class="row-between">
+            <div>
+              <strong>More carbs on training days</strong>
+              <p class="card-sub">${days.length > 0 && days.length < 7
+                ? `Training days ${trainT.calories.toLocaleString()} kcal, rest days ${restT.calories.toLocaleString()} kcal. The week's total stays the same.`
+                : 'Pick between 1 and 6 training days to use this.'}</p>
+            </div>
+            <button class="btn btn-sm ${s.carbCycling ? 'btn-primary' : 'btn-ghost'}" id="tg-cycle">${s.carbCycling ? 'On' : 'Off'}</button>
+          </div>
+        </div>
+        <div class="card stack-sm" style="background:var(--bg-elevated)">
+          <div class="card-eyebrow">ADAPTIVE TARGET</div>
+          <div class="row-between">
+            <div>
+              <strong>Learn from my weight and food</strong>
+              <p class="card-sub">${adaptive.hasEnoughData
+                ? `You burn about ${adaptive.tdee.toLocaleString()} kcal a day (formula says ${Math.round(L.macroTargets(state.profile).tdee).toLocaleString()}). Trend weight ${adaptive.trendWeight} kg, ${adaptive.weeklyDeltaKg >= 0 ? '+' : ''}${adaptive.weeklyDeltaKg} kg a week. Suggested target ${adaptive.suggestedCalories.toLocaleString()} kcal.`
+                : `Needs 3 full days of logged food and two weigh-ins one to four weeks apart, the latest in the last two weeks. So far: ${adaptive.weighIns} weigh-in${adaptive.weighIns === 1 ? '' : 's'}, ${adaptive.daysLogged} day${adaptive.daysLogged === 1 ? '' : 's'}. Until then the formula is used.`}</p>
+            </div>
+            <button class="btn btn-sm ${s.adaptiveTarget ? 'btn-primary' : 'btn-ghost'}" id="tg-adaptive">${s.adaptiveTarget ? 'On' : 'Off'}</button>
+          </div>
+        </div>
+      `, (root) => {
+        root.querySelector('#modal-close').onclick = () => { closeModal(); render(); };
+        root.querySelectorAll('[data-weekday]').forEach((b) => {
+          b.onclick = () => {
+            const d = Number(b.dataset.weekday);
+            state.settings.trainingWeekdays = days.includes(d) ? days.filter((x) => x !== d) : [...days, d];
+            saveState();
+            draw();
+          };
+        });
+        root.querySelector('#tg-cycle').onclick = () => { state.settings.carbCycling = !s.carbCycling; saveState(); draw(); };
+        root.querySelector('#tg-adaptive').onclick = () => { state.settings.adaptiveTarget = !s.adaptiveTarget; saveState(); draw(); };
+      });
+    };
+    draw();
   }
 
   async function openSwapExerciseModal(context, routineId, exerciseIdx, currentExercise) {
@@ -1799,24 +2263,41 @@
             const chosen = res.flatItems[Number(el.dataset.pickSwap)];
             if (!chosen) return;
             const muscle = (chosen.primary_muscles && chosen.primary_muscles[0]) || currentExercise.muscle || '';
-            if (context === 'workout' && state.activeWorkout) {
+            const cardio = isCardioExercise(chosen);
+            const inWorkout = context === 'workout' && state.activeWorkout;
+            // The plan can be edited while a workout is open, so find its exercise by id, not position
+            const oldId = inWorkout ? state.activeWorkout.exercises[exerciseIdx].id : currentExercise.id;
+            if (inWorkout) {
               const old = state.activeWorkout.exercises[exerciseIdx];
+              let sets = old.sets;
+              if (!!old.cardio !== cardio) {
+                // Weight and reps cannot become time and distance (or back): start the sets again
+                const ticked = old.sets.filter((x) => x.done).length;
+                if (ticked && !window.confirm(`${chosen.name} is logged differently, so the ${ticked} set${ticked === 1 ? '' : 's'} you have ticked off for ${old.name} will be cleared. Swap anyway?`)) return;
+                const reps = L.parseRepRange(old.targetReps || 10)[0];
+                sets = old.sets.map(() => blankSet(reps, cardio));
+              }
               state.activeWorkout.exercises[exerciseIdx] = {
                 ...old,
                 id: chosen.id,
                 name: chosen.name,
                 muscle,
+                muscles: chosen.primary_muscles || [],
+                cardio,
+                sets,
               };
             }
             if (alsoUpdatePlan && routineId) {
               state.plan.routines = state.plan.routines.map((r) => {
                 if (r.id !== routineId) return r;
                 const nextEx = [...r.exercises];
-                if (nextEx[exerciseIdx]) {
-                  nextEx[exerciseIdx] = { ...nextEx[exerciseIdx], id: chosen.id, name: chosen.name, muscle };
+                const at = inWorkout ? nextEx.findIndex((e) => e.id === oldId) : exerciseIdx;
+                if (nextEx[at]) {
+                  nextEx[at] = { ...nextEx[at], id: chosen.id, name: chosen.name, muscle, muscles: chosen.primary_muscles || [], cardio };
                 }
                 return { ...r, exercises: nextEx };
               });
+              state.plan.customized = true;
             }
             saveState();
             closeModal();
@@ -1832,6 +2313,435 @@
     });
   }
 
+  // ==================== TRAINING HELPERS & WINDOWS ====================
+  const isLbUnit = () => String(state.profile.weightUnit).toLowerCase() === 'lb';
+
+  function exInfo(id) {
+    return exercisesCache.find((e) => e.id === id) || null;
+  }
+
+  function isCardioExercise(info) {
+    return !!info && String(info.category || '').toLowerCase() === 'cardio';
+  }
+
+  function blankSet(reps, cardio) {
+    return cardio ? { minutes: '', distance: '', done: false } : { weight: '', reps: String(reps), done: false };
+  }
+
+  function planExercise(routineId, exerciseId) {
+    const routine = state.plan.routines.find((r) => r.id === routineId);
+    return routine ? routine.exercises.find((e) => e.id === exerciseId) || null : null;
+  }
+
+  /** Library picker shared by the workout and the plan editor. onPick gets { id, name, muscle, muscles, cardio }. */
+  async function openExercisePicker(title, onPick) {
+    await ensureExercisesLoaded();
+    let bodyPart = 'All';
+    let equipType = 'All';
+    openModal(`
+      <div class="row-between"><h2 class="card-title">${esc(title)}</h2><button class="btn btn-ghost btn-sm" id="modal-close">Close</button></div>
+      <div>
+        <div class="ex-filter-label">Body Part</div>
+        <div class="chip-scroll" id="add-bp-chips"></div>
+      </div>
+      <div>
+        <div class="ex-filter-label">Equipment</div>
+        <div class="chip-scroll" id="add-eq-chips"></div>
+      </div>
+      <input class="input" id="add-ex-q" placeholder="Search 876+ exercises..." />
+      <div id="add-ex-list" class="stack-sm"></div>
+    `, (root) => {
+      root.querySelector('#modal-close').onclick = closeModal;
+      const bpWrap = root.querySelector('#add-bp-chips');
+      const eqWrap = root.querySelector('#add-eq-chips');
+      const listEl = root.querySelector('#add-ex-list');
+      const inp = root.querySelector('#add-ex-q');
+
+      const drawChips = () => {
+        bpWrap.innerHTML = BODY_PART_GROUPS.map((bp) =>
+          `<button class="chip ${bodyPart === bp ? 'active' : ''}" data-add-bp="${esc(bp)}">${esc(bp)}</button>`
+        ).join('');
+        eqWrap.innerHTML = EQUIP_TYPE_GROUPS.map((eq) =>
+          `<button class="chip ${equipType === eq ? 'active' : ''}" data-add-eq="${esc(eq)}">${esc(eq)}</button>`
+        ).join('');
+        bpWrap.querySelectorAll('[data-add-bp]').forEach((b) => {
+          b.onclick = () => { bodyPart = b.dataset.addBp; drawChips(); draw(); };
+        });
+        eqWrap.querySelectorAll('[data-add-eq]').forEach((b) => {
+          b.onclick = () => { equipType = b.dataset.addEq; drawChips(); draw(); };
+        });
+      };
+
+      const draw = () => {
+        const rawQ = inp.value.trim();
+        const res = filterAndGroupExercises(exercisesCache, { query: rawQ, bodyPart, equipType, maxItems: 60 });
+        const rowsHtml = renderGroupedExerciseHtml(res, {
+          actionLabel: '+ Add',
+          actionClass: 'badge-emerald',
+          dataAttr: 'data-pick-add',
+        });
+        const customHtml = rawQ ? `
+          <div class="list-item" id="pick-add-custom" style="cursor:pointer;border-style:dashed">
+            <div>
+              <strong>Add "${esc(rawQ)}"</strong>
+              <div class="card-sub">Custom exercise</div>
+            </div>
+            <span class="badge badge-cyan">+ Custom</span>
+          </div>
+        ` : '';
+        listEl.innerHTML = rowsHtml || (customHtml || '<p class="card-sub">No matching exercises found.</p>');
+        if (rowsHtml && customHtml && res.flatItems.length < 5) listEl.innerHTML += customHtml;
+        listEl.querySelectorAll('[data-pick-add]').forEach((row) => {
+          row.onclick = () => {
+            const chosen = res.flatItems[Number(row.dataset.pickAdd)];
+            if (!chosen) return;
+            closeModal();
+            onPick({
+              id: chosen.id,
+              name: chosen.name,
+              muscle: (chosen.primary_muscles || [])[0] || '',
+              muscles: chosen.primary_muscles || [],
+              cardio: isCardioExercise(chosen),
+            });
+          };
+        });
+        const customBtn = listEl.querySelector('#pick-add-custom');
+        if (customBtn) {
+          customBtn.onclick = () => {
+            const customName = inp.value.trim();
+            if (!customName) return;
+            closeModal();
+            onPick({ id: `custom_${Date.now()}`, name: customName, muscle: 'custom', muscles: [], cardio: false });
+          };
+        }
+      };
+      inp.oninput = draw;
+      drawChips();
+      draw();
+    });
+  }
+
+  /** Ways past a lift that has stopped improving, or null (also null while its card is snoozed). */
+  function stallAdviceFor(ex) {
+    if (!ex || ex.cardio) return null;
+    if (((state.settings.stallSnoozedUntil || {})[ex.id] || 0) > Date.now()) return null;
+    const points = L.exercisePoints(ex.id, state.history);
+    if (!L.isStalled(points)) return null;
+    const info = exInfo(ex.id);
+    const muscle = L.exerciseMuscles(info ? { muscles: info.primary_muscles } : ex)[0] || null;
+    const volume = L.setsPerMuscle(state.history, todayKey(), 7).find((v) => v.muscle === muscle);
+    const loggedIds = new Set(state.history.flatMap((h) => (h.exercises || []).map((e) => e.id)));
+    const alternatives = info ? L.stallSwapCandidates(info, exercisesCache, loggedIds) : [];
+    return L.stallAdvice(points, muscle, muscle ? (volume ? volume.sets : 0) : null, alternatives, ex.targetReps || 10);
+  }
+
+  function applyStallFix(exIdx, fix) {
+    const wk = state.activeWorkout;
+    const ex = wk && wk.exercises[exIdx];
+    if (!ex) return;
+    const advice = stallAdviceFor(ex);
+    const option = advice && advice.options.find((o) => o.fix === fix);
+    const inPlan = planExercise(wk.routineId, ex.id);
+    // Whatever is picked, the card rests for three weeks so the change gets a fair run
+    state.settings.stallSnoozedUntil = {
+      ...(state.settings.stallSnoozedUntil || {}),
+      [ex.id]: Date.now() + L.STALL_SNOOZE_DAYS * 86400000,
+    };
+    let message = 'Hidden for 3 weeks';
+    if (option && fix === 'add_set') {
+      const prev = ex.sets[ex.sets.length - 1] || blankSet(10, false);
+      ex.sets.push({ ...prev, done: false });
+      if (inPlan) { inPlan.sets = Math.min(10, (Number(inPlan.sets) || 3) + 1); state.plan.customized = true; }
+      message = `Added a set to ${ex.name}`;
+    } else if (option && fix === 'swap' && option.swapTo) {
+      const alt = option.swapTo;
+      const swapped = { id: alt.id, name: alt.name, muscle: (alt.primary_muscles || [])[0] || ex.muscle, muscles: alt.primary_muscles || [] };
+      if (inPlan) { Object.assign(inPlan, swapped); state.plan.customized = true; }
+      Object.assign(ex, swapped);
+      message = `Swapped to ${alt.name}`;
+    } else if (option && fix === 'rep_range') {
+      const [minReps] = L.parseRepRange(option.newRepRange);
+      ex.targetReps = option.newRepRange;
+      ex.sets.forEach((st) => { if (!st.done) st.reps = String(minReps); });
+      if (inPlan) { inPlan.reps = option.newRepRange; state.plan.customized = true; }
+      message = `${ex.name} is now ${option.newRepRange} reps`;
+    }
+    saveState();
+    render();
+    showToast(message);
+  }
+
+  /** What to load on each side of the bar for a target weight. */
+  function openPlateModal(startTarget) {
+    const lb = isLbUnit();
+    const unit = lb ? 'lb' : 'kg';
+    const standard = L.standardPlates(lb);
+    const barChoices = lb ? [45, 35, 15] : [20, 15, 10, 7.5];
+    let target = startTarget > 0 ? startTarget : (lb ? 135 : 60);
+
+    const resultHtml = () => {
+      const s = state.settings;
+      const bar = s.barWeight > 0 && barChoices.includes(s.barWeight) ? s.barWeight : barChoices[0];
+      const load = L.plateLoad(target, bar, L.usablePlates(lb, s.platesOwned));
+      const side = load.perSide.length ? load.perSide.map(L.formatWeight).join(' + ') : 'nothing — bar only';
+      if (target < bar) return `<strong>${L.formatWeight(target)} ${unit} is lighter than the ${L.formatWeight(bar)} ${unit} bar.</strong>`;
+      return `
+        <div class="card-eyebrow">EACH SIDE</div>
+        <div class="card-title tabular" id="plate-side">${esc(side)}</div>
+        <div class="card-sub tabular">${load.exact
+          ? `Total ${L.formatWeight(load.total)} ${unit} with a ${L.formatWeight(bar)} ${unit} bar.`
+          : `Can't make ${L.formatWeight(target)} ${unit} with these plates. This loads ${L.formatWeight(load.total)} ${unit}${load.nearestAbove != null ? `; the next step up is ${L.formatWeight(load.nearestAbove)} ${unit}` : ''}.`}</div>`;
+    };
+
+    const draw = () => {
+      const s = state.settings;
+      const bar = s.barWeight > 0 && barChoices.includes(s.barWeight) ? s.barWeight : barChoices[0];
+      const usable = L.usablePlates(lb, s.platesOwned);
+      openModal(`
+        <div class="row-between">
+          <h2 class="card-title">Plate Calculator</h2>
+          <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+        </div>
+        <div>
+          <label class="field-label" for="plate-target">Target weight (${unit})</label>
+          <input class="input" id="plate-target" inputmode="decimal" value="${L.formatWeight(target)}" />
+        </div>
+        <div class="list-item" id="plate-result" style="display:block">${resultHtml()}</div>
+        <div>
+          <div class="ex-filter-label">Bar</div>
+          <div class="chip-row">
+            ${barChoices.map((b) => `<button class="chip ${b === bar ? 'active' : ''}" data-bar="${b}">${L.formatWeight(b)} ${unit}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="ex-filter-label">Plates you have</div>
+          <div class="chip-row">
+            ${standard.map((p) => `<button class="chip ${usable.includes(p) ? 'active' : ''}" data-plate="${p}">${L.formatWeight(p)}</button>`).join('')}
+          </div>
+        </div>
+      `, (root) => {
+        root.querySelector('#modal-close').onclick = closeModal;
+        const input = root.querySelector('#plate-target');
+        input.oninput = () => {
+          const v = evalMath(input.value);
+          target = v && v > 0 ? v : 0;
+          root.querySelector('#plate-result').innerHTML = resultHtml();
+        };
+        root.querySelectorAll('[data-bar]').forEach((b) => {
+          b.onclick = () => { state.settings.barWeight = Number(b.dataset.bar); saveState(); draw(); };
+        });
+        root.querySelectorAll('[data-plate]').forEach((b) => {
+          b.onclick = () => {
+            const plate = Number(b.dataset.plate);
+            const next = usable.includes(plate) ? usable.filter((x) => x !== plate) : [...usable, plate];
+            // Unticking the last plate would mean "all of them" again, so keep at least one
+            if (next.length) { state.settings.platesOwned = next; saveState(); draw(); }
+          };
+        });
+      });
+    };
+    draw();
+  }
+
+  /** Past sessions of one exercise, newest first. */
+  function openExerciseHistoryModal(ex) {
+    const unit = state.profile.weightUnit;
+    const points = L.exercisePoints(ex.id, state.history).reverse();
+    const best = points.reduce((a, p) => Math.max(a, p.bestE1Rm), 0);
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="card-eyebrow">HISTORY</div>
+          <h2 class="card-title">${esc(ex.name)}</h2>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+      </div>
+      ${points.length ? `
+        <div class="macro-grid">
+          <div class="metric-tile"><div class="metric-label">Sessions</div><div class="metric-val tabular">${points.length}</div></div>
+          <div class="metric-tile"><div class="metric-label">Best est. 1RM</div><div class="metric-val tabular">${L.formatWeight(best)} ${esc(unit)}</div></div>
+          <div class="metric-tile"><div class="metric-label">Last best set</div><div class="metric-val tabular">${esc(points[0].bestSetLabel)}</div></div>
+        </div>
+        <div class="stack-sm">
+          ${points.slice(0, 30).map((p) => `
+            <div class="list-item">
+              <div>
+                <strong>${esc(L.dayLabel(p.dateKey, todayKey()))}</strong>
+                <div class="card-sub tabular">${p.sets.map((s) => `${L.formatWeight(s.weight)}×${s.reps}`).join(', ')}</div>
+              </div>
+              <span class="badge ${p.bestE1Rm >= best ? 'badge-emerald' : 'badge-cyan'} tabular">${L.formatWeight(p.bestE1Rm)}</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : '<p class="card-sub">No finished sets for this exercise yet. Finish a workout with it and it will show up here.</p>'}
+    `, (root) => {
+      root.querySelector('#modal-close').onclick = closeModal;
+    });
+  }
+
+  /** One line per exercise for the summary and the share picture. */
+  function exerciseSummaryLine(ex, unit) {
+    const done = (ex.sets || []).filter((s) => s.done);
+    const cardio = done.filter(L.isCardioSet);
+    if (cardio.length) {
+      const longest = cardio.reduce((a, s) => (L.num(s.durationSec) + L.num(s.distanceM) > L.num(a.durationSec) + L.num(a.distanceM) ? s : a));
+      return L.cardioLabel(longest, unit);
+    }
+    const hard = done.filter(L.isHardSet);
+    if (!hard.length) return '';
+    const best = hard.reduce((a, s) => (L.estimate1Rm(s.weight, s.reps) > L.estimate1Rm(a.weight, a.reps) ? s : a));
+    const top = L.num(best.weight) > 0 ? `${L.formatWeight(best.weight)} ${unit} × ${Math.round(L.num(best.reps))}` : `${Math.round(L.num(best.reps))} reps`;
+    return `${hard.length} set${hard.length === 1 ? '' : 's'} • best ${top}`;
+  }
+
+  /** Draws the workout as a picture and hands it to the share sheet (or downloads it). */
+  function shareWorkoutCard(record) {
+    const unit = state.profile.weightUnit;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const c = canvas.getContext('2d');
+    const bg = c.createLinearGradient(0, 0, 0, canvas.height);
+    bg.addColorStop(0, '#0b0f17');
+    bg.addColorStop(1, '#131a26');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    const font = (px, weight = 700) => { c.font = `${weight} ${px}px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`; };
+    const fit = (text, maxWidth) => {
+      let t = String(text);
+      while (t.length > 3 && c.measureText(t).width > maxWidth) t = `${t.slice(0, -2).trimEnd()}…`;
+      return t;
+    };
+    c.textBaseline = 'top';
+    c.fillStyle = '#22d3ee';
+    font(40, 800);
+    c.fillText('IRONPULSE', 72, 72);
+    c.fillStyle = '#94a3b8';
+    font(34, 600);
+    c.fillText(L.keyToDate(record.dateKey).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), 72, 132);
+    c.fillStyle = '#f4f7fc';
+    let titleSize = 72; // long routine names shrink before they are cut short
+    font(titleSize, 800);
+    while (titleSize > 44 && c.measureText(record.name).width > 936) {
+      titleSize -= 4;
+      font(titleSize, 800);
+    }
+    c.fillText(fit(record.name, 936), 72, 200);
+
+    const stats = [
+      [`${record.durationMin || 1}`, 'MIN'],
+      [`${record.completedSets || 0}`, 'SETS'],
+      [`${(record.totalVolume || 0).toLocaleString()}`, `${String(unit).toUpperCase()} LIFTED`],
+    ];
+    stats.forEach(([value, label], i) => {
+      const x = 72 + i * 316;
+      c.fillStyle = '#1b2435';
+      c.fillRect(x, 330, 296, 170);
+      c.fillStyle = '#10b981';
+      font(64, 800);
+      c.fillText(fit(value, 256), x + 20, 356);
+      c.fillStyle = '#94a3b8';
+      font(26, 700);
+      c.fillText(label, x + 20, 440);
+    });
+
+    let y = 550;
+    if (record.prCount > 0) {
+      c.fillStyle = '#f59e0b';
+      font(40, 800);
+      c.fillText(`${record.prCount} personal record${record.prCount === 1 ? '' : 's'}`, 72, y);
+      y += 76;
+    }
+    (record.exercises || []).map((ex) => [ex.name, exerciseSummaryLine(ex, unit)]).filter(([, line]) => line).slice(0, 8).forEach(([name, line]) => {
+      c.fillStyle = '#f4f7fc';
+      font(38, 700);
+      c.fillText(fit(name, 936), 72, y);
+      c.fillStyle = '#94a3b8';
+      font(30, 500);
+      c.fillText(fit(line, 936), 72, y + 48);
+      y += 104;
+    });
+    c.fillStyle = '#64748b';
+    font(28, 600);
+    c.fillText('Tracked with IronPulse', 72, 1260);
+
+    canvas.toBlob(async (blob) => {
+      if (!blob) { showToast('Could not make the picture'); return; }
+      const file = new File([blob], 'ironpulse-workout.png', { type: 'image/png' });
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: record.name });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return; // share sheet closed
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'ironpulse-workout.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('Picture saved to your downloads');
+    }, 'image/png');
+  }
+
+  /** A finished workout: numbers, each exercise, and sharing. fresh = just finished. */
+  function openWorkoutSummary(record, fresh) {
+    const unit = state.profile.weightUnit;
+    const cardioMin = L.cardioMinutes([record]);
+    const lines = (record.exercises || []).map((ex) => [ex, exerciseSummaryLine(ex, unit)]).filter(([, line]) => line);
+    const fuel = fresh ? L.postWorkoutFuel(getMacroTargets().protein, getTodayNutrition().summary.protein) : '';
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="card-eyebrow">${fresh ? 'WORKOUT SAVED' : esc(L.dayLabel(record.dateKey, todayKey()).toUpperCase())}</div>
+          <h2 class="card-title">${esc(record.name)}</h2>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="modal-close">Close</button>
+      </div>
+      <div class="macro-grid">
+        <div class="metric-tile"><div class="metric-label">Time</div><div class="metric-val tabular">${record.durationMin || 1} min</div></div>
+        <div class="metric-tile"><div class="metric-label">Sets</div><div class="metric-val tabular">${record.completedSets || 0}</div></div>
+        <div class="metric-tile"><div class="metric-label">Volume</div><div class="metric-val tabular">${(record.totalVolume || 0).toLocaleString()} ${esc(unit)}</div></div>
+      </div>
+      ${record.prCount > 0 ? `<div class="coach-line" id="summary-prs">🏆 ${record.prCount} personal record${record.prCount === 1 ? '' : 's'}</div>` : ''}
+      ${cardioMin > 0 ? `<div class="card-sub">${cardioMin} min of cardio</div>` : ''}
+      ${fuel ? `<div class="coach-line" id="summary-fuel">${esc(fuel)}</div>` : ''}
+      <div class="stack-sm">
+        ${lines.map(([ex, line]) => `
+          <div class="list-item">
+            <div>
+              <strong>${esc(ex.name)}</strong>
+              <div class="card-sub tabular">${esc(line)}</div>
+            </div>
+            ${(ex.sets || []).some((s) => s.pr) ? '<span class="badge badge-amber">PR</span>' : ''}
+          </div>
+        `).join('') || '<p class="card-sub">No finished sets in this workout.</p>'}
+      </div>
+      <div class="btn-grid-2">
+        ${fresh ? '<span></span>' : '<button class="btn btn-danger" id="summary-delete">Delete</button>'}
+        <button class="btn btn-primary" id="summary-share">Share Picture</button>
+      </div>
+    `, (root) => {
+      root.querySelector('#modal-close').onclick = closeModal;
+      root.querySelector('#summary-share').onclick = () => shareWorkoutCard(record);
+      const del = root.querySelector('#summary-delete');
+      if (del) {
+        del.onclick = () => {
+          if (!window.confirm(`Delete "${record.name}" from your history?`)) return;
+          state.history = state.history.filter((h) => h.id !== record.id);
+          saveState();
+          closeModal();
+          render();
+          showToast('Workout deleted');
+        };
+      }
+    });
+  }
+
   // ==================== TAB RENDERERS ====================
   function renderTodayTab() {
     const targets = getMacroTargets();
@@ -1843,7 +2753,13 @@
     const t = todayKey();
     const doneHabits = state.reminders.filter((r) => (r.completedDates || []).includes(t)).length;
     const todayDoneWk = state.history.find((h) => h.dateKey === t);
-    const nextRoutine = state.plan.routines[0];
+    const nextRoutine = state.plan.routines[L.nextRoutineIndex(state.plan, state.history)];
+    const fuelTags = [targets.goalLabel];
+    if (targets.dayType) fuelTags.push(targets.dayType === 'training' ? 'Training Day' : 'Rest Day');
+    if (targets.adaptiveApplied) fuelTags.push('Adaptive');
+    const nudge = new Date().getHours() >= 17
+      ? L.proteinNudge(summary.protein, targets.protein, getTodayNutrition().entries.length)
+      : null;
     const showInstallBanner = !isStandaloneMode() && (isIosSafari() || deferredInstallPrompt);
 
     return `
@@ -1861,7 +2777,7 @@
       <section class="card card-hero stack-md">
         <div class="row-between">
           <div>
-            <div class="card-eyebrow">DAILY FUEL • ${esc(targets.goalLabel)}</div>
+            <div class="card-eyebrow">DAILY FUEL • ${esc(fuelTags.join(' • ').toUpperCase())}</div>
             <div class="hero-number tabular">${summary.calories.toLocaleString()} <span style="font-size:15px;color:var(--text-secondary)">/ ${targets.calories.toLocaleString()} kcal</span></div>
           </div>
           <span class="badge ${remCals >= 0 ? 'badge-emerald' : 'badge-amber'} tabular">${remCals >= 0 ? `${remCals} left` : `${-remCals} over`}</span>
@@ -1884,6 +2800,7 @@
             <div class="progress-track"><div class="progress-fill fill-amber" style="width:${Math.min(100, Math.round((summary.fat / targets.fat) * 100))}%"></div></div>
           </div>
         </div>
+        ${nudge ? `<div class="coach-line" id="today-protein-nudge">${esc(nudge)}</div>` : ''}
         <div class="btn-grid-2">
           <button class="btn btn-primary" id="today-scan-btn">Scan Barcode</button>
           <button class="btn btn-ghost" id="today-recipes-btn">500 Halal Recipes</button>
@@ -1967,6 +2884,7 @@
   function renderWorkoutTab() {
     const wk = state.activeWorkout;
     if (!wk) {
+      const nextIdx = L.nextRoutineIndex(state.plan, state.history);
       return `
         <section class="card stack-sm">
           <div class="card-eyebrow">START TRAINING</div>
@@ -1978,8 +2896,9 @@
           <section class="card stack-sm">
             <div class="row-between">
               <div>
+                ${i === nextIdx ? '<span class="badge badge-emerald">Up next</span>' : ''}
                 <h3 class="card-title">${esc(r.name)}</h3>
-                <p class="card-sub">${r.exercises.length} exercises • ${r.exercises.map((e) => e.name).slice(0, 3).join(', ')}</p>
+                <p class="card-sub">${r.exercises.length} exercises • ${esc(r.exercises.map((e) => e.name).slice(0, 3).join(', '))}</p>
               </div>
               <button class="btn btn-cyan btn-sm" data-start-routine="${i}">Start</button>
             </div>
@@ -1988,6 +2907,9 @@
       `;
     }
 
+    const unit = state.profile.weightUnit;
+    const distUnit = L.distanceUnit(unit).toUpperCase();
+    const bestBefore = L.bestE1RmByExercise(state.history);
     const mins = Math.floor((Date.now() - wk.startedAt) / 60000);
     return `
       <section class="card card-hero stack-sm">
@@ -2010,47 +2932,98 @@
         </div>
       </section>
 
-      ${wk.exercises.map((ex, exIdx) => `
-        <section class="card stack-sm">
+      ${wk.exercises.map((ex, exIdx) => {
+        const linked = L.supersetContinues(wk.exercises, exIdx);
+        const target = ex.cardio ? null : L.nextTarget(
+          L.lastSessionSets(ex.id, state.history), ex.targetReps || 10, L.loadIncrement(exInfo(ex.id), unit)
+        );
+        const stall = stallAdviceFor(ex);
+        const best = bestBefore[ex.id] || 0;
+        return `
+        <section class="card stack-sm ${ex.supersetGroup ? 'superset-card' : ''}" data-ex-card="${exIdx}">
           <div class="row-between">
             <div>
+              ${ex.supersetGroup ? `<span class="badge badge-amber">Superset ${esc(ex.supersetGroup)}</span>` : ''}
               <h3 class="card-title">${esc(ex.name)}</h3>
-              ${ex.muscle ? `<div class="card-sub">${esc(ex.muscle)}</div>` : ''}
+              ${ex.muscle ? `<div class="card-sub">${esc(ex.muscle)}${ex.cardio ? '' : ` • target ${esc(ex.targetReps || 10)} reps`}</div>` : ''}
             </div>
             <button class="btn btn-orange btn-sm" data-swap-wk="${exIdx}">⇄ Swap</button>
           </div>
+          ${target ? `<div class="coach-line" data-target-line="${exIdx}"><strong>Last time:</strong> ${esc(target.last)}${target.weight > 0 ? ` ${esc(unit)}` : ' reps'}. ${esc(target.text)}.</div>` : ''}
+          ${stall ? `
+            <div class="stall-card" data-stall-card="${exIdx}">
+              <strong>No progress in ${stall.sessions} sessions</strong>
+              <p class="card-sub">Your best is still about ${L.formatWeight(stall.bestE1Rm)} ${esc(unit)} for one rep, even after a lighter session. Change one thing:</p>
+              ${stall.options.map((o) => `
+                <div class="list-item" data-stall-fix="${exIdx}:${o.fix}" style="cursor:pointer">
+                  <div><strong>${esc(o.title)}</strong><p class="card-sub">${esc(o.detail)}</p></div>
+                  <span class="badge badge-cyan">Do it</span>
+                </div>
+              `).join('')}
+              <button class="chip" data-stall-fix="${exIdx}:later">Not now</button>
+            </div>
+          ` : ''}
+          <div class="chip-row">
+            ${ex.cardio ? '' : `<button class="chip" data-plates="${exIdx}">Plates</button>`}
+            <button class="chip" data-ex-history="${exIdx}">History</button>
+            <button class="chip" data-ex-mode="${exIdx}">${ex.cardio ? 'Log weight × reps' : 'Log time / distance'}</button>
+            ${exIdx < wk.exercises.length - 1 ? `<button class="chip ${linked ? 'active' : ''}" data-ex-link="${exIdx}">${linked ? 'Unlink superset' : 'Superset with next'}</button>` : ''}
+          </div>
           <div class="set-row" style="font-size:11px;color:var(--text-muted);font-weight:700">
             <div style="text-align:center">SET</div>
-            <div style="text-align:center">${esc(state.profile.weightUnit.toUpperCase())}</div>
-            <div style="text-align:center">REPS</div>
+            <div style="text-align:center">${ex.cardio ? 'MIN' : esc(String(unit).toUpperCase())}</div>
+            <div style="text-align:center">${ex.cardio ? distUnit : 'REPS'}</div>
             <div style="text-align:center">DONE</div>
           </div>
-          ${ex.sets.map((st, sIdx) => `
+          ${ex.sets.map((st, sIdx) => {
+            if (ex.cardio) {
+              return `
             <div class="set-row">
               <div class="set-num">${sIdx + 1}</div>
-              <input class="set-input" type="number" step="0.5" placeholder="0" value="${esc(st.weight)}" data-set-w="${exIdx}:${sIdx}" />
-              <input class="set-input" type="number" placeholder="10" value="${esc(st.reps)}" data-set-r="${exIdx}:${sIdx}" />
+              <input class="set-input" type="number" step="1" min="0" placeholder="0" value="${esc(st.minutes)}" data-set-min="${exIdx}:${sIdx}" aria-label="Minutes" />
+              <input class="set-input" type="number" step="0.1" min="0" placeholder="0" value="${esc(st.distance)}" data-set-dist="${exIdx}:${sIdx}" aria-label="Distance" />
               <button class="set-done-btn ${st.done ? 'checked' : ''}" data-set-done="${exIdx}:${sIdx}">✓</button>
-            </div>
-          `).join('')}
-          <button class="btn btn-ghost btn-sm" data-add-set="${exIdx}">+ Add Set</button>
-        </section>
-      `).join('')}
+            </div>`;
+            }
+            const isPr = st.done && best > 0 && L.estimate1Rm(st.weight, st.reps) > best + 1e-6;
+            return `
+            <div class="set-row">
+              <div class="set-num">${sIdx + 1}${isPr ? '<span class="pr-tag">PR</span>' : ''}</div>
+              <input class="set-input" type="number" step="0.5" placeholder="${target && target.weight > 0 ? L.formatWeight(target.weight) : '0'}" value="${esc(st.weight)}" data-set-w="${exIdx}:${sIdx}" aria-label="Weight" />
+              <input class="set-input" type="number" placeholder="10" value="${esc(st.reps)}" data-set-r="${exIdx}:${sIdx}" aria-label="Reps" />
+              <button class="set-done-btn ${st.done ? 'checked' : ''}" data-set-done="${exIdx}:${sIdx}">✓</button>
+            </div>`;
+          }).join('')}
+          <button class="btn btn-ghost btn-sm" data-add-set="${exIdx}">+ Add ${ex.cardio ? 'Interval' : 'Set'}</button>
+        </section>`;
+      }).join('')}
 
       <button class="btn btn-cyan btn-full" id="btn-add-wk-exercise">+ Add Exercise from 876+ Library</button>
     `;
   }
 
   function renderMealsTab() {
-    const targets = getMacroTargets();
-    const { entries, summary } = getTodayNutrition();
+    const today = todayKey();
+    const mealsDateKey = mealsDay();
+    const viewingToday = mealsDateKey === today;
+    const dayName = L.dayLabel(mealsDateKey, today);
+    const targets = getMacroTargets(mealsDateKey);
+    const { entries, summary } = getDayNutrition(mealsDateKey);
+    const prevKey = L.addDays(mealsDateKey, -1);
+    const prevName = L.dayLabel(prevKey, today);
+    const prevEntries = getDayNutrition(prevKey).entries;
     const waterMl = getTodayWater();
+    const remCals = targets.calories - Math.round(summary.calories);
+    const nudge = viewingToday && new Date().getHours() >= 17
+      ? L.proteinNudge(summary.protein, targets.protein, entries.length)
+      : null;
     const slots = [
       ['breakfast', 'Breakfast'],
       ['lunch', 'Lunch'],
       ['dinner', 'Dinner'],
       ['snacks', 'Snacks'],
     ];
+    const g = (v) => Math.round(Number(v) || 0);
 
     return `
       <div class="segmented">
@@ -2063,56 +3036,73 @@
           <iframe class="cooking-frame" src="/cooking/" title="Clean Cooking 500 High-Protein Halal Recipes"></iframe>
         </div>
       ` : `
+        <div class="date-bar">
+          <button class="btn btn-ghost btn-sm" id="meals-prev" aria-label="Previous day">‹</button>
+          <button class="date-bar-label" id="meals-today" title="Back to today">${esc(dayName)}</button>
+          <button class="btn btn-ghost btn-sm" id="meals-next" aria-label="Next day" ${viewingToday ? 'disabled' : ''}>›</button>
+        </div>
+
         <section class="card card-hero stack-sm">
           <div class="row-between">
             <div>
-              <div class="card-eyebrow">TODAY'S MACROS</div>
-              <div class="hero-number tabular">${summary.calories} <span style="font-size:15px;color:var(--text-secondary)">/ ${targets.calories} kcal</span></div>
+              <div class="card-eyebrow">${esc(dayName.toUpperCase())}'S MACROS${targets.dayType ? ` • ${targets.dayType === 'training' ? 'TRAINING DAY' : 'REST DAY'}` : ''}${targets.adaptiveApplied ? ' • ADAPTIVE' : ''}</div>
+              <div class="hero-number tabular">${g(summary.calories)} <span style="font-size:15px;color:var(--text-secondary)">/ ${targets.calories} kcal</span></div>
             </div>
-            <span class="badge badge-emerald tabular">${Math.round(summary.protein)}g P</span>
+            <span class="badge ${remCals >= 0 ? 'badge-emerald' : 'badge-amber'} tabular">${remCals >= 0 ? `${remCals} left` : `${-remCals} over`}</span>
           </div>
+          <div class="card-sub tabular">Protein ${g(summary.protein)} / ${targets.protein}g • Carbs ${g(summary.carbs)} / ${targets.carbs}g • Fat ${g(summary.fat)} / ${targets.fat}g</div>
+          ${nudge ? `<div class="coach-line">${esc(nudge)}</div>` : ''}
           <div class="btn-grid-3">
             <button class="btn btn-primary btn-sm" data-open-scan="scan">Scan Barcode</button>
             <button class="btn btn-ghost btn-sm" data-open-scan="search">Search Food</button>
             <button class="btn btn-ghost btn-sm" data-open-scan="quick">Quick Add</button>
           </div>
+          <div class="btn-grid-2">
+            <button class="btn btn-ghost btn-sm" data-open-scan="meals">My Meals (${state.recipes.length})</button>
+            <button class="btn btn-ghost btn-sm" id="btn-open-targets">Targets</button>
+          </div>
           <button class="btn btn-cyan btn-sm btn-full" id="btn-open-mfp">MyFitnessPal &amp; Apple Health Sync</button>
         </section>
 
-        <section class="card stack-sm">
-          <div class="row-between">
-            <h3 class="card-title">Water Intake</h3>
-            <span class="badge badge-cyan tabular">${waterMl.toLocaleString()} / ${targets.waterGoalMl.toLocaleString()} ml</span>
-          </div>
-          <div class="btn-grid-4">
-            <button class="btn btn-ghost btn-sm" data-water="-250">−250</button>
-            <button class="btn btn-ghost btn-sm" data-water="250">+250ml</button>
-            <button class="btn btn-cyan btn-sm" data-water="500">+500ml</button>
-            <button class="btn btn-primary btn-sm" data-water="1000">+1L</button>
-          </div>
-        </section>
+        ${viewingToday ? `
+          <section class="card stack-sm">
+            <div class="row-between">
+              <h3 class="card-title">Water Intake</h3>
+              <span class="badge badge-cyan tabular">${waterMl.toLocaleString()} / ${targets.waterGoalMl.toLocaleString()} ml</span>
+            </div>
+            <div class="btn-grid-4">
+              <button class="btn btn-ghost btn-sm" data-water="-250">−250</button>
+              <button class="btn btn-ghost btn-sm" data-water="250">+250ml</button>
+              <button class="btn btn-cyan btn-sm" data-water="500">+500ml</button>
+              <button class="btn btn-primary btn-sm" data-water="1000">+1L</button>
+            </div>
+          </section>
+        ` : ''}
 
         ${slots.map(([key, label]) => {
           const slotItems = entries.filter((e) => e.mealSlot === key);
           const slotCals = slotItems.reduce((a, e) => a + (Number(e.calories) || 0), 0);
+          const prevItems = prevEntries.filter((e) => e.mealSlot === key);
           return `
             <section class="card stack-sm">
               <div class="row-between">
                 <div>
                   <h3 class="card-title">${label}</h3>
-                  <div class="card-sub tabular">${slotCals} kcal</div>
+                  <div class="card-sub tabular">${g(slotCals)} kcal</div>
                 </div>
                 <button class="btn btn-ghost btn-sm" data-slot-scan="${key}">+ Add</button>
               </div>
               ${slotItems.map((e) => `
-                <div class="list-item">
+                <div class="list-item" data-edit-food="${esc(e.id)}" style="cursor:pointer">
                   <div>
                     <strong>${esc(e.name)}</strong>
-                    <div class="card-sub tabular">${e.calories} kcal • ${e.protein}g P • ${e.carbs}g C • ${e.fat}g F</div>
+                    <div class="card-sub tabular">${e.product && e.grams ? `${esc(e.grams)}g • ` : ''}${g(e.calories)} kcal • ${g(e.protein)}g P • ${g(e.carbs)}g C • ${g(e.fat)}g F</div>
                   </div>
-                  <button class="btn btn-danger btn-sm" data-del-food="${esc(e.id)}">×</button>
+                  <button class="btn btn-danger btn-sm" data-del-food="${esc(e.id)}" aria-label="Delete ${esc(e.name)}">×</button>
                 </div>
               `).join('') || '<div class="card-sub">Nothing logged yet</div>'}
+              ${!slotItems.length && prevItems.length ? `<button class="btn btn-ghost btn-sm btn-full" data-copy-slot="${key}">Copy ${esc(prevName)}'s ${label} (${prevItems.length})</button>` : ''}
+              ${slotItems.length >= 2 ? `<button class="btn btn-ghost btn-sm btn-full" data-save-slot="${key}">Save These as a Meal</button>` : ''}
             </section>
           `;
         }).join('')}
@@ -2130,27 +3120,63 @@
 
       ${plansSubTab === 'plan' ? `
         <section class="card stack-sm">
-          <div class="card-eyebrow">ACTIVE PLAN</div>
+          <div class="card-eyebrow">ACTIVE PLAN${state.plan.customized ? ' • EDITED' : ''}</div>
           <h2 class="card-title">${esc(state.plan.name)}</h2>
-          <p class="card-sub">Tap <strong>⇄ Swap</strong> on any exercise to customize your plan anytime.</p>
+          <p class="card-sub">Tap <strong>Edit</strong> on a routine to add, remove and reorder exercises, change sets and reps, or link supersets.</p>
         </section>
-        ${state.plan.routines.map((r, rIdx) => `
+        ${state.plan.routines.map((r, rIdx) => (editingRoutineId === r.id ? `
+          <section class="card stack-sm editor-card" id="routine-editor">
+            <div class="row-between">
+              <div class="card-eyebrow">EDITING ROUTINE</div>
+              <button class="btn btn-primary btn-sm" id="rt-done">Done</button>
+            </div>
+            <input class="input" id="rt-name" value="${esc(r.name)}" placeholder="Routine name" aria-label="Routine name" />
+            ${r.exercises.map((ex, exIdx) => {
+              const linked = L.supersetContinues(r.exercises, exIdx);
+              return `
+              <div class="editor-row">
+                <div class="row-between">
+                  <div>
+                    ${ex.supersetGroup ? `<span class="badge badge-amber">Superset ${esc(ex.supersetGroup)}</span>` : ''}
+                    <strong>${esc(ex.name)}</strong>
+                  </div>
+                  <div class="row-gap">
+                    <button class="mini-btn" data-rt-up="${exIdx}" aria-label="Move ${esc(ex.name)} up" ${exIdx === 0 ? 'disabled' : ''}>↑</button>
+                    <button class="mini-btn" data-rt-down="${exIdx}" aria-label="Move ${esc(ex.name)} down" ${exIdx === r.exercises.length - 1 ? 'disabled' : ''}>↓</button>
+                    <button class="mini-btn mini-danger" data-rt-del="${exIdx}" aria-label="Remove ${esc(ex.name)}">×</button>
+                  </div>
+                </div>
+                <div class="editor-fields">
+                  <label>Sets <input class="set-input" type="number" min="1" max="10" value="${esc(ex.sets || 3)}" data-rt-sets="${exIdx}" /></label>
+                  <label>Reps <input class="set-input" value="${esc(ex.reps || 10)}" placeholder="8-12" data-rt-reps="${exIdx}" /></label>
+                  ${exIdx < r.exercises.length - 1 ? `<button class="chip ${linked ? 'active' : ''}" data-rt-link="${exIdx}">${linked ? 'Linked with next' : 'Superset with next'}</button>` : ''}
+                </div>
+              </div>`;
+            }).join('') || '<p class="card-sub">No exercises yet.</p>'}
+            <button class="btn btn-cyan btn-full" id="rt-add-ex">+ Add Exercise</button>
+            <button class="btn btn-danger btn-sm btn-full" id="rt-delete">Delete Routine</button>
+          </section>
+        ` : `
           <section class="card stack-sm">
             <div class="row-between">
               <h3 class="card-title">${esc(r.name)}</h3>
-              <button class="btn btn-primary btn-sm" data-start-routine="${rIdx}">Start</button>
+              <div class="row-gap">
+                <button class="btn btn-ghost btn-sm" data-edit-routine="${esc(r.id)}">Edit</button>
+                <button class="btn btn-primary btn-sm" data-start-routine="${rIdx}">Start</button>
+              </div>
             </div>
             ${r.exercises.map((ex, exIdx) => `
               <div class="list-item">
                 <div>
                   <strong>${esc(ex.name)}</strong>
-                  <div class="card-sub">${ex.sets || 3} × ${ex.reps || 10} ${ex.muscle ? `• ${esc(ex.muscle)}` : ''}</div>
+                  <div class="card-sub">${ex.supersetGroup ? `Superset ${esc(ex.supersetGroup)} • ` : ''}${ex.cardio ? `${esc(ex.sets || 3)} intervals` : `${esc(ex.sets || 3)} × ${esc(ex.reps || 10)}`} ${ex.muscle ? `• ${esc(ex.muscle)}` : ''}</div>
                 </div>
                 <button class="btn btn-orange btn-sm" data-swap-plan="${esc(r.id)}:${exIdx}">⇄ Swap</button>
               </div>
-            `).join('')}
+            `).join('') || '<p class="card-sub">No exercises yet. Tap Edit to add some.</p>'}
           </section>
-        `).join('')}
+        `)).join('')}
+        <button class="btn btn-ghost btn-full" id="btn-add-routine">+ New Routine</button>
       ` : ''}
 
       ${plansSubTab === 'discover' ? `
@@ -2203,12 +3229,61 @@
 
   function renderProgressTab() {
     const p = state.profile;
+    const unit = p.weightUnit;
     const fi = cmToFtIn(p.heightCm);
     const totalSets = state.history.reduce((a, h) => a + (h.completedSets || 0), 0);
+    const targets = getMacroTargets();
+    const review = L.weeklyReview({
+      history: state.history,
+      measurements: state.measurements,
+      logs: state.nutritionLogs,
+      planned: (state.settings.trainingWeekdays || []).length,
+      targetCalories: targets.calories,
+      targetProtein: targets.protein,
+      goal: p.goal,
+      endKey: todayKey(),
+      foodEndKey: L.addDays(todayKey(), -1), // today is still being logged
+    });
+    const trend = L.weightTrend(state.measurements);
+    const latestTrend = trend.length ? trend[trend.length - 1] : null;
+    const change = review.weightChange;
+    const statusClass = { low: 'fill-amber', good: 'fill-emerald', high: 'fill-orange' };
+    const statusWord = { low: 'low', good: 'on track', high: 'a lot' };
 
     return `
-      <section class="card card-hero stack-sm">
-        <div class="card-eyebrow">TRAINING SUMMARY</div>
+      <section class="card card-hero stack-sm" id="weekly-review">
+        <div class="card-eyebrow">YOUR WEEK • LAST 7 DAYS</div>
+        <h2 class="card-title">${review.workoutsDone}${review.workoutsPlanned ? ` / ${review.workoutsPlanned}` : ''} workout${review.workoutsDone === 1 && !review.workoutsPlanned ? '' : 's'} • ${review.prCount} record${review.prCount === 1 ? '' : 's'}</h2>
+        <div class="macro-grid">
+          <div class="metric-tile"><div class="metric-label">Volume</div><div class="metric-val tabular">${Math.round(review.totalVolume).toLocaleString()} ${esc(unit)}</div></div>
+          <div class="metric-tile"><div class="metric-label">Avg food (${review.daysFoodLogged} full days)</div><div class="metric-val tabular">${review.daysFoodLogged ? `${review.avgCalories} kcal` : '—'}</div></div>
+          <div class="metric-tile"><div class="metric-label">Weight trend</div><div class="metric-val tabular">${change == null ? '—' : `${change > 0 ? '+' : ''}${change} kg`}</div></div>
+        </div>
+        ${review.daysFoodLogged ? `<div class="card-sub tabular">Protein averaged ${review.avgProtein}g against ${targets.protein}g.</div>` : ''}
+        ${review.topLift ? `<div class="card-sub tabular">Best gain: ${esc(review.topLift.exerciseName)}, ${L.formatWeight(Math.round(review.topLift.from * 10) / 10)} → ${L.formatWeight(Math.round(review.topLift.to * 10) / 10)} ${esc(unit)} estimated 1-rep max.</div>` : ''}
+        ${review.cardioMinutes ? `<div class="card-sub tabular">${review.cardioMinutes} min of cardio.</div>` : ''}
+        <div class="coach-line" id="review-suggestion"><strong>Next step:</strong> ${esc(review.suggestion)}</div>
+      </section>
+
+      <section class="card stack-sm" id="muscle-sets">
+        <div class="row-between">
+          <h3 class="card-title">Sets per Muscle</h3>
+          <span class="badge badge-cyan">last 7 days</span>
+        </div>
+        ${review.volumes.length ? review.volumes.slice().reverse().map((v) => `
+          <div class="muscle-row">
+            <div class="row-between">
+              <span class="muscle-name">${esc(v.muscle)}</span>
+              <span class="card-sub tabular">${v.sets} set${v.sets === 1 ? '' : 's'} • ${statusWord[v.status]}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill ${statusClass[v.status]}" style="width:${Math.min(100, Math.round((v.sets / L.HIGH_SETS) * 100))}%"></div></div>
+          </div>
+        `).join('') : '<p class="card-sub">Finish a workout to see how many hard sets each muscle got.</p>'}
+        <p class="card-sub">${L.LOW_SETS}–${L.HIGH_SETS} hard sets a week per muscle is the usual guide.</p>
+      </section>
+
+      <section class="card stack-sm">
+        <div class="card-eyebrow">ALL TIME</div>
         <div class="macro-grid">
           <div class="metric-tile"><div class="metric-label">Workouts</div><div class="metric-val tabular">${state.history.length}</div></div>
           <div class="metric-tile"><div class="metric-label">Total Sets</div><div class="metric-val tabular">${totalSets}</div></div>
@@ -2225,6 +3300,8 @@
           <input class="input" id="bw-input" type="number" step="0.1" placeholder="Weight in kg" value="${p.weightKg}" />
           <button class="btn btn-primary btn-sm" id="btn-log-bw">Save</button>
         </div>
+        ${latestTrend && trend.length >= 2 ? `<div class="card-sub tabular" id="weight-trend-line">Trend weight ${latestTrend.trend} kg over ${trend.length} weigh-ins. It smooths out day-to-day swings.</div>` : '<div class="card-sub">Weigh in a few times a week to see your trend and unlock the adaptive target.</div>'}
+        <button class="btn btn-ghost btn-sm btn-full" id="btn-prog-targets">Calorie Targets &amp; Training Days</button>
       </section>
 
       <section class="card stack-sm">
@@ -2233,10 +3310,10 @@
           <button class="btn btn-ghost btn-sm" id="btn-prog-sync">Cloud Sync</button>
         </div>
         ${state.history.slice(0, 12).map((h) => `
-          <div class="list-item">
+          <div class="list-item" data-open-wk="${esc(h.id)}" style="cursor:pointer">
             <div>
               <strong>${esc(h.name)}</strong>
-              <div class="card-sub tabular">${esc(h.dateKey)} • ${h.completedSets} sets • ${(h.totalVolume || 0).toLocaleString()} ${esc(p.weightUnit)}</div>
+              <div class="card-sub tabular">${esc(L.dayLabel(h.dateKey, todayKey()))} • ${h.completedSets} sets • ${(h.totalVolume || 0).toLocaleString()} ${esc(unit)}${h.prCount ? ` • ${h.prCount} PR` : ''}</div>
             </div>
             <span class="badge badge-emerald">${h.durationMin || 1}m</span>
           </div>
@@ -2255,6 +3332,7 @@
 
   // ==================== MAIN RENDER & BINDING ====================
   function render() {
+    renderedDay = todayKey();
     const main = document.getElementById('main-content');
     const liveBadge = document.getElementById('live-workout-badge');
     liveBadge.classList.toggle('hidden', !state.activeWorkout);
@@ -2267,7 +3345,16 @@
     });
 
     if (currentTab === 'today') main.innerHTML = renderTodayTab();
-    else if (currentTab === 'workout') main.innerHTML = renderWorkoutTab();
+    else if (currentTab === 'workout') {
+      main.innerHTML = renderWorkoutTab();
+      if (state.activeWorkout && !exercisesCache.length && !render.libraryAsked) {
+        render.libraryAsked = true;
+        ensureExercisesLoaded().then((list) => {
+          const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+          if (list.length && currentTab === 'workout' && !typing) render();
+        });
+      }
+    }
     else if (currentTab === 'meals') main.innerHTML = renderMealsTab();
     else if (currentTab === 'plans') main.innerHTML = renderPlansTab();
     else if (currentTab === 'progress') main.innerHTML = renderProgressTab();
@@ -2293,7 +3380,7 @@
       const bInst = main.querySelector('#btn-banner-install');
       if (bInst) bInst.onclick = openIosInstallModal;
       const bScan = main.querySelector('#today-scan-btn');
-      if (bScan) bScan.onclick = () => openBarcodeModal('snacks', 'scan');
+      if (bScan) bScan.onclick = () => openBarcodeModal(L.mealSlotForHour(new Date().getHours()), 'scan');
       const bRec = main.querySelector('#today-recipes-btn');
       if (bRec) bRec.onclick = () => { currentTab = 'meals'; mealsSubTab = 'cooking'; render(); };
       const bRem = main.querySelector('#btn-manage-rem');
@@ -2305,8 +3392,11 @@
       if (bWk) {
         bWk.onclick = () => {
           if (state.activeWorkout) { currentTab = 'workout'; render(); }
-          else if (state.plan.routines[0]) startRoutineWorkout(state.plan.routines[0]);
-          else startEmptyWorkout();
+          else {
+            const next = state.plan.routines[L.nextRoutineIndex(state.plan, state.history)];
+            if (next) startRoutineWorkout(next);
+            else startEmptyWorkout();
+          }
         };
       }
       const bFit = main.querySelector('#btn-today-fitbit-sync');
@@ -2323,36 +3413,42 @@
       main.querySelectorAll('[data-rest]').forEach((b) => {
         b.onclick = () => startRestTimer(Number(b.dataset.rest));
       });
-      main.querySelectorAll('[data-set-w]').forEach((inp) => {
-        inp.oninput = () => {
-          const [ei, si] = inp.dataset.setW.split(':').map(Number);
-          state.activeWorkout.exercises[ei].sets[si].weight = inp.value;
-          saveState();
-        };
-      });
-      main.querySelectorAll('[data-set-r]').forEach((inp) => {
-        inp.oninput = () => {
-          const [ei, si] = inp.dataset.setR.split(':').map(Number);
-          state.activeWorkout.exercises[ei].sets[si].reps = inp.value;
-          saveState();
-        };
-      });
+      const bindSetField = (attr, key, field) => {
+        main.querySelectorAll(`[${attr}]`).forEach((inp) => {
+          inp.oninput = () => {
+            const [ei, si] = inp.dataset[key].split(':').map(Number);
+            state.activeWorkout.exercises[ei].sets[si][field] = inp.value;
+            saveState();
+          };
+        });
+      };
+      bindSetField('data-set-w', 'setW', 'weight');
+      bindSetField('data-set-r', 'setR', 'reps');
+      bindSetField('data-set-min', 'setMin', 'minutes');
+      bindSetField('data-set-dist', 'setDist', 'distance');
       main.querySelectorAll('[data-set-done]').forEach((b) => {
         b.onclick = () => {
           const [ei, si] = b.dataset.setDone.split(':').map(Number);
-          const st = state.activeWorkout.exercises[ei].sets[si];
+          const exercises = state.activeWorkout.exercises;
+          const ex = exercises[ei];
+          const st = ex.sets[si];
           st.done = !st.done;
+          if (st.done && !ex.cardio && String(st.weight).trim() === '') {
+            // An empty weight box shows the suggested weight; ticking the set accepts it
+            const hint = Number(b.closest('.set-row').querySelector('[data-set-w]').placeholder);
+            if (hint > 0) st.weight = String(hint);
+          }
           saveState();
-          if (st.done) startRestTimer(90);
+          // In a superset the rest comes after the last exercise of the group
+          if (st.done && !ex.cardio && !L.supersetContinues(exercises, ei)) startRestTimer(90);
           render();
         };
       });
       main.querySelectorAll('[data-add-set]').forEach((b) => {
         b.onclick = () => {
-          const ei = Number(b.dataset.addSet);
-          const sets = state.activeWorkout.exercises[ei].sets;
-          const prev = sets[sets.length - 1] || { weight: '', reps: '10' };
-          sets.push({ weight: prev.weight, reps: prev.reps, done: false });
+          const ex = state.activeWorkout.exercises[Number(b.dataset.addSet)];
+          const prev = ex.sets[ex.sets.length - 1] || blankSet(L.parseRepRange(ex.targetReps || 10)[0], ex.cardio);
+          ex.sets.push(ex.cardio ? blankSet(0, true) : { weight: prev.weight, reps: prev.reps, done: false });
           saveState();
           render();
         };
@@ -2363,109 +3459,60 @@
           openSwapExerciseModal('workout', state.activeWorkout.routineId, ei, state.activeWorkout.exercises[ei]);
         };
       });
+      main.querySelectorAll('[data-plates]').forEach((b) => {
+        b.onclick = () => {
+          const ex = state.activeWorkout.exercises[Number(b.dataset.plates)];
+          const next = ex.sets.find((st) => !st.done && Number(st.weight) > 0) || ex.sets.find((st) => Number(st.weight) > 0);
+          const card = b.closest('[data-ex-card]');
+          const hint = card ? Number((card.querySelector('[data-set-w]') || {}).placeholder) : 0;
+          openPlateModal(next ? Number(next.weight) : hint);
+        };
+      });
+      main.querySelectorAll('[data-ex-history]').forEach((b) => {
+        b.onclick = () => openExerciseHistoryModal(state.activeWorkout.exercises[Number(b.dataset.exHistory)]);
+      });
+      main.querySelectorAll('[data-ex-mode]').forEach((b) => {
+        b.onclick = () => {
+          const wk = state.activeWorkout;
+          const ex = wk.exercises[Number(b.dataset.exMode)];
+          const filled = ex.sets.filter((x) => x.done || [x.weight, x.minutes, x.distance].some((v) => v !== '' && v != null)).length;
+          if (filled && !window.confirm(`Switching clears the ${filled} set${filled === 1 ? '' : 's'} you have filled in for ${ex.name}. Switch anyway?`)) return;
+          ex.cardio = !ex.cardio;
+          const reps = L.parseRepRange(ex.targetReps || 10)[0];
+          ex.sets = ex.sets.map(() => blankSet(reps, ex.cardio));
+          const inPlan = planExercise(wk.routineId, ex.id);
+          if (inPlan) inPlan.cardio = ex.cardio; // remembered for next time
+          saveState();
+          render();
+        };
+      });
+      main.querySelectorAll('[data-ex-link]').forEach((b) => {
+        b.onclick = () => {
+          const wk = state.activeWorkout;
+          wk.exercises = L.toggleSupersetWithNext(wk.exercises, Number(b.dataset.exLink));
+          saveState();
+          render();
+        };
+      });
+      main.querySelectorAll('[data-stall-fix]').forEach((b) => {
+        b.onclick = () => {
+          const [idx, fix] = b.dataset.stallFix.split(':');
+          applyStallFix(Number(idx), fix);
+        };
+      });
       const bAddEx = main.querySelector('#btn-add-wk-exercise');
       if (bAddEx) {
-        bAddEx.onclick = async () => {
-          await ensureExercisesLoaded();
-          let bodyPart = 'All';
-          let equipType = 'All';
-          openModal(`
-            <div class="row-between"><h2 class="card-title">Add Exercise</h2><button class="btn btn-ghost btn-sm" id="modal-close">Close</button></div>
-            <div>
-              <div class="ex-filter-label">Body Part</div>
-              <div class="chip-scroll" id="add-bp-chips"></div>
-            </div>
-            <div>
-              <div class="ex-filter-label">Equipment</div>
-              <div class="chip-scroll" id="add-eq-chips"></div>
-            </div>
-            <input class="input" id="add-ex-q" placeholder="Search 876+ exercises..." />
-            <div id="add-ex-list" class="stack-sm"></div>
-          `, (root) => {
-            root.querySelector('#modal-close').onclick = closeModal;
-            const bpWrap = root.querySelector('#add-bp-chips');
-            const eqWrap = root.querySelector('#add-eq-chips');
-            const listEl = root.querySelector('#add-ex-list');
-            const inp = root.querySelector('#add-ex-q');
-
-            const drawChips = () => {
-              bpWrap.innerHTML = BODY_PART_GROUPS.map((bp) =>
-                `<button class="chip ${bodyPart === bp ? 'active' : ''}" data-add-bp="${esc(bp)}">${esc(bp)}</button>`
-              ).join('');
-              eqWrap.innerHTML = EQUIP_TYPE_GROUPS.map((eq) =>
-                `<button class="chip ${equipType === eq ? 'active' : ''}" data-add-eq="${esc(eq)}">${esc(eq)}</button>`
-              ).join('');
-              bpWrap.querySelectorAll('[data-add-bp]').forEach((b) => {
-                b.onclick = () => { bodyPart = b.dataset.addBp; drawChips(); draw(); };
-              });
-              eqWrap.querySelectorAll('[data-add-eq]').forEach((b) => {
-                b.onclick = () => { equipType = b.dataset.addEq; drawChips(); draw(); };
-              });
-            };
-
-            const draw = () => {
-              const rawQ = inp.value.trim();
-              const res = filterAndGroupExercises(exercisesCache, {
-                query: rawQ,
-                bodyPart,
-                equipType,
-                maxItems: 60,
-              });
-              const rowsHtml = renderGroupedExerciseHtml(res, {
-                actionLabel: '+ Add',
-                actionClass: 'badge-emerald',
-                dataAttr: 'data-pick-add',
-              });
-              const customHtml = rawQ ? `
-                <div class="list-item" id="pick-add-custom" style="cursor:pointer;border-style:dashed">
-                  <div>
-                    <strong>Add "${esc(rawQ)}"</strong>
-                    <div class="card-sub">Custom exercise</div>
-                  </div>
-                  <span class="badge badge-cyan">+ Custom</span>
-                </div>
-              ` : '';
-              listEl.innerHTML = rowsHtml || (customHtml || '<p class="card-sub">No matching exercises found.</p>');
-              if (rowsHtml && customHtml && res.flatItems.length < 5) {
-                listEl.innerHTML += customHtml;
-              }
-              listEl.querySelectorAll('[data-pick-add]').forEach((row) => {
-                row.onclick = () => {
-                  const chosen = res.flatItems[Number(row.dataset.pickAdd)];
-                  if (!chosen) return;
-                  state.activeWorkout.exercises.push({
-                    id: chosen.id,
-                    name: chosen.name,
-                    muscle: (chosen.primary_muscles || [])[0] || '',
-                    sets: [{ weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }],
-                  });
-                  saveState();
-                  closeModal();
-                  render();
-                };
-              });
-              const customBtn = listEl.querySelector('#pick-add-custom');
-              if (customBtn) {
-                customBtn.onclick = () => {
-                  const customName = inp.value.trim();
-                  if (!customName) return;
-                  state.activeWorkout.exercises.push({
-                    id: `custom_${Date.now()}`,
-                    name: customName,
-                    muscle: 'custom',
-                    sets: [{ weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }, { weight: '', reps: '10', done: false }],
-                  });
-                  saveState();
-                  closeModal();
-                  render();
-                };
-              }
-            };
-            inp.oninput = draw;
-            drawChips();
-            draw();
+        bAddEx.onclick = () => openExercisePicker('Add Exercise', (picked) => {
+          if (!state.activeWorkout) return;
+          state.activeWorkout.exercises.push({
+            ...picked,
+            supersetGroup: null,
+            targetReps: '10',
+            sets: [0, 1, 2].map(() => blankSet(10, picked.cardio)),
           });
-        };
+          saveState();
+          render();
+        });
       }
     }
 
@@ -2473,19 +3520,64 @@
       main.querySelectorAll('[data-msub]').forEach((b) => {
         b.onclick = () => { mealsSubTab = b.dataset.msub; render(); };
       });
+      const foodOpts = () => ({ dateKey: mealsDay() });
+      const defaultSlot = () => (mealsDay() === todayKey() ? L.mealSlotForHour(new Date().getHours()) : 'snacks');
       main.querySelectorAll('[data-open-scan]').forEach((b) => {
-        b.onclick = () => openBarcodeModal('snacks', b.dataset.openScan);
+        b.onclick = () => openBarcodeModal(defaultSlot(), b.dataset.openScan, foodOpts());
       });
       const btnMfp = main.querySelector('#btn-open-mfp');
       if (btnMfp) btnMfp.onclick = () => openMyFitnessPalModal('csv');
+      const btnTargets = main.querySelector('#btn-open-targets');
+      if (btnTargets) btnTargets.onclick = openTargetsModal;
+      const goDay = (key) => { mealsPastDay = key >= todayKey() ? null : key; render(); };
+      const bPrev = main.querySelector('#meals-prev');
+      if (bPrev) bPrev.onclick = () => goDay(L.addDays(mealsDay(), -1));
+      const bNext = main.querySelector('#meals-next');
+      if (bNext) bNext.onclick = () => goDay(L.addDays(mealsDay(), 1));
+      const bToday = main.querySelector('#meals-today');
+      if (bToday) bToday.onclick = () => goDay(todayKey());
       main.querySelectorAll('[data-slot-scan]').forEach((b) => {
-        b.onclick = () => openBarcodeModal(b.dataset.slotScan, 'scan');
+        b.onclick = () => openBarcodeModal(b.dataset.slotScan, 'search', foodOpts());
+      });
+      main.querySelectorAll('[data-edit-food]').forEach((row) => {
+        row.onclick = () => openEditEntryModal(row.dataset.editFood);
       });
       main.querySelectorAll('[data-del-food]').forEach((b) => {
-        b.onclick = () => {
+        b.onclick = (ev) => {
+          ev.stopPropagation();
           state.nutritionLogs = state.nutritionLogs.filter((e) => e.id !== b.dataset.delFood);
           saveState();
           render();
+        };
+      });
+      main.querySelectorAll('[data-copy-slot]').forEach((b) => {
+        b.onclick = () => {
+          const from = getDayNutrition(L.addDays(mealsDay(), -1)).entries.filter((e) => e.mealSlot === b.dataset.copySlot);
+          // Oldest first so the copies keep the order they were eaten in
+          from.slice().reverse().forEach((e) => {
+            const { id, externalId, source, ...rest } = e;
+            addFoodEntry({ ...rest, dateKey: mealsDay() });
+          });
+          render();
+          showToast(`Copied ${from.length} item${from.length === 1 ? '' : 's'}`);
+        };
+      });
+      main.querySelectorAll('[data-save-slot]').forEach((b) => {
+        b.onclick = () => {
+          const items = getDayNutrition(mealsDay()).entries.filter((e) => e.mealSlot === b.dataset.saveSlot);
+          openRecipeEditor({
+            id: `meal_${Date.now()}`,
+            name: '',
+            portions: 1,
+            ingredients: items.slice().reverse().map((e) => ({
+              name: e.name,
+              grams: e.product ? Number(e.grams) || 0 : 1,
+              calories: Math.round(Number(e.calories) || 0),
+              protein: Number(e.protein) || 0,
+              carbs: Number(e.carbs) || 0,
+              fat: Number(e.fat) || 0,
+            })),
+          }, () => { closeModal(); render(); });
         };
       });
     }
@@ -2506,6 +3598,90 @@
           if (r) openSwapExerciseModal('plan', rid, Number(idxStr), r.exercises[Number(idxStr)]);
         };
       });
+
+      // ----- Routine editor -----
+      main.querySelectorAll('[data-edit-routine]').forEach((b) => {
+        b.onclick = () => { editingRoutineId = b.dataset.editRoutine; render(); };
+      });
+      const bAddRoutine = main.querySelector('#btn-add-routine');
+      if (bAddRoutine) {
+        bAddRoutine.onclick = () => {
+          const routine = { id: `r_${Date.now()}`, name: `Routine ${state.plan.routines.length + 1}`, exercises: [] };
+          state.plan.routines.push(routine);
+          state.plan.customized = true;
+          editingRoutineId = routine.id;
+          saveState();
+          render();
+        };
+      }
+      const editing = state.plan.routines.find((r) => r.id === editingRoutineId);
+      if (editing && main.querySelector('#routine-editor')) {
+        const touch = (redraw = true) => {
+          state.plan.customized = true;
+          saveState();
+          if (redraw) render();
+        };
+        main.querySelector('#rt-done').onclick = () => {
+          if (!editing.name.trim()) editing.name = 'Routine';
+          editingRoutineId = null;
+          touch();
+        };
+        const nameEl = main.querySelector('#rt-name');
+        nameEl.oninput = () => { editing.name = nameEl.value; touch(false); };
+        main.querySelectorAll('[data-rt-sets]').forEach((inp) => {
+          inp.oninput = () => {
+            const v = Math.round(Number(inp.value));
+            if (v >= 1 && v <= 10) { editing.exercises[Number(inp.dataset.rtSets)].sets = v; touch(false); }
+          };
+        });
+        main.querySelectorAll('[data-rt-reps]').forEach((inp) => {
+          inp.oninput = () => {
+            const text = inp.value.trim().replace(/\s+/g, '');
+            if (!/^\d{1,2}(-\d{1,2})?$/.test(text)) return; // a number or a range like 8-12
+            const [lo, hi] = L.parseRepRange(text);
+            if (lo < 1) return;
+            editing.exercises[Number(inp.dataset.rtReps)].reps = lo === hi ? lo : `${lo}-${hi}`;
+            touch(false);
+          };
+        });
+        const move = (from, to) => {
+          const list = editing.exercises;
+          if (to < 0 || to >= list.length) return;
+          list.splice(to, 0, list.splice(from, 1)[0]);
+          editing.exercises = L.normalizeSupersets(list);
+          touch();
+        };
+        main.querySelectorAll('[data-rt-up]').forEach((b) => {
+          b.onclick = () => move(Number(b.dataset.rtUp), Number(b.dataset.rtUp) - 1);
+        });
+        main.querySelectorAll('[data-rt-down]').forEach((b) => {
+          b.onclick = () => move(Number(b.dataset.rtDown), Number(b.dataset.rtDown) + 1);
+        });
+        main.querySelectorAll('[data-rt-del]').forEach((b) => {
+          b.onclick = () => {
+            editing.exercises.splice(Number(b.dataset.rtDel), 1);
+            editing.exercises = L.normalizeSupersets(editing.exercises);
+            touch();
+          };
+        });
+        main.querySelectorAll('[data-rt-link]').forEach((b) => {
+          b.onclick = () => {
+            editing.exercises = L.toggleSupersetWithNext(editing.exercises, Number(b.dataset.rtLink));
+            touch();
+          };
+        });
+        main.querySelector('#rt-add-ex').onclick = () => openExercisePicker('Add to Routine', (picked) => {
+          editing.exercises.push({ ...picked, sets: 3, reps: 10, supersetGroup: null });
+          touch();
+        });
+        main.querySelector('#rt-delete').onclick = () => {
+          if (!window.confirm(`Delete "${editing.name}" from your plan?`)) return;
+          state.plan.routines = state.plan.routines.filter((r) => r.id !== editing.id);
+          editingRoutineId = null;
+          touch();
+        };
+      }
+
       main.querySelectorAll('[data-adopt-prog]').forEach((b) => {
         b.onclick = () => {
           const prog = programsCache[Number(b.dataset.adoptProg)];
@@ -2521,13 +3697,14 @@
               reps: ex.targetReps || ex.reps || 10,
             })),
           }));
-          if (routines.length) {
-            state.plan = { name: prog.name, routines };
-            saveState();
-            plansSubTab = 'plan';
-            render();
-            showToast(`Adopted ${prog.name}!`);
-          }
+          if (!routines.length) return;
+          if (state.plan.customized && !window.confirm(`Replace your edited plan with ${prog.name}? The changes you made to "${state.plan.name}" will be lost.`)) return;
+          state.plan = { name: prog.name, routines };
+          editingRoutineId = null;
+          saveState();
+          plansSubTab = 'plan';
+          render();
+          showToast(`Adopted ${prog.name}!`);
         };
       });
       const updateLibResults = () => {
@@ -2572,7 +3749,11 @@
           const v = Number(main.querySelector('#bw-input').value);
           if (!Number.isFinite(v) || v < 25 || v > 300) return;
           state.profile.weightKg = v;
-          state.measurements.unshift({ dateKey: todayKey(), weightKg: v });
+          // One weigh-in a day: a second save replaces the first
+          state.measurements = [
+            { dateKey: todayKey(), weightKg: v },
+            ...state.measurements.filter((m) => m.dateKey !== todayKey()),
+          ].slice(0, 400);
           saveState();
           render();
           showToast(`Saved ${v} kg`);
@@ -2584,6 +3765,14 @@
       if (btnProf) btnProf.onclick = openOnboardingModal;
       const btnInst = main.querySelector('#btn-prog-install');
       if (btnInst) btnInst.onclick = openIosInstallModal;
+      const btnTargets = main.querySelector('#btn-prog-targets');
+      if (btnTargets) btnTargets.onclick = openTargetsModal;
+      main.querySelectorAll('[data-open-wk]').forEach((row) => {
+        row.onclick = () => {
+          const record = state.history.find((h) => h.id === row.dataset.openWk);
+          if (record) openWorkoutSummary(record, false);
+        };
+      });
     }
   }
 
@@ -2622,7 +3811,7 @@
     });
 
     // Top bar & bottom nav listeners
-    document.getElementById('btn-top-scan').onclick = () => openBarcodeModal('snacks', 'scan');
+    document.getElementById('btn-top-scan').onclick = () => openBarcodeModal(L.mealSlotForHour(new Date().getHours()), 'scan');
     document.getElementById('btn-top-install').onclick = openIosInstallModal;
     document.getElementById('live-workout-badge').onclick = () => { currentTab = 'workout'; render(); };
 
@@ -2641,6 +3830,7 @@
         else if (m === 'reminders') openRemindersModal();
         else if (m === 'sync') openSyncModal();
         else if (m === 'mfp') openMyFitnessPalModal('csv');
+        else if (m === 'targets') openTargetsModal();
         else if (m === 'settings' || m === 'onboarding') openOnboardingModal();
       };
     });
@@ -2667,6 +3857,14 @@
 
     render();
 
+    // Left open overnight: show the new day when the app comes back to the front
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || todayKey() === renderedDay) return;
+      const modalOpen = !document.getElementById('modal-root').classList.contains('hidden');
+      const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+      if (!modalOpen && !typing) render();
+    });
+
     if (!state.profile.hasCompletedOnboarding) {
       openOnboardingModal();
     }
@@ -2683,5 +3881,6 @@
     }, 30000);
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();

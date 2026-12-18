@@ -32,6 +32,9 @@ jobs:
           pip install -r requirements.txt
           python -m pytest -q
 
+      - name: Run website logic tests
+        run: node --test web-tests/logic.test.js
+
   build-and-release:
     needs: backend-tests
     runs-on: ubuntu-latest

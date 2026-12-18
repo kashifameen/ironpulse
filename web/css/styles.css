@@ -248,6 +248,8 @@ html, body {
   font-weight: 800;
   background: rgba(148, 163, 184, 0.14);
   color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-emerald { background: rgba(16, 185, 129, 0.16); color: var(--accent-emerald); }
@@ -686,3 +688,114 @@ html, body {
 }
 
 .hidden { display: none !important; }
+
+/* ---- Day navigation on Meals ---- */
+.date-bar {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  gap: 8px;
+  align-items: center;
+}
+
+.date-bar-label {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn:disabled,
+.mini-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---- One-line coaching notes ---- */
+.coach-line {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  background: rgba(34, 211, 238, 0.08);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* ---- Stalled lift help ---- */
+.stall-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.stall-card .chip { justify-self: start; }
+
+.superset-card { border-left: 3px solid var(--accent-amber); }
+
+.pr-tag {
+  display: block;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--accent-amber);
+}
+
+/* ---- Plan editor ---- */
+.editor-card { border-color: rgba(34, 211, 238, 0.45); }
+
+.editor-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+}
+
+.editor-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.editor-fields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.editor-fields .set-input { width: 68px; }
+
+.mini-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mini-danger { color: var(--accent-coral); }
+
+/* ---- Sets per muscle ---- */
+.muscle-row { display: grid; gap: 5px; }
+
+.muscle-name {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
