@@ -302,6 +302,8 @@ class LocalStore(private val context: Context) {
             weightUnit = to,
             startingBodyWeight = c(settings.startingBodyWeight),
             goalBodyWeight = c(settings.goalBodyWeight),
+            // Plate sizes differ between kg and lb sets; start again from the full standard set.
+            platesOwned = emptyList(),
         )
         saveSettings(updated)
         updated

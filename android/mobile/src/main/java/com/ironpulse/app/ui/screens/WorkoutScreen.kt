@@ -537,7 +537,7 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                             vm.recommendationFor(exLog.exerciseId, exLog.targetReps)
                         }
                         val isCardio = exLog.exerciseId in cardioIds
-                        val stall = remember(exLog.exerciseId, exLog.targetReps, history, isCardio) {
+                        val stall = remember(exLog.exerciseId, exLog.targetReps, history, isCardio, settings.stallSnoozedUntil) {
                             if (isCardio) null else vm.stallAdviceFor(exLog.exerciseId, exLog.exerciseName, exLog.targetReps)
                         }
                         ExerciseLogCard(
@@ -548,10 +548,16 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                             stallAdvice = stall,
                             onStallPick = { option ->
                                 when (option.fix) {
-                                    com.ironpulse.app.data.StallFix.ADD_SET -> vm.addSet(eIdx)
+                                    com.ironpulse.app.data.StallFix.ADD_SET -> {
+                                        vm.addSet(eIdx)
+                                        vm.snoozeStall(exLog.exerciseId)
+                                    }
+                                    // Opens the picker; the stalled exercise leaves the workout when one is chosen.
                                     com.ironpulse.app.data.StallFix.SWAP -> swapIndex = eIdx
-                                    com.ironpulse.app.data.StallFix.REP_RANGE ->
-                                        option.newRepRange?.let { vm.applyRepRangeToExercise(eIdx, it) }
+                                    com.ironpulse.app.data.StallFix.REP_RANGE -> option.newRepRange?.let {
+                                        vm.applyRepRangeToExercise(eIdx, it)
+                                        vm.snoozeStall(exLog.exerciseId)
+                                    }
                                 }
                             },
                             onOpenProgress = { progressFor = exLog.exerciseId to exLog.exerciseName },

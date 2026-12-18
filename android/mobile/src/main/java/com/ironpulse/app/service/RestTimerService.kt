@@ -53,9 +53,10 @@ class RestTimerService : Service() {
                 stopSelf()
             }
             // Notification buttons: the countdown itself lives in the app, so hand the tap over.
-            ACTION_ADD_15 -> RestTimerBus.send(RestTimerCommand.ADD_15)
-            ACTION_SKIP -> {
-                if (!RestTimerBus.send(RestTimerCommand.SKIP)) {
+            // With the app gone nothing is counting any more, so either button just clears the notification.
+            ACTION_ADD_15, ACTION_SKIP -> {
+                val command = if (intent.action == ACTION_ADD_15) RestTimerCommand.ADD_15 else RestTimerCommand.SKIP
+                if (!RestTimerBus.send(command)) {
                     releaseCpu()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()

@@ -66,7 +66,10 @@ class PhoneWearListenerService : WearableListenerService() {
                         )
                     )
                     IronPulseWidgetUpdater.refreshMacrosWidgets(applicationContext)
+                    IronPulseWidgetUpdater.refreshTrainingWidgets(applicationContext)
                 }
+                // The watch's set buttons need the app open; say so on the phone.
+                WatchStartNotifier.show(applicationContext, outcome.state.workoutName)
                 outcome.snapshot
             }
             is WatchWorkoutStarter.Outcome.AlreadyActive -> outcome.snapshot

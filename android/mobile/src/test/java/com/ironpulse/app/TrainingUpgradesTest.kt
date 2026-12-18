@@ -358,4 +358,110 @@ class TrainingUpgradesTest {
         assertEquals(0, vm.workout.value.restRemainingSeconds)
         assertNotNull(vm.workout.value)
     }
+
+    // ---------------- review fixes ----------------
+
+    @Test
+    fun supersetsOfThreeKeepTheirOtherLinksWhenOnePairIsToggled() {
+        fun groups(list: List<RoutineExercise>) = list.map { it.supersetGroup }
+        val three = listOf(rx("a", "A"), rx("b", "A"), rx("c", "A"))
+        // Unlinking the first pair leaves b and c together.
+        val split = TrainingInsights.toggleSupersetWithNext(three, 0)
+        assertEquals(listOf(null, "B", "B"), groups(split))
+        // Unlinking the last pair leaves a and b together.
+        assertEquals(listOf("A", "A", null), groups(TrainingInsights.toggleSupersetWithNext(three, 1)))
+        // Linking into an existing pair joins it instead of breaking it.
+        val joined = TrainingInsights.toggleSupersetWithNext(listOf(rx("a"), rx("b", "B"), rx("c", "B")), 0)
+        assertEquals(listOf("B", "B", "B"), groups(joined))
+        // Linking two pairs makes one chain of four.
+        val four = TrainingInsights.toggleSupersetWithNext(listOf(rx("a", "A"), rx("b", "A"), rx("c", "B"), rx("d", "B")), 1)
+        assertEquals(listOf("A", "A", "A", "A"), groups(four))
+    }
+
+    @Test
+    fun plateMathSurvivesAnAbsurdTarget() {
+        val load = PlateMath.load(1_100_000_000.0, 20.0, PlateMath.standardPlates(isLb = false))
+        assertFalse(load.exact)
+        assertTrue(load.total > 20.0)
+        assertTrue(PlateMath.load(Double.MAX_VALUE, 20.0, PlateMath.standardPlates(isLb = true)).total.isFinite())
+    }
+
+    @Test
+    fun ownedPlatesAreClearedWhenTheWeightUnitChanges() {
+        val store = LocalStore(app)
+        store.saveSettings(store.loadSettings().copy(weightUnit = "kg", platesOwned = listOf(20.0, 10.0, 5.0, 2.5)))
+        assertTrue(store.convertWeightUnit("lb").platesOwned.isEmpty())
+        assertTrue(store.loadSettings().platesOwned.isEmpty())
+    }
+
+    @Test
+    fun cardioAndEmptySetsAreNotWorkingSetsAnywhere() {
+        val treadmill = ActiveExerciseLog(
+            "tread", "Jogging, Treadmill", primaryMuscles = listOf("quadriceps"),
+            sets = listOf(
+                LoggedSet(id = "c1", setNumber = 1, completed = true, durationSeconds = 600, distanceMeters = 2000.0),
+                // Ticked from the watch with no time or distance entered.
+                LoggedSet(id = "c2", setNumber = 2, completed = true),
+            ),
+        )
+        val today = LocalDate.now().toString()
+        val wk = workout(today, bench(set(100.0, 5), set(100.0, 5)), treadmill)
+            .copy(startedAtEpochMs = System.currentTimeMillis() - 3_600_000, finishedAtEpochMs = System.currentTimeMillis())
+
+        val insight = TrainingInsights.setsPerMuscle(listOf(wk), zone = ZoneId.systemDefault())
+        assertEquals(mapOf("chest" to 2), insight.associate { it.muscle to it.sets })
+        val historyCard = com.ironpulse.app.data.ProgressiveOverloadEngine.weeklyWorkingSetsByMuscle(listOf(wk), emptyMap())
+        assertEquals(mapOf("chest" to 2), historyCard)
+    }
+
+    @Test
+    fun cardioSessionTypesAreNotFooledByLookalikeNames() {
+        fun type(name: String) = HealthConnectSyncManager.exerciseTypeFor(listOf(name), allCardio = true)
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE, type("Rowing, Stationary"))
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, type("Prowler Sprint"))
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_WALKING, type("Walking, Treadmill"))
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL, type("Jogging, Treadmill"))
+    }
+
+    @Test
+    fun stallSwapSuggestionsAreOrdinaryLiftsForTheSameMuscle() {
+        val all = com.ironpulse.app.data.ExerciseRepository(app).loadBundled()
+        fun top(name: String, logged: Set<String> = emptySet()): List<Exercise> =
+            TrainingInsights.stallSwapCandidates(all.first { it.name == name }, all, logged).take(3)
+
+        val squat = all.first { it.name == "Barbell Squat" }
+        val forSquat = top("Barbell Squat")
+        assertTrue(forSquat.isNotEmpty())
+        forSquat.forEach { alt ->
+            assertTrue(alt.name, alt.category in setOf("strength", "powerlifting"))
+            assertEquals(alt.name, squat.mechanic, alt.mechanic)
+            assertTrue(alt.name, alt.primaryMuscles.any { it in squat.primaryMuscles })
+        }
+        assertFalse(forSquat.any { it.name.contains("Bound") })
+        assertFalse(top("Barbell Deadlift").any { it.name.contains("Stone") || it.name.contains("Bands") })
+
+        // A lift already in the user's history is offered first.
+        val known = TrainingInsights.stallSwapCandidates(squat, all).last()
+        assertEquals(known.id, top("Barbell Squat", setOf(known.id)).first().id)
+        assertTrue(TrainingInsights.stallSwapCandidates(null, all).isEmpty())
+    }
+
+    @Test
+    fun pickingAStallFixHidesTheCardForThreeWeeks() {
+        val days = listOf("2026-11-01", "2026-11-08", "2026-11-15", "2026-11-22", "2026-11-29", "2026-12-06")
+        val tops = listOf(100.0, 100.0, 100.0, 90.0, 100.0, 100.0)
+        val store = LocalStore(app)
+        store.saveHistory(days.zip(tops).map { (d, w) -> workout(d, bench(set(w, 5))) })
+        val vm = IronPulseViewModel(app)
+        assertNotNull(vm.stallAdviceFor("bench", "Bench Press", "5-8"))
+
+        vm.snoozeStall("bench")
+        assertNull(vm.stallAdviceFor("bench", "Bench Press", "8-12"))
+
+        // Three weeks on the card may come back; the old entry is dropped when another is added.
+        val later = System.currentTimeMillis() + 22L * 24 * 3600 * 1000
+        vm.snoozeStall("squat", nowMs = later)
+        assertEquals(setOf("squat"), vm.settings.value.stallSnoozedUntil.keys)
+        assertNotNull(vm.stallAdviceFor("bench", "Bench Press", "5-8"))
+    }
 }

@@ -112,6 +112,26 @@ class WorkoutShareCardTest {
     }
 
     @Test
+    fun content_showsCardioAsTimeAndDistanceInsteadOfReps() {
+        val run = ActiveExerciseLog(
+            exerciseId = "run", exerciseName = "Treadmill Run",
+            sets = listOf(
+                LoggedSet(id = "c1", setNumber = 1, completed = true, durationSeconds = 600, distanceMeters = 2000.0),
+                LoggedSet(id = "c2", setNumber = 2, completed = true, durationSeconds = 1500, distanceMeters = 5000.0),
+            ),
+        )
+        val wk = workout().copy(exercises = listOf(run))
+
+        val km = WorkoutShareCard.content(wk, "kg", zoneId = ZoneOffset.UTC, locale = Locale.US).exercises.single()
+        assertEquals("Treadmill Run", km.name)
+        assertEquals("25 min · 5 km · 5:00 /km", km.bestSet)
+        assertFalse(km.isPr)
+
+        val miles = WorkoutShareCard.content(wk, "lb", zoneId = ZoneOffset.UTC, locale = Locale.US).exercises.single()
+        assertTrue(miles.bestSet, miles.bestSet.startsWith("25 min · 3.11 mi"))
+    }
+
+    @Test
     fun render_drawsAPortraitCardOnTheDarkBackground() {
         val bitmap = WorkoutShareCard.render(workout(), "kg")
 

@@ -328,6 +328,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         // Before the restore below: a start the background service is writing right now is then
         // either finished (and restored here) or routed to this ViewModel, never lost between the two.
         WatchWorkoutStarter.attachHost(watchStartHost)
+        com.ironpulse.app.service.WatchStartNotifier.cancel(getApplication())
         restoreActiveWorkout()
         persistActiveWorkoutOnChange()
         // "+15s" / "Skip rest" on the rest-timer notification.
@@ -1320,13 +1321,28 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         exerciseName: String = "",
         targetReps: String = "8-12",
     ): com.ironpulse.app.data.StallAdvice? {
+        val snoozedUntil = _settings.value.stallSnoozedUntil[exerciseId] ?: 0L
+        if (System.currentTimeMillis() < snoozedUntil) return null
         val points = exerciseHistoryPoints(exerciseId)
         if (!com.ironpulse.app.data.TrainingInsights.isStalled(points)) return null
         val muscle = resolveExercise(exerciseId, exerciseName).primaryMuscles.firstOrNull()?.trim()?.lowercase()
         val weeklySets = muscle?.let { m -> muscleVolumes().firstOrNull { it.muscle == m }?.sets ?: 0 }
         val inWorkout = _workout.value.exercises.map { it.exerciseId }.toSet()
-        val alternatives = alternativesFor(exerciseId, exerciseName).filterNot { it.id in inWorkout }.take(3)
+        val loggedIds = _history.value.flatMap { w -> w.exercises.map { it.exerciseId } }.toSet()
+        val alternatives = com.ironpulse.app.data.TrainingInsights
+            .stallSwapCandidates(resolveExercise(exerciseId, exerciseName), _allExercises.value, loggedIds)
+            .filterNot { it.id in inWorkout }
+            .take(3)
         return com.ironpulse.app.data.TrainingInsights.stallAdvice(points, muscle, weeklySets, alternatives, targetReps)
+    }
+
+    /** A fix was picked: give it a few weeks before the stall card comes back for this exercise. */
+    fun snoozeStall(exerciseId: String, nowMs: Long = System.currentTimeMillis()) {
+        val until = nowMs + com.ironpulse.app.data.TrainingInsights.STALL_SNOOZE_DAYS * 24L * 3600L * 1000L
+        updateSettings { s ->
+            // Entries whose time has passed are dropped so the map stays small.
+            s.copy(stallSnoozedUntil = s.stallSnoozedUntil.filterValues { it > nowMs } + (exerciseId to until))
+        }
     }
 
     /** Changes the rep target for this exercise now, and in the routine the workout came from. */

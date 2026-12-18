@@ -402,7 +402,9 @@ object HealthConnectSyncManager {
         if (!allCardio) return ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
         val name = exerciseNames.firstOrNull().orEmpty().lowercase()
         return when {
-            "row" in name -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE
+            // Whole word, so "Prowler Sprint" is not rowing.
+            Regex("\\brow(ing|er)?\\b").containsMatchIn(name) -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE
+            "walk" in name -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
             "treadmill" in name -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL
             "run" in name || "jog" in name || "sprint" in name -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
             "stationary" in name || "recumbent" in name || "spin" in name -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY

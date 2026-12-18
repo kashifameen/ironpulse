@@ -119,8 +119,22 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (log food in IronPulse: servings, favourites, recipes, quick-log widget)" \
+            --title "IronPulse $TAG (food logging in IronPulse, exercise progress, cardio, start from the watch, new widgets)" \
             --notes "## What's New in $TAG
+          ### Training
+          - **Exercise progress page**: tap Progress on any exercise for top weight, estimated max and volume charts, your best lifts at 1, 3, 5, 8 and 10 reps, and every past session.
+          - **Stall helper**: when a lift hasn't moved for five sessions, IronPulse suggests one fix: one more set, a swap, or a different rep range.
+          - **Cardio**: cardio exercises are logged as time and distance, counted as minutes in your weekly review, and kept out of volume and records.
+          - **Rest timer buttons**: +15s and Skip on the rest notification, without opening the app.
+          - **Supersets**: pair an exercise with the next one when editing a routine.
+          - **Plate calculator**: tick the plates you own; it warns when a weight can't be loaded and shows the nearest you can make.
+          - **Measurement charts**: waist, chest, arms, thighs and body fat over time in the Body Tracker.
+          - **Share card**: share a finished workout as a picture, from the finish screen or History.
+          ### Watch and home screen
+          - **Start a workout from the watch**: the watch lists your routines; tap one to start. If IronPulse is closed on the phone, open it there to log sets from the watch (the phone shows a reminder).
+          - **Watch Tile**: your next routine, one swipe from the watch face.
+          - **Training widget**: week streak, workouts this week, today's routine and a Start button.
+          ### Food
           - **Log food in IronPulse**: food logging no longer depends on MyFitnessPal. If nothing ever arrived from MyFitnessPal, IronPulse switches to its own logger for you (change it back in Settings, Health Connect).
           - **Faster, better search**: suggestions as you type, every serving size for a food (1 slice, 1 cup, 100 g) with a quantity stepper, and quicker results.
           - **Edit what you logged**: tap any food to change the amount, move it to another meal, or delete it.

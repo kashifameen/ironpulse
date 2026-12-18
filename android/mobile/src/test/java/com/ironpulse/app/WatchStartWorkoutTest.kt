@@ -8,6 +8,7 @@ import com.ironpulse.app.data.LocalStore
 import com.ironpulse.app.data.WatchWorkoutStarter
 import com.ironpulse.app.data.WorkoutFactory
 import com.ironpulse.app.service.PhoneWearListenerService
+import com.ironpulse.app.service.WatchStartNotifier
 import com.ironpulse.shared.ActiveExerciseLog
 import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.CompletedWorkout
@@ -211,6 +212,20 @@ class WatchStartWorkoutTest {
         assertTrue(saved!!.isActive)
         assertEquals("r2", saved.routineId)
         assertEquals("Pull", saved.workoutName)
+
+        // The watch's set buttons need the app open, so the phone says so.
+        val nm = app.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val shown = org.robolectric.Shadows.shadowOf(nm).getNotification(WatchStartNotifier.NOTIFICATION_ID)
+        assertNotNull(shown)
+        assertEquals("Pull started from your watch", shown.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals(WatchStartNotifier.BODY, shown.extras.getString(android.app.Notification.EXTRA_TEXT))
+
+        // Opening the app clears it; a start handed to the open app never shows it.
+        val vm = IronPulseViewModel(app)
+        assertNull(org.robolectric.Shadows.shadowOf(nm).getNotification(WatchStartNotifier.NOTIFICATION_ID))
+        service.onMessageReceived(messageEvent(WearProtocol.MSG_START_ROUTINE, "r1"))
+        assertNull(org.robolectric.Shadows.shadowOf(nm).getNotification(WatchStartNotifier.NOTIFICATION_ID))
+        assertEquals("r2", vm.workout.value.routineId)
     }
 
     @Test

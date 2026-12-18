@@ -556,6 +556,8 @@ data class AppSettings(
     val writeFoodToHealthConnect: Boolean = false,
     /** Plate sizes the user's gym has, in their weight unit. Empty means every standard plate. */
     val platesOwned: List<Double> = emptyList(),
+    /** Exercise id → time (epoch ms) until which its stall card stays hidden, set when a fix is picked. */
+    val stallSnoozedUntil: Map<String, Long> = emptyMap(),
     /** Write finished lifting sessions + calories burned to Health Connect so MyFitnessPal credits them. */
     val exportWorkoutsToHealthConnect: Boolean = true,
     /** More calories (as carbs) on training days, fewer on rest days; the weekly total is unchanged. */

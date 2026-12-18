@@ -36,7 +36,8 @@ object PlateMath {
         val perSideWanted = ((target - barWeight) / 2.0).coerceAtLeast(0.0)
         val wantedUnits = perSideWanted * UNITS_PER_WEIGHT
         if (sizes.isEmpty() || !wantedUnits.isFinite()) return PlateLoad(emptyList(), barWeight, exact = perSideWanted < 1e-6)
-        val limit = (wantedUnits.toInt() + sizes.first() + 1).coerceAtMost(4000)
+        // Capped before the Int conversion: a very large typed target must not overflow the table size.
+        val limit = (wantedUnits.coerceAtMost(4000.0).toInt() + sizes.first() + 1).coerceIn(1, 4000)
 
         // count[s] = fewest plates summing to s quarter-units; last[s] = the plate that got there.
         val count = IntArray(limit + 1) { Int.MAX_VALUE }

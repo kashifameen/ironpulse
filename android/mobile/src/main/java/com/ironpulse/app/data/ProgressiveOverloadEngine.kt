@@ -352,7 +352,10 @@ object ProgressiveOverloadEngine {
         for (wk in history) {
             if (wk.startedAtEpochMs < sevenDaysAgo) continue
             for (exLog in wk.exercises) {
-                val workingSets = exLog.sets.count { it.completed && it.setType != SetType.WARMUP }
+                // Cardio intervals (time and distance, no reps) are not working sets.
+                val workingSets = exLog.sets.count {
+                    it.completed && it.setType != SetType.WARMUP && it.reps > 0 && it.durationSeconds == 0 && it.distanceMeters == 0.0
+                }
                 if (workingSets == 0) continue
                 val muscles = exLog.primaryMuscles.ifEmpty {
                     exerciseById[exLog.exerciseId]?.primaryMuscles.orEmpty()

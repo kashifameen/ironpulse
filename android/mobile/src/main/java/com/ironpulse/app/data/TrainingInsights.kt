@@ -102,7 +102,8 @@ object TrainingInsights {
         for (w in history) {
             if (!inWindow(w, end, days, zone)) continue
             for (ex in w.exercises) {
-                val hard = ex.sets.count { it.completed && it.setType != SetType.WARMUP && !isCardioSet(it) }
+                // reps > 0 also drops a cardio interval ticked with no time or distance entered.
+                val hard = ex.sets.count { it.completed && it.setType != SetType.WARMUP && !isCardioSet(it) && it.reps > 0 }
                 if (hard == 0) continue
                 for (m in ex.primaryMuscles.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()) {
                     counts[m] = (counts[m] ?: 0) + hard
@@ -238,18 +239,34 @@ object TrainingInsights {
             if (paired) ex else ex.copy(supersetGroup = null)
         }
 
-    /** Links exercise [index] with the one after it (next free letter), or unlinks them if they already are. */
+    /**
+     * Links exercise [index] with the one after it, or unlinks them if they already are. Linking
+     * joins the two chains they belong to; unlinking splits the chain between them, so a superset
+     * of three or more keeps its other links.
+     */
     fun toggleSupersetWithNext(exercises: List<RoutineExercise>, index: Int): List<RoutineExercise> {
         val a = exercises.getOrNull(index) ?: return exercises
         val b = exercises.getOrNull(index + 1) ?: return exercises
         val list = exercises.toMutableList()
+        val used = exercises.mapNotNull { it.supersetGroup }.toSet()
+        fun freshLetter() = ('A'..'Z').map { it.toString() }.firstOrNull { it !in used } ?: "A"
+        /** Relabels the run of neighbours from [from] onwards that share its letter. */
+        fun relabelRunFrom(from: Int, letter: String) {
+            val old = list[from].supersetGroup
+            var i = from
+            while (i < list.size && list[i].supersetGroup == old) {
+                list[i] = list[i].copy(supersetGroup = letter)
+                i++
+                if (old == null) break
+            }
+        }
         if (a.supersetGroup != null && a.supersetGroup == b.supersetGroup) {
-            list[index + 1] = b.copy(supersetGroup = null)
+            // Split: what follows keeps its own links under a new letter.
+            relabelRunFrom(index + 1, freshLetter())
         } else {
-            val used = exercises.mapNotNull { it.supersetGroup }.toSet()
-            val letter = a.supersetGroup ?: ('A'..'Z').map { it.toString() }.firstOrNull { it !in used } ?: "A"
+            val letter = a.supersetGroup ?: b.supersetGroup ?: freshLetter()
             list[index] = a.copy(supersetGroup = letter)
-            list[index + 1] = b.copy(supersetGroup = letter)
+            if (b.supersetGroup != letter) relabelRunFrom(index + 1, letter)
         }
         return normalizeSupersets(list)
     }
@@ -371,8 +388,8 @@ object TrainingInsights {
             options.add(
                 StallOption(
                     fix = StallFix.SWAP,
-                    title = "Swap to ${alt.name}",
-                    detail = "Train the same muscle with a different movement for a few weeks, then come back.",
+                    title = "Swap the exercise",
+                    detail = "Try ${alt.name}, or another movement for the same muscle, for a few weeks, then come back.",
                     swapToId = alt.id,
                     swapToName = alt.name,
                 ),
@@ -393,6 +410,42 @@ object TrainingInsights {
     }
 
     const val STALL_WINDOW = 5
+
+    /** How long a stall card stays hidden after one of its fixes is picked. */
+    const val STALL_SNOOZE_DAYS = 21
+
+    private val SWAP_CATEGORIES = setOf("strength", "powerlifting")
+    private val SWAP_EQUIPMENT = setOf("barbell", "dumbbell", "cable", "machine", "body only", "e-z curl bar", "kettlebells")
+
+    /**
+     * Sensible replacements for a stalled lift: ordinary gym movements for the same main muscle
+     * with the same mechanic (compound or isolation) and direction (push or pull). Ones the user
+     * has logged before come first, then the closest match on supporting muscles.
+     */
+    fun stallSwapCandidates(exercise: Exercise?, all: List<Exercise>, loggedIds: Set<String> = emptySet()): List<Exercise> {
+        if (exercise == null) return emptyList()
+        val primaries = exercise.primaryMuscles.map { it.trim().lowercase() }.toSet()
+        val secondaries = exercise.secondaryMuscles.map { it.trim().lowercase() }.toSet()
+        return all
+            .filter { c ->
+                c.id != exercise.id &&
+                    c.category.lowercase() in SWAP_CATEGORIES &&
+                    c.equipment?.lowercase() in SWAP_EQUIPMENT &&
+                    c.mechanic == exercise.mechanic &&
+                    (exercise.force == null || c.force == exercise.force) &&
+                    c.primaryMuscles.any { it.trim().lowercase() in primaries } &&
+                    !c.name.contains("band", ignoreCase = true) && !c.name.contains("chain", ignoreCase = true)
+            }
+            .sortedWith(
+                compareBy<Exercise>(
+                    { if (it.id in loggedIds) 0 else 1 },
+                    { -it.secondaryMuscles.count { m -> m.trim().lowercase() in secondaries } },
+                    { kotlin.math.abs(it.secondaryMuscles.size - secondaries.size) },
+                    { if (it.equipment != exercise.equipment) 0 else 1 },
+                    { it.name },
+                ),
+            )
+    }
 
     /** One plain next step, most important first. */
     internal fun suggest(

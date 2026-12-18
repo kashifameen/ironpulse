@@ -15,6 +15,7 @@ import android.text.TextPaint
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.ironpulse.app.data.ProgressiveOverloadEngine
+import com.ironpulse.app.data.TrainingInsights
 import com.ironpulse.shared.ActiveExerciseLog
 import com.ironpulse.shared.CompletedWorkout
 import com.ironpulse.shared.SetType
@@ -100,6 +101,16 @@ object WorkoutShareCard {
     private fun exerciseLine(exercise: ActiveExerciseLog, unit: String): ShareCardExercise? {
         val done = exercise.sets.filter { it.completed }
         if (done.isEmpty()) return null
+        // Cardio is logged as time and distance; the longest effort is its "best set".
+        val cardio = done.filter { TrainingInsights.isCardioSet(it) }
+        if (cardio.isNotEmpty()) {
+            val longest = cardio.maxWith(compareBy({ it.durationSeconds }, { it.distanceMeters }))
+            return ShareCardExercise(
+                name = exercise.exerciseName.ifBlank { "Exercise" },
+                bestSet = TrainingInsights.cardioLabel(longest, unit),
+                isPr = false,
+            )
+        }
         val candidates = done.filter { it.setType != SetType.WARMUP }.ifEmpty { done }
         val best = candidates.maxWith(
             compareBy({ ProgressiveOverloadEngine.estimate1Rm(it.weight, it.reps) }, { it.weight }, { it.reps }),
