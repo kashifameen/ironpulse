@@ -201,7 +201,7 @@ def health(db: Session = Depends(get_db)):
     prog_count = db.query(CommunityProgram).count()
     return {
         "status": "ok",
-        "version": "3.11.0",
+        "version": "3.12.0",
         "exercises_count": ex_count,
         "programs_count": prog_count,
     }

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">IronPulse Watch</string>
+    <string name="tile_next_routine_label">Next workout</string>
+    <string name="tile_next_routine_description">Your next IronPulse routine. Tap to open and start it.</string>
 </resources>

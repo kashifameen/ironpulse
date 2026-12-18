@@ -2,12 +2,16 @@ package com.ironpulse.wear
 
 import android.content.Context
 import android.os.Build
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearProtocol
+import com.ironpulse.shared.WearRoutines
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,7 +68,10 @@ internal suspend fun pushWatchSnapshot(
     WatchStepTracker(appContext).markSynced(snapshot.syncedAtEpochMs)
 }
 
-/** Answers phone pull requests for watch telemetry even when the watch UI is closed. */
+/**
+ * Answers phone pull requests for watch telemetry even when the watch UI is closed, and keeps the
+ * cached routine list (shown by the tile) in step with the phone.
+ */
 class WearCommandListenerService : WearableListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,6 +87,18 @@ class WearCommandListenerService : WearableListenerService() {
             runCatching {
                 val snapshot = WatchStepTracker(appContext).buildSnapshot(deviceName = Build.MODEL)
                 pushWatchSnapshot(appContext, snapshot, sourceNodeId)
+            }
+        }
+    }
+
+    override fun onDataChanged(events: DataEventBuffer) {
+        runCatching {
+            for (event in events) {
+                if (event.type != DataEvent.TYPE_CHANGED) continue
+                if (event.dataItem.uri.path != WearProtocol.PATH_ROUTINES) continue
+                DataMapItem.fromDataItem(event.dataItem).dataMap.getString(WearProtocol.KEY_PAYLOAD)
+                    ?.let { WearRoutines.decode(it) }
+                    ?.let { WatchRoutineCache.save(applicationContext, it) }
             }
         }
     }

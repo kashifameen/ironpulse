@@ -24,6 +24,12 @@ object IronPulseWidgetUpdater {
         refreshHabitsWidgets(appContext)
         refreshBiometricsWidgets(appContext)
         refreshQuickLogWidgets(appContext)
+        refreshTrainingWidgets(appContext)
+    }
+
+    fun refreshTrainingWidgets(context: Context) {
+        val appContext = context.applicationContext ?: context
+        runCatching { TrainingWidgetProvider.updateAllWidgets(appContext) }
     }
 
     fun refreshQuickLogWidgets(context: Context) {

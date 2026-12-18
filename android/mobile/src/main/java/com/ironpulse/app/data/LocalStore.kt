@@ -302,6 +302,8 @@ class LocalStore(private val context: Context) {
             weightUnit = to,
             startingBodyWeight = c(settings.startingBodyWeight),
             goalBodyWeight = c(settings.goalBodyWeight),
+            // Plate sizes differ between kg and lb sets; start again from the full standard set.
+            platesOwned = emptyList(),
         )
         saveSettings(updated)
         updated
@@ -444,14 +446,14 @@ class LocalStore(private val context: Context) {
 
     fun exportHistoryCsv(history: List<CompletedWorkout>, weightUnit: String): String {
         val sb = StringBuilder()
-        sb.appendLine("Date,Workout,DurationSec,Exercise,SetNumber,SetType,Weight($weightUnit),Reps,RPE,IsPR")
+        sb.appendLine("Date,Workout,DurationSec,Exercise,SetNumber,SetType,Weight($weightUnit),Reps,RPE,IsPR,CardioSeconds,DistanceMeters")
         for (wk in history) {
             val date = Instant.ofEpochMilli(wk.startedAtEpochMs).toString()
             for (ex in wk.exercises) {
                 for (st in ex.sets.filter { it.completed }) {
                     val safeWk = wk.name.replace(",", " ")
                     val safeEx = ex.exerciseName.replace(",", " ")
-                    sb.appendLine("$date,$safeWk,${wk.durationSeconds},$safeEx,${st.setNumber},${st.setType.name},${st.weight},${st.reps},${st.rpe ?: ""},${st.isPr}")
+                    sb.appendLine("$date,$safeWk,${wk.durationSeconds},$safeEx,${st.setNumber},${st.setType.name},${st.weight},${st.reps},${st.rpe ?: ""},${st.isPr},${st.durationSeconds},${st.distanceMeters}")
                 }
             }
         }

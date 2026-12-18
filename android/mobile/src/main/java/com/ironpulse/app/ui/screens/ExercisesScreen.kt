@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +79,7 @@ fun ExercisesScreen(
     var selectedEquipment by remember { mutableStateOf<String?>(null) }
     var onlyFavorites by remember { mutableStateOf(false) }
     var detailExercise by remember { mutableStateOf<Exercise?>(null) }
+    var progressExercise by remember { mutableStateOf<Exercise?>(null) }
     var showCreateCustom by remember { mutableStateOf(false) }
 
     val muscleGroups = remember(allExercises) { vm.muscleGroups() }
@@ -253,7 +255,12 @@ fun ExercisesScreen(
                 detailExercise = null
             },
             onDismiss = { detailExercise = null },
+            onOpenProgress = { progressExercise = ex },
         )
+    }
+
+    progressExercise?.let { ex ->
+        ExerciseProgressDialog(vm = vm, exerciseId = ex.id, exerciseName = ex.name, onDismiss = { progressExercise = null })
     }
 
     if (showCreateCustom) {
@@ -281,6 +288,7 @@ fun ExerciseDetailDialog(
     onAddToWorkout: () -> Unit,
     onDismiss: () -> Unit,
     actionButtonLabel: String = "Add Exercise",
+    onOpenProgress: (() -> Unit)? = null,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -339,7 +347,19 @@ fun ExerciseDetailDialog(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("YOUR STRENGTH RECORD & NEXT TARGET", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("YOUR STRENGTH RECORD & NEXT TARGET", color = EmeraldPr, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        if (onOpenProgress != null) {
+                            androidx.compose.material3.TextButton(
+                                onClick = onOpenProgress,
+                                modifier = Modifier.testTag("open_exercise_progress"),
+                            ) { Text("Full progress", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                     if (recommendation.hasHistory) {
                         Text(
                             "Last: ${recommendation.lastSetSummary} • Best e1RM: ${ProgressiveOverloadEngine.formatWeight(recommendation.bestEstimated1Rm)} $weightUnit",

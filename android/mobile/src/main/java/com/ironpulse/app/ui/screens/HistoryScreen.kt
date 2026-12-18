@@ -81,6 +81,9 @@ import com.ironpulse.app.IronPulseViewModel
 import com.ironpulse.app.data.ProgressiveOverloadEngine
 import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.data.StrengthLevelStatus
+import com.ironpulse.app.ui.components.SimpleLineChart
+import com.ironpulse.app.ui.components.MeasurementTrendCard
+import androidx.compose.ui.platform.testTag
 import com.ironpulse.app.ui.theme.AmberSecondary
 import com.ironpulse.app.ui.theme.BgDark
 import com.ironpulse.app.ui.theme.BorderSubtle
@@ -154,6 +157,10 @@ fun HistoryScreen(
     }
     var selectedExId by remember(loggedExercises) {
         mutableStateOf(loggedExercises.firstOrNull()?.first)
+    }
+    var progressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    progressFor?.let { (id, name) ->
+        ExerciseProgressDialog(vm = vm, exerciseId = id, exerciseName = name, onDismiss = { progressFor = null })
     }
 
     Column(
@@ -262,6 +269,12 @@ fun HistoryScreen(
                                         lineColor = ElectricBlue,
                                         goalLine = null,
                                     )
+                                    TextButton(
+                                        onClick = {
+                                            loggedExercises.firstOrNull { it.first == selectedExId }?.let { progressFor = it }
+                                        },
+                                        modifier = Modifier.testTag("history_open_exercise_progress"),
+                                    ) { Text("Top weight, volume, best lifts and every session", fontSize = 12.sp) }
                                 }
                             }
                         }
@@ -471,6 +484,8 @@ fun HistoryScreen(
                         onDeletePhoto = { id -> vm.deleteProgressPhoto(id) },
                     )
 
+                    MeasurementTrendCard(measurements = measurements)
+
                     if (measurements.isEmpty()) {
                         Text("No body logs yet. Track your morning weight & tape measurements to unlock EMA True Weight Trend & dynamic TDEE.", color = TextMuted, fontSize = 13.sp)
                     } else {
@@ -617,7 +632,9 @@ fun HistoryScreen(
                                 val rpeTxt = st.rpe?.let { " @RPE ${ProgressiveOverloadEngine.formatWeight(it)}" } ?: ""
                                 val prTxt = if (st.isPr) " ★ PR" else ""
                                 Text(
-                                    "Set ${st.setNumber} (${st.setType.shortLabel}): ${ProgressiveOverloadEngine.formatWeight(st.weight)} ${settings.weightUnit} × ${st.reps}$rpeTxt$prTxt",
+                                    if (com.ironpulse.app.data.TrainingInsights.isCardioSet(st) || (st.weight == 0.0 && st.reps == 0)) {
+                                        "${st.setNumber}: ${com.ironpulse.app.data.TrainingInsights.cardioLabel(st, settings.weightUnit)}"
+                                    } else "Set ${st.setNumber} (${st.setType.shortLabel}): ${ProgressiveOverloadEngine.formatWeight(st.weight)} ${settings.weightUnit} × ${st.reps}$rpeTxt$prTxt",
                                     color = if (st.isPr) AmberSecondary else TextPrimary,
                                     fontSize = 13.sp,
                                 )
@@ -649,6 +666,21 @@ fun HistoryScreen(
                         color = if (savedAsRoutine) EmeraldPr else TextPrimary,
                         fontWeight = FontWeight.Bold,
                     )
+                }
+
+                // Same recap as a picture; the plain-text share stays below.
+                OutlinedButton(
+                    onClick = {
+                        com.ironpulse.app.ui.components.WorkoutShareCard.share(
+                            context, wk, settings.weightUnit, vm.buildWorkoutShareText(wk),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share card", fontWeight = FontWeight.Bold)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1203,76 +1235,6 @@ private fun ComparisonPhotoTile(
             if (wt != null) {
                 Text("${ProgressiveOverloadEngine.formatWeight(wt)} $weightUnit", color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-        }
-    }
-}
-
-@Composable
-private fun SimpleLineChart(
-    values: List<Float>,
-    lineColor: Color,
-    goalLine: Float?,
-    overlayValues: List<Float>? = null,
-    overlayColor: Color = GoldPr,
-) {
-    if (values.isEmpty()) return
-    val allVals = buildList {
-        addAll(values)
-        overlayValues?.let { addAll(it) }
-        goalLine?.let { add(it) }
-    }
-    val minV = (allVals.minOrNull() ?: 0f) * 0.97f
-    val maxV = ((allVals.maxOrNull() ?: 1f) * 1.03f).coerceAtLeast(minV + 1f)
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(140.dp)
-            .background(SurfaceElevated, RoundedCornerShape(12.dp))
-            .padding(14.dp),
-    ) {
-        val w = size.width
-        val h = size.height
-
-        fun yFor(v: Float): Float = h - ((v - minV) / (maxV - minV)).coerceIn(0f, 1f) * h
-
-        // Optional dashed goal line
-        goalLine?.let { g ->
-            val gy = yFor(g)
-            drawLine(
-                color = EmeraldPr.copy(alpha = 0.7f),
-                start = Offset(0f, gy),
-                end = Offset(w, gy),
-                strokeWidth = 3f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-            )
-        }
-
-        // Primary series (raw scale points or e1RM)
-        if (values.size == 1) {
-            drawCircle(lineColor, radius = 8f, center = Offset(w / 2f, yFor(values[0])))
-        } else {
-            val stepX = w / (values.size - 1).coerceAtLeast(1)
-            val path = Path()
-            values.forEachIndexed { idx, v ->
-                val pt = Offset(idx * stepX, yFor(v))
-                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-            }
-            drawPath(path, color = lineColor, style = Stroke(width = if (overlayValues != null) 3.5f else 6f))
-            values.forEachIndexed { idx, v ->
-                drawCircle(lineColor, radius = if (overlayValues != null) 5f else 7f, center = Offset(idx * stepX, yFor(v)))
-            }
-        }
-
-        // Optional smooth overlay curve (e.g. MacroFactor EMA True Weight Trend!)
-        if (!overlayValues.isNullOrEmpty() && overlayValues.size > 1) {
-            val stepX = w / (overlayValues.size - 1).coerceAtLeast(1)
-            val trendPath = Path()
-            overlayValues.forEachIndexed { idx, v ->
-                val pt = Offset(idx * stepX, yFor(v))
-                if (idx == 0) trendPath.moveTo(pt.x, pt.y) else trendPath.lineTo(pt.x, pt.y)
-            }
-            drawPath(trendPath, color = overlayColor, style = Stroke(width = 6.5f))
         }
     }
 }

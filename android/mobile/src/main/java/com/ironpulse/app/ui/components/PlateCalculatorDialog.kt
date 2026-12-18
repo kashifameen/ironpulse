@@ -2,6 +2,11 @@ package com.ironpulse.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
+import com.ironpulse.app.data.PlateMath
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +53,8 @@ fun PlateCalculatorDialog(
     weightUnit: String,
     defaultBarWeight: Double,
     onDismiss: () -> Unit,
+    platesOwned: List<Double> = emptyList(),
+    onPlatesOwnedChange: ((List<Double>) -> Unit)? = null,
 ) {
     val isLb = weightUnit.equals("lb", ignoreCase = true)
     val defaultBar = if (isLb) 45.0 else defaultBarWeight
@@ -57,7 +64,7 @@ fun PlateCalculatorDialog(
     }
 
     val target = targetText.toDoubleOrNull() ?: defaultBar
-    val availablePlates = if (isLb) {
+    val standardPlates = if (isLb) {
         listOf(
             PlateSpec(45.0, ElectricBlue, 1.0f),
             PlateSpec(35.0, AmberSecondary, 0.90f),
@@ -77,26 +84,20 @@ fun PlateCalculatorDialog(
             PlateSpec(1.25, Color(0xFF94A3B8), 0.40f),
         )
     }
-
-    val perSidePlates = remember(target, barWeight, isLb) {
-        var rem = ((target - barWeight) / 2.0).coerceAtLeast(0.0)
-        val result = mutableListOf<PlateSpec>()
-        for (p in availablePlates) {
-            while (rem + 0.001 >= p.weight && result.size < 10) {
-                result.add(p)
-                rem -= p.weight
-            }
-        }
-        result
-    }
-
-    val loadedTotal = barWeight + perSidePlates.sumOf { it.weight } * 2.0
+    // Only the plates this gym has; nothing ticked (or a leftover list in the other unit) means all.
+    val usable = PlateMath.usablePlates(isLb, platesOwned)
+    val load = remember(target, barWeight, usable) { PlateMath.load(target, barWeight, usable) }
+    val perSidePlates = load.perSide.map { w -> standardPlates.first { kotlin.math.abs(it.weight - w) < 1e-6 } }
+    val loadedTotal = load.total
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Barbell Plate Calculator", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 OutlinedTextField(
                     value = targetText,
                     onValueChange = { targetText = it },
@@ -168,6 +169,48 @@ fun PlateCalculatorDialog(
                     color = TextMuted,
                     fontSize = 12.sp,
                 )
+
+                if (!load.exact && target > barWeight) {
+                    Text(
+                        "${ProgressiveOverloadEngine.formatWeight(target)} $weightUnit can't be made with these plates. Nearest:",
+                        color = AmberSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("plates_cannot_make"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOfNotNull(load.nearestBelow, load.nearestAbove).distinct().forEach { near ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { targetText = ProgressiveOverloadEngine.formatWeight(near) },
+                                label = { Text("${ProgressiveOverloadEngine.formatWeight(near)} $weightUnit", fontSize = 12.sp) },
+                                modifier = Modifier.testTag("plates_nearest"),
+                            )
+                        }
+                    }
+                }
+
+                if (onPlatesOwnedChange != null) {
+                    Text("Plates at your gym", color = TextMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        standardPlates.forEach { plate ->
+                            val has = usable.any { kotlin.math.abs(it - plate.weight) < 1e-6 }
+                            FilterChip(
+                                selected = has,
+                                onClick = {
+                                    val next = if (has) usable.filterNot { kotlin.math.abs(it - plate.weight) < 1e-6 } else usable + plate.weight
+                                    // Unticking the last plate would mean "all plates" again, so keep at least one.
+                                    if (next.isNotEmpty()) onPlatesOwnedChange(next)
+                                },
+                                label = { Text(ProgressiveOverloadEngine.formatWeight(plate.weight), fontSize = 11.sp) },
+                                modifier = Modifier.testTag("plate_toggle_${ProgressiveOverloadEngine.formatWeight(plate.weight)}"),
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {

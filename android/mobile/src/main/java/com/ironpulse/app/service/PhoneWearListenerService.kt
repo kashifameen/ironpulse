@@ -4,18 +4,25 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import com.ironpulse.app.data.ActiveWorkoutBadge
+import com.ironpulse.app.data.ActiveWorkoutWidgetCache
 import com.ironpulse.app.data.BiometricsMergeEngine
 import com.ironpulse.app.data.LocalStore
 import com.ironpulse.app.data.StoreChange
 import com.ironpulse.app.data.StoreSyncBus
 import com.ironpulse.app.data.WatchTelemetryCodec
+import com.ironpulse.app.data.WatchWorkoutStarter
+import com.ironpulse.app.data.WearDataPublisher
+import com.ironpulse.app.widget.IronPulseWidgetUpdater
 import com.ironpulse.shared.WatchBiometricsSnapshot
 import com.ironpulse.shared.WearProtocol
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 
 /**
  * Receives Wear OS biometrics even when the phone app is closed: persists them atomically into
  * [LocalStore], notifies the in-app [StoreSyncBus] and refreshes home-screen widgets.
+ * Also starts a routine the watch asked for (see [WatchWorkoutStarter]).
  */
 class PhoneWearListenerService : WearableListenerService() {
 
@@ -36,8 +43,40 @@ class PhoneWearListenerService : WearableListenerService() {
                         }
                     }
                 }
+                WearProtocol.MSG_START_ROUTINE -> {
+                    text.trim().takeIf { it.isNotEmpty() }?.let { handleStartRoutine(it) }
+                }
             }
         }
+    }
+
+    /**
+     * App open: the ViewModel takes it. App closed: the workout is saved to disk and the watch is
+     * sent the same snapshot the app would send. A workout already in progress is only re-sent.
+     */
+    private fun handleStartRoutine(routineId: String) {
+        val snapshot = when (val outcome = WatchWorkoutStarter.start(applicationContext, routineId)) {
+            is WatchWorkoutStarter.Outcome.Started -> {
+                runCatching {
+                    ActiveWorkoutWidgetCache.update(
+                        ActiveWorkoutBadge(
+                            isActive = true,
+                            workoutName = outcome.state.workoutName.ifBlank { "Workout" },
+                            completedSets = outcome.state.completedSetsCount,
+                        )
+                    )
+                    IronPulseWidgetUpdater.refreshMacrosWidgets(applicationContext)
+                    IronPulseWidgetUpdater.refreshTrainingWidgets(applicationContext)
+                }
+                // The watch's set buttons need the app open; say so on the phone.
+                WatchStartNotifier.show(applicationContext, outcome.state.workoutName)
+                outcome.snapshot
+            }
+            is WatchWorkoutStarter.Outcome.AlreadyActive -> outcome.snapshot
+            WatchWorkoutStarter.Outcome.HandedToApp, WatchWorkoutStarter.Outcome.UnknownRoutine -> return
+        }
+        // Listener callbacks run on a background thread; wait so the push lands before the service is torn down.
+        runBlocking { WearDataPublisher.putWorkoutSnapshot(applicationContext, snapshot) }
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
