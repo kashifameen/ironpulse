@@ -1110,6 +1110,15 @@ def _upsert_nutrition_entry(db: Session, user_id: str, item: Dict[str, Any]) -> 
             .first()
         )
     if existing:
+        # A food edited on the device (amount, meal, day, name) replaces the stored copy.
+        if item.get("date_str"):
+            existing.date_str = item["date_str"]
+        if item.get("meal_slot"):
+            existing.meal_slot = normalize_meal_slot(item.get("meal_slot"))
+        if item.get("name"):
+            existing.name = str(item["name"])[:200]
+        if "brand" in item:
+            existing.brand = item.get("brand")
         existing.calories = float(item.get("calories") or 0.0)
         existing.protein_g = float(item.get("protein_g") or 0.0)
         existing.carbs_g = float(item.get("carbs_g") or 0.0)
@@ -1172,6 +1181,7 @@ def sync_nutrition_logs(
     db: Session = Depends(get_db),
 ):
     saved: List[NutritionEntry] = []
+    kept_ids = set()
     for entry in payload.entries:
         date_norm = normalize_date_str(entry.date_str)
         if not date_norm:
@@ -1182,6 +1192,32 @@ def sync_nutrition_logs(
             item["external_id"] = item["id"]
         row, _ = _upsert_nutrition_entry(db, user.id, item)
         saved.append(row)
+        if item.get("external_id"):
+            kept_ids.add(item["external_id"])
+    db.flush()
+
+    # A device that sends its whole food log for some days names them in [replace]: its foods
+    # on those days that it no longer has were deleted there, so delete them here too. Only rows
+    # whose external_id starts with that device's prefix are touched (never imports or other apps).
+    scope = payload.replace
+    if scope is not None:
+        prefix = (scope.external_id_prefix or "").strip()
+        start = normalize_date_str(scope.from_date)
+        end = normalize_date_str(scope.to_date)
+        if len(prefix) >= 3 and start and end and start <= end:
+            stale = (
+                db.query(NutritionEntry)
+                .filter(
+                    NutritionEntry.user_id == user.id,
+                    NutritionEntry.external_id.isnot(None),
+                    NutritionEntry.date_str >= start,
+                    NutritionEntry.date_str <= end,
+                )
+                .all()
+            )
+            for row in stale:
+                if row.external_id.startswith(prefix) and row.external_id not in kept_ids:
+                    db.delete(row)
     db.commit()
     for row in saved:
         db.refresh(row)

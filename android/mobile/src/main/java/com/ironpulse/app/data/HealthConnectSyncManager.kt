@@ -391,7 +391,8 @@ object HealthConnectSyncManager {
     suspend fun writeNutritionEntries(context: Context, entries: List<NutritionLogEntry>): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val own = entries.filterNot { it.isImported }
+                // Imported foods are never written back; website foods change on the website, so they stay out too.
+                val own = entries.filterNot { it.isReadOnly }
                 if (own.isEmpty()) return@runCatching 0
                 val client = clientOrNull(context) ?: error("Health Connect is not available")
                 val granted = client.permissionController.getGrantedPermissions()

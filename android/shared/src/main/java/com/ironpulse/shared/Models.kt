@@ -388,8 +388,15 @@ data class NutritionLogEntry(
     /** Mirrored from Health Connect (MyFitnessPal etc.) — edit/delete it in the source app. */
     val isImported: Boolean get() = id.startsWith(IMPORTED_ID_PREFIX)
 
+    /** Logged on the IronPulse website and read from the server — edit/delete it there. */
+    val isFromWebsite: Boolean get() = id.startsWith(WEBSITE_ID_PREFIX)
+
+    /** Kept in step with another app or the website: not edited or deleted here. */
+    val isReadOnly: Boolean get() = isImported || isFromWebsite
+
     companion object {
         const val IMPORTED_ID_PREFIX = "hc_nut_"
+        const val WEBSITE_ID_PREFIX = "web_"
     }
 }
 

@@ -158,6 +158,79 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (_) {}
+    scheduleFoodUpload();
+  }
+
+  // ---- Food diary on the server: the phone app and this website see each other's food ----
+  // On the server each food names the device it came from: "web:<id>" for this website,
+  // "phone:<id>" for the phone app. This website sends its own foods for the last 30 days
+  // (deletions included, through the replace window) and reads everything else back.
+  const FOOD_SYNC_DAYS = 30;
+  const WEB_PREFIX = 'web:';
+  let foodUploadTimer = null;
+  let lastUploadedFoodSig = null;
+
+  function foodSyncWindow() {
+    const to = todayKey();
+    return { from: L.addDays(to, -(FOOD_SYNC_DAYS - 1)), to };
+  }
+
+  // Foods logged on this website (not ones read from the account or imported from a file)
+  function ownFoodsForUpload() {
+    const { from, to } = foodSyncWindow();
+    return (state.nutritionLogs || []).filter((e) => !e.externalId && e.dateKey >= from && e.dateKey <= to);
+  }
+
+  function foodSignature(list) {
+    return JSON.stringify(list.map((e) => [e.id, e.dateKey, e.mealSlot, e.name, e.calories, e.protein, e.carbs, e.fat]));
+  }
+
+  function scheduleFoodUpload(delayMs = 8000) {
+    try {
+      if (!state || !state.auth || !state.auth.token) return;
+    } catch (_) {
+      return; // called before the saved state was loaded
+    }
+    const sig = foodSignature(ownFoodsForUpload());
+    if (sig === lastUploadedFoodSig) return;
+    clearTimeout(foodUploadTimer);
+    foodUploadTimer = setTimeout(uploadFoods, delayMs);
+  }
+
+  async function uploadFoods() {
+    if (!state.auth.token) return false;
+    const own = ownFoodsForUpload();
+    const sig = foodSignature(own);
+    const { from, to } = foodSyncWindow();
+    try {
+      await apiFetch('/api/v1/nutrition/logs/sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          entries: own.map((e) => ({
+            external_id: WEB_PREFIX + e.id,
+            date_str: e.dateKey,
+            meal_slot: e.mealSlot || 'snacks',
+            name: String(e.name || 'Food').slice(0, 200),
+            brand: e.brand || null,
+            calories: Number(e.calories) || 0,
+            protein_g: Number(e.protein) || 0,
+            carbs_g: Number(e.carbs) || 0,
+            fat_g: Number(e.fat) || 0,
+            source: 'website',
+          })),
+          replace: { external_id_prefix: WEB_PREFIX, from_date: from, to_date: to },
+        }),
+      });
+      lastUploadedFoodSig = sig;
+      return true;
+    } catch (_) {
+      return false; // tried again on the next change or start
+    }
+  }
+
+  /** Logged in the phone app and read from the account: changed there, not here. */
+  function isPhoneFood(entry) {
+    return !!(entry && entry.externalId && String(entry.externalId).startsWith('phone:'));
   }
 
   function showToast(msg) {
@@ -1219,44 +1292,48 @@
   async function syncCloudNutrition() {
     if (!state.auth.token) return 0;
     try {
-      const rows = await apiFetch('/api/v1/nutrition/logs?days=30');
-      if (!Array.isArray(rows) || !rows.length) return 0;
-      const existingKeys = new Set(
-        state.nutritionLogs.map((e) => e.externalId || e.id)
-      );
+      const rows = await apiFetch(`/api/v1/nutrition/logs?days=${FOOD_SYNC_DAYS}`);
+      if (!Array.isArray(rows)) return 0;
       const hidden = new Set(state.hiddenSynced || []);
-      let added = 0;
+      const serverKeys = new Set();
+      let changed = 0;
       rows.forEach((r) => {
         const key = r.external_id || `srv_${r.id}`;
+        // This website's own foods come back too: they are already here (or were deleted here).
+        if (String(key).startsWith(WEB_PREFIX)) return;
+        serverKeys.add(key);
         if (hidden.has(key)) return; // deleted here
-        if (existingKeys.has(key)) {
-          // Update macros if daily Apple Health summary changed
-          const idx = state.nutritionLogs.findIndex((e) => (e.externalId || e.id) === key);
-          if (idx >= 0 && !state.nutritionLogs[idx].editedHere) {
-            state.nutritionLogs[idx].calories = Math.round(Number(r.calories) || 0);
-            state.nutritionLogs[idx].protein = Math.round(Number(r.protein_g) || 0);
-            state.nutritionLogs[idx].carbs = Math.round(Number(r.carbs_g) || 0);
-            state.nutritionLogs[idx].fat = Math.round(Number(r.fat_g) || 0);
-          }
-          return;
-        }
-        existingKeys.add(key);
-        state.nutritionLogs.push({
-          id: `srv_${r.id}`,
-          externalId: r.external_id || `srv_${r.id}`,
+        const fields = {
           dateKey: r.date_str || todayKey(),
           mealSlot: r.meal_slot || 'snacks',
           name: r.name || 'Synced Meal',
           calories: Math.round(Number(r.calories) || 0),
-          protein: Math.round(Number(r.protein_g) || 0),
-          carbs: Math.round(Number(r.carbs_g) || 0),
-          fat: Math.round(Number(r.fat_g) || 0),
-          source: r.source || 'cloud',
-        });
-        added += 1;
+          protein: Math.round((Number(r.protein_g) || 0) * 10) / 10,
+          carbs: Math.round((Number(r.carbs_g) || 0) * 10) / 10,
+          fat: Math.round((Number(r.fat_g) || 0) * 10) / 10,
+        };
+        const idx = state.nutritionLogs.findIndex((e) => (e.externalId || e.id) === key);
+        if (idx >= 0) {
+          // Follow changes made in the phone app (amount, meal, day), unless edited here
+          const local = state.nutritionLogs[idx];
+          if (local.editedHere) return;
+          if (Object.keys(fields).some((k) => local[k] !== fields[k])) {
+            Object.assign(local, fields);
+            changed += 1;
+          }
+          return;
+        }
+        state.nutritionLogs.push({ id: `srv_${r.id}`, externalId: key, ...fields, source: r.source || 'cloud' });
+        changed += 1;
       });
-      saveState();
-      return added;
+      // Foods from the account that are gone there (deleted in the phone app) go here too.
+      const windowStart = L.addDays(todayKey(), -(FOOD_SYNC_DAYS - 1));
+      const before = state.nutritionLogs.length;
+      state.nutritionLogs = state.nutritionLogs.filter((e) =>
+        !(String(e.id).startsWith('srv_') && e.externalId && !e.editedHere && e.dateKey >= windowStart && !serverKeys.has(e.externalId)));
+      changed += before - state.nutritionLogs.length;
+      if (changed) saveState();
+      return changed;
     } catch (_) {
       return 0;
     }
@@ -2024,6 +2101,10 @@
   function openEditEntryModal(entryId) {
     const entry = state.nutritionLogs.find((e) => e.id === entryId);
     if (!entry) return;
+    if (isPhoneFood(entry)) {
+      showToast('Logged in the phone app: change or delete it there');
+      return;
+    }
     // Foods with a known weight are edited in grams; everything else by number of portions
     const byGrams = !!entry.product && Number(entry.grams) > 0;
     // Always worked out from the source (the food per 100 g, or one portion as first logged),
@@ -3545,6 +3626,8 @@
       main.querySelectorAll('[data-del-food]').forEach((b) => {
         b.onclick = (ev) => {
           ev.stopPropagation();
+          const target = state.nutritionLogs.find((e) => e.id === b.dataset.delFood);
+          if (isPhoneFood(target)) { showToast('Logged in the phone app: delete it there'); return; }
           state.nutritionLogs = state.nutritionLogs.filter((e) => e.id !== b.dataset.delFood);
           saveState();
           render();
@@ -3844,7 +3927,7 @@
 
     // Pull any synced MyFitnessPal / Health Connect / Apple Health meals if signed in
     if (state.auth.token) {
-      syncCloudNutrition().then((n) => { if (n > 0) render(); });
+      syncCloudNutrition().then((n) => { if (n > 0) render(); scheduleFoodUpload(1000); });
     }
 
     // Handle PWA Home Screen Shortcuts
@@ -3858,8 +3941,18 @@
     render();
 
     // Left open overnight: show the new day when the app comes back to the front
+    let lastFoodPull = Date.now();
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible' || todayKey() === renderedDay) return;
+      if (document.visibilityState !== 'visible') return;
+      // Back to the front: pick up food logged in the phone app meanwhile (at most once a minute)
+      if (state.auth.token && Date.now() - lastFoodPull > 60000) {
+        lastFoodPull = Date.now();
+        syncCloudNutrition().then((n) => {
+          const modalOpen = !document.getElementById('modal-root').classList.contains('hidden');
+          if (n > 0 && !modalOpen) render();
+        });
+      }
+      if (todayKey() === renderedDay) return;
       const modalOpen = !document.getElementById('modal-root').classList.contains('hidden');
       const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
       if (!modalOpen && !typing) render();

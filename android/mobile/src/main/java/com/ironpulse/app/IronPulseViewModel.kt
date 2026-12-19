@@ -21,6 +21,7 @@ import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.FiveWeekProjection
 import com.ironpulse.app.data.HealthConnectAvailability
+import com.ironpulse.app.data.FoodServerSync
 import com.ironpulse.app.data.HealthConnectSyncManager
 import com.ironpulse.app.data.InstallLaunchResult
 import com.ironpulse.app.data.LocalStore
@@ -380,6 +381,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
         // Automatically check GitHub Releases for newer signed versions on app launch
         checkForAppUpdate(silent = true)
+        // Food logged on the website since last time, and anything not yet uploaded
+        scheduleFoodServerSync(delayMs = 3_000L)
     }
 
     private fun handleWatchTelemetry(watch: WatchBiometricsSnapshot) {
@@ -1143,6 +1146,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             _foodSyncStatus.value = "This meal comes from MyFitnessPal — edit or delete it there."
             return
         }
+        if (entryId.startsWith(NutritionLogEntry.WEBSITE_ID_PREFIX)) {
+            _foodSyncStatus.value = "This food was logged on the IronPulse website — edit or delete it there."
+            return
+        }
         _nutritionLogs.value = store.updateNutritionLogs { current -> current.filterNot { it.id == entryId } }
         afterFoodChange(removedIds = listOf(entryId))
     }
@@ -1152,7 +1159,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
      * new amount / old amount. Imported (MyFitnessPal) entries are left alone.
      */
     fun updateNutritionEntry(entryId: String, amountFactor: Double = 1.0, mealSlot: String? = null): Boolean {
-        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX)) return false
+        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX) || entryId.startsWith(NutritionLogEntry.WEBSITE_ID_PREFIX)) return false
         var changed: NutritionLogEntry? = null
         _nutritionLogs.value = store.updateNutritionLogs { current ->
             current.map { e ->
@@ -1175,11 +1182,53 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(app) }
         runCatching { IronPulseWidgetUpdater.refreshQuickLogWidgets(app) }
+        scheduleFoodServerSync()
         if (!_settings.value.writeFoodToHealthConnect) return
         viewModelScope.launch(Dispatchers.IO) {
             if (removedIds.isNotEmpty()) HealthConnectSyncManager.deleteNutritionEntries(app, removedIds)
             if (added.isNotEmpty()) HealthConnectSyncManager.writeNutritionEntries(app, added)
         }
+    }
+
+    // ---------------- Food diary on the server (website) ----------------
+
+    private var foodServerSyncJob: Job? = null
+
+    /**
+     * Sends the food diary to the server a little after the last change (several quick edits
+     * make one upload) and brings in food logged on the website. Only when signed in with
+     * auto-sync on; failures are quiet and the next change or app start tries again.
+     */
+    private fun scheduleFoodServerSync(delayMs: Long = 15_000L) {
+        val s = _settings.value
+        if (!s.autoSyncEnabled || s.authToken.isBlank()) return
+        foodServerSyncJob?.cancel()
+        foodServerSyncJob = viewModelScope.launch {
+            delay(delayMs)
+            syncFoodWithServerNow()
+        }
+    }
+
+    /** One food sync with the server; returns the number of website foods now in the diary, or null on failure. */
+    private suspend fun syncFoodWithServerNow(): Int? {
+        val today = LocalDate.now()
+        return store.syncFoodWithServer(_settings.value, _nutritionLogs.value, today).fold(
+            onSuccess = { web ->
+                var changed = false
+                val next = withContext(Dispatchers.IO) {
+                    store.updateNutritionLogs { current ->
+                        FoodServerSync.mergeWebsiteEntries(current, web, today)?.also { changed = true } ?: current
+                    }
+                }
+                if (changed) {
+                    _nutritionLogs.value = next
+                    val app = getApplication<Application>()
+                    runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(app) }
+                }
+                web.size
+            },
+            onFailure = { null },
+        )
     }
 
     // ---------------- Favourite foods ----------------
@@ -2626,10 +2675,17 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncNow(silent: Boolean = false) {
         viewModelScope.launch {
-            if (!silent) _syncMessage.value = "Syncing workouts & body metrics..."
+            if (!silent) _syncMessage.value = "Syncing workouts, body metrics & food..."
             val res = store.syncAllToServer(_settings.value, _history.value, _measurements.value)
             res.onSuccess { (wCount, mCount) ->
-                _syncMessage.value = "Synced $wCount workouts & $mCount body logs to server."
+                foodServerSyncJob?.cancel()
+                val web = syncFoodWithServerNow()
+                val food = when (web) {
+                    null -> " Food sync failed; it will try again."
+                    0 -> " Food diary sent."
+                    else -> " Food diary sent; $web food${if (web == 1) "" else "s"} from the website."
+                }
+                _syncMessage.value = "Synced $wCount workouts & $mCount body logs to server.$food"
             }.onFailure { err ->
                 if (!silent) _syncMessage.value = "Sync failed: ${err.message}"
             }

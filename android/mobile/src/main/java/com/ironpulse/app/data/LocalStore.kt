@@ -565,6 +565,39 @@ class LocalStore(private val context: Context) {
         }
     }
 
+    /**
+     * Sends the phone's food for the last 30 days to the server (deletions included) and returns
+     * the foods logged on the website in that window. See [FoodServerSync].
+     */
+    suspend fun syncFoodWithServer(
+        settings: AppSettings,
+        logs: List<NutritionLogEntry>,
+        today: LocalDate = LocalDate.now(),
+    ): Result<List<NutritionLogEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (settings.authToken.isBlank()) error("Sign in to your server first")
+            val base = settings.serverUrl.trimEnd('/')
+            val up = Request.Builder()
+                .url("$base/api/v1/nutrition/logs/sync")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .post(FoodServerSync.uploadBody(logs, today).toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(up).execute().use { resp ->
+                if (!resp.isSuccessful) error("Food upload failed (HTTP ${resp.code})")
+            }
+            val down = Request.Builder()
+                .url("$base/api/v1/nutrition/logs?days=${FoodServerSync.DAYS + 1}")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            http.newCall(down).execute().use { resp ->
+                if (!resp.isSuccessful) error("Food download failed (HTTP ${resp.code})")
+                val body = resp.body?.string().orEmpty()
+                FoodServerSync.websiteEntries(json.parseToJsonElement(body), today)
+            }
+        }
+    }
+
     // ==================== ATOMIC READ-MODIFY-WRITE HELPERS (widgets, services, ViewModel) ====================
 
     /** Reads settings, applies [transform] and writes them back while holding the process-wide lock. */

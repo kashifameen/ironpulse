@@ -729,7 +729,7 @@ fun MealsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(SurfaceElevated, RoundedCornerShape(10.dp))
-                                            .clickable(enabled = !item.isImported) { editingEntry = item }
+                                            .clickable(enabled = !item.isReadOnly) { editingEntry = item }
                                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
@@ -742,9 +742,13 @@ fun MealsScreen(
                                                 fontSize = 11.sp,
                                             )
                                         }
-                                        if (item.isImported) {
+                                        if (item.isReadOnly) {
                                             Text(
-                                                if (item.source == "myfitnesspal_hc") "MFP" else "HC",
+                                                when {
+                                                    item.isFromWebsite -> "WEB"
+                                                    item.source == "myfitnesspal_hc" -> "MFP"
+                                                    else -> "HC"
+                                                },
                                                 color = CyanAccent,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,

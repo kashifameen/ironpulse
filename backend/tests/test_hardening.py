@@ -151,3 +151,41 @@ def test_health_counts_only_the_shared_exercise_library():
             "sets": [{"exercise_id": f"custom_{uuid.uuid4().hex[:8]}", "exercise_name": "Cable thing", "set_number": 1, "weight": 10, "reps": 12}]}
     assert client.post("/api/v1/workouts", headers=alice, json=body).status_code == 200
     assert client.get("/health").json()["exercises_count"] == before
+
+
+def test_food_sync_updates_edits_and_removes_what_the_device_deleted():
+    alice, bob = _register(), _register()
+
+    def sync(headers, entries, replace=None):
+        body = {"entries": entries}
+        if replace:
+            body["replace"] = replace
+        res = client.post("/api/v1/nutrition/logs/sync", headers=headers, json=body)
+        assert res.status_code == 200, res.text
+        return res
+
+    def logs(headers):
+        return {e["external_id"]: e for e in client.get("/api/v1/nutrition/logs?days=365", headers=headers).json()}
+
+    window = {"external_id_prefix": "phone:", "from_date": "2026-12-10", "to_date": "2026-12-12"}
+    oats = {"external_id": "phone:a", "date_str": "2026-12-11", "meal_slot": "breakfast", "name": "Oats", "calories": 300, "protein_g": 10}
+    chicken = {"external_id": "phone:b", "date_str": "2026-12-11", "meal_slot": "lunch", "name": "Chicken", "calories": 400, "protein_g": 50}
+    old = {"external_id": "phone:c", "date_str": "2026-12-01", "name": "Outside the window", "calories": 100}
+    imported = {"external_id": "mfp_x", "date_str": "2026-12-11", "name": "From MyFitnessPal", "calories": 500, "source": "myfitnesspal_csv"}
+    sync(alice, [oats, chicken, old, imported])
+    sync(bob, [{**oats, "name": "Bob's oats"}])
+
+    # Oats edited (moved to dinner, doubled), chicken deleted on the phone
+    sync(alice, [{**oats, "meal_slot": "dinner", "name": "Oats (big bowl)", "calories": 600}], replace=window)
+    now = logs(alice)
+    assert now["phone:a"]["meal_slot"] == "dinner"
+    assert now["phone:a"]["name"] == "Oats (big bowl)"
+    assert now["phone:a"]["calories"] == 600
+    assert "phone:b" not in now, "deleted on the phone, so deleted here"
+    assert "phone:c" in now, "outside the window: untouched"
+    assert "mfp_x" in now, "other sources: untouched"
+    assert "phone:a" in logs(bob), "another user's foods: untouched"
+
+    # A too-short prefix would match everything: ignored
+    sync(alice, [], replace={"external_id_prefix": "p", "from_date": "2026-12-01", "to_date": "2026-12-31"})
+    assert "phone:a" in logs(alice)
