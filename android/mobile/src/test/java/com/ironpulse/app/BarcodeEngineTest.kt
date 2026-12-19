@@ -432,9 +432,10 @@ class BarcodeEngineTest {
         assertEquals(12.0, scaledNaN.proteinGrams, 0.01)
 
         val scaledZero = NutritionEngine.scaleProductByGrams(normalProduct, 0.0)
-        assertEquals(3, scaledZero.calories) // clamped to 1g -> 3 kcal
+        assertEquals(0, scaledZero.calories) // clamped to 0.1 g -> 0.3 kcal
         val scaledNeg = NutritionEngine.scaleProductByGrams(normalProduct, -50.0)
-        assertEquals(3, scaledNeg.calories)
+        assertEquals(0, scaledNeg.calories)
+        assertEquals(2, NutritionEngine.scaleProductByGrams(normalProduct, 0.5).calories) // a half-gram pinch: 1.5 kcal
 
         // summarizeDay with NaN, Infinity, negative macros, and negative calories
         val entries = listOf(

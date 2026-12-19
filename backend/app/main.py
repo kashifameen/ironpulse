@@ -5,9 +5,11 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from jose import JWTError, jwt
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
@@ -198,11 +200,11 @@ def _measurement_to_out(m: BodyMeasurement) -> BodyMeasurementOut:
 @app.get("/health")
 @app.get("/api/v1/health", include_in_schema=False)
 def health(db: Session = Depends(get_db)):
-    ex_count = db.query(Exercise).count()
+    ex_count = db.query(Exercise).filter(or_(Exercise.is_custom.is_(False), Exercise.is_custom.is_(None))).count()
     prog_count = db.query(CommunityProgram).count()
     return {
         "status": "ok",
-        "version": "3.12.1",
+        "version": "3.12.2",
         "exercises_count": ex_count,
         "programs_count": prog_count,
     }
@@ -243,6 +245,17 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
     )
 
 
+def _optional_user_id(authorization: Optional[str]) -> Optional[str]:
+    """The user id in a valid Bearer token, or None (no token, bad token): never an error."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    try:
+        payload = jwt.decode(authorization[7:].strip(), settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+        return payload.get("sub") or None
+    except JWTError:
+        return None
+
+
 @app.get("/api/v1/exercises", response_model=List[ExerciseOut])
 def search_exercises(
     q: Optional[str] = Query(default=None),
@@ -252,9 +265,16 @@ def search_exercises(
     level: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
+    authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ):
+    # Custom exercises belong to whoever made them: only the signed-in owner sees theirs.
+    owner_id = _optional_user_id(authorization)
     query = db.query(Exercise)
+    if owner_id:
+        query = query.filter(or_(Exercise.is_custom.is_(False), Exercise.is_custom.is_(None), Exercise.user_id == owner_id))
+    else:
+        query = query.filter(or_(Exercise.is_custom.is_(False), Exercise.is_custom.is_(None)))
     if q:
         query = query.filter(Exercise.name.ilike(f"%{q}%"))
     if equipment:
@@ -557,6 +577,7 @@ def save_workout(
     )
     db.merge(session)
     db.query(WorkoutSet).filter(WorkoutSet.session_id == session.id).delete()
+    _ensure_exercises_exist(db, user, payload.sets)
     for st in payload.sets:
         db.add(
             WorkoutSet(
@@ -577,6 +598,38 @@ def save_workout(
     db.commit()
     saved = db.query(WorkoutSession).filter(WorkoutSession.id == session.id).first()
     return _session_to_out(saved)
+
+
+def _ensure_exercises_exist(db: Session, user: User, sets: List[WorkoutSetIn]) -> None:
+    """
+    A set must point at an exercise row (foreign key), but the apps make custom exercises on the
+    device ("custom_..." ids) that the server has never seen. Without a row, Postgres rejects the
+    whole workout. Add each unknown one as a custom exercise owned by this user.
+    """
+    names: dict = {}
+    for st in sets:
+        if st.exercise_id and st.exercise_id not in names:
+            names[st.exercise_id] = (st.exercise_name or "").strip() or "Custom exercise"
+    if not names:
+        return
+    known = {row[0] for row in db.query(Exercise.id).filter(Exercise.id.in_(list(names))).all()}
+    for ex_id, name in names.items():
+        if ex_id in known:
+            continue
+        db.add(
+            Exercise(
+                id=ex_id,
+                name=name[:200],
+                category="strength",
+                primary_muscles=[],
+                secondary_muscles=[],
+                instructions=[],
+                images=[],
+                is_custom=True,
+                user_id=user.id,
+            )
+        )
+    db.flush()
 
 
 @app.get("/api/v1/workouts", response_model=List[WorkoutSessionOut])
@@ -1057,6 +1110,15 @@ def _upsert_nutrition_entry(db: Session, user_id: str, item: Dict[str, Any]) -> 
             .first()
         )
     if existing:
+        # A food edited on the device (amount, meal, day, name) replaces the stored copy.
+        if item.get("date_str"):
+            existing.date_str = item["date_str"]
+        if item.get("meal_slot"):
+            existing.meal_slot = normalize_meal_slot(item.get("meal_slot"))
+        if item.get("name"):
+            existing.name = str(item["name"])[:200]
+        if "brand" in item:
+            existing.brand = item.get("brand")
         existing.calories = float(item.get("calories") or 0.0)
         existing.protein_g = float(item.get("protein_g") or 0.0)
         existing.carbs_g = float(item.get("carbs_g") or 0.0)
@@ -1119,6 +1181,7 @@ def sync_nutrition_logs(
     db: Session = Depends(get_db),
 ):
     saved: List[NutritionEntry] = []
+    kept_ids = set()
     for entry in payload.entries:
         date_norm = normalize_date_str(entry.date_str)
         if not date_norm:
@@ -1129,6 +1192,32 @@ def sync_nutrition_logs(
             item["external_id"] = item["id"]
         row, _ = _upsert_nutrition_entry(db, user.id, item)
         saved.append(row)
+        if item.get("external_id"):
+            kept_ids.add(item["external_id"])
+    db.flush()
+
+    # A device that sends its whole food log for some days names them in [replace]: its foods
+    # on those days that it no longer has were deleted there, so delete them here too. Only rows
+    # whose external_id starts with that device's prefix are touched (never imports or other apps).
+    scope = payload.replace
+    if scope is not None:
+        prefix = (scope.external_id_prefix or "").strip()
+        start = normalize_date_str(scope.from_date)
+        end = normalize_date_str(scope.to_date)
+        if len(prefix) >= 3 and start and end and start <= end:
+            stale = (
+                db.query(NutritionEntry)
+                .filter(
+                    NutritionEntry.user_id == user.id,
+                    NutritionEntry.external_id.isnot(None),
+                    NutritionEntry.date_str >= start,
+                    NutritionEntry.date_str <= end,
+                )
+                .all()
+            )
+            for row in stale:
+                if row.external_id.startswith(prefix) and row.external_id not in kept_ids:
+                    db.delete(row)
     db.commit()
     for row in saved:
         db.refresh(row)

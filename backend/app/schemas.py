@@ -276,8 +276,16 @@ class NutritionEntryOut(BaseModel):
     logged_at: datetime.datetime
 
 
+class NutritionReplaceScope(BaseModel):
+    """The sender's complete food log for from_date..to_date: its other foods there were deleted."""
+    external_id_prefix: str  # e.g. "phone:" or "web:"; at least 3 characters
+    from_date: str  # YYYY-MM-DD
+    to_date: str
+
+
 class NutritionSyncIn(BaseModel):
     entries: List[NutritionEntryIn] = []
+    replace: Optional[NutritionReplaceScope] = None
 
 
 class MfpCsvImportIn(BaseModel):

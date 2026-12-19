@@ -384,14 +384,38 @@ data class NutritionLogEntry(
     val recipeId: String? = null,
     val imageUrl: String? = null,
     val loggedAtEpochMs: Long = 0L,
+    /** The amount and nutrients as first logged, unrounded, so repeated amount edits never drift. */
+    val base: NutritionBase? = null,
 ) {
     /** Mirrored from Health Connect (MyFitnessPal etc.) — edit/delete it in the source app. */
     val isImported: Boolean get() = id.startsWith(IMPORTED_ID_PREFIX)
 
+    /** Logged on the IronPulse website and read from the server — edit/delete it there. */
+    val isFromWebsite: Boolean get() = id.startsWith(WEBSITE_ID_PREFIX)
+
+    /** Kept in step with another app or the website: not edited or deleted here. */
+    val isReadOnly: Boolean get() = isImported || isFromWebsite
+
     companion object {
         const val IMPORTED_ID_PREFIX = "hc_nut_"
+        const val WEBSITE_ID_PREFIX = "web_"
     }
 }
+
+/** What a food entry held when first logged; [amount] is its grams/ml, or servings when it has no grams. */
+@Serializable
+data class NutritionBase(
+    val amount: Double,
+    val servings: Double,
+    val calories: Double,
+    val proteinGrams: Double,
+    val carbsGrams: Double,
+    val fatGrams: Double,
+    val fiberGrams: Double = 0.0,
+    val sugarGrams: Double = 0.0,
+    val saturatedFatGrams: Double = 0.0,
+    val sodiumMg: Double = 0.0,
+)
 
 @Serializable
 data class SavedCustomMeal(

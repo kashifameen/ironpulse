@@ -218,6 +218,10 @@ fun BarcodeScannerDialog(
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<ScannedFoodProduct>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    // Each barcode lookup / text search gets a number; a result whose number is no longer the
+    // latest (a newer search started, or the mode changed) is dropped instead of shown.
+    val requestSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lookupStageMsg by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var notFoundBarcode by remember { mutableStateOf<String?>(null) }
@@ -372,14 +376,16 @@ fun BarcodeScannerDialog(
         errorMsg = null
         notFoundBarcode = null
         lookupStageMsg = "Checking Vault & Databases..."
+        val token = requestSeq.incrementAndGet()
         scope.launch {
             val res = vm.lookupFoodBarcode(clean) { stage ->
                 scope.launch {
-                    if (isLoading) {
+                    if (isLoading && token == requestSeq.get()) {
                         lookupStageMsg = stage
                     }
                 }
             }
+            if (token != requestSeq.get()) return@launch
             isLoading = false
             lookupStageMsg = null
             res.onSuccess { prod ->
@@ -400,11 +406,24 @@ fun BarcodeScannerDialog(
         isLoading = true
         errorMsg = null
         suggestions = emptyList()
-        scope.launch {
+        val token = requestSeq.incrementAndGet()
+        searchJob?.cancel()
+        searchJob = scope.launch {
             val res = vm.searchFoodProducts(query)
+            if (token != requestSeq.get()) return@launch
             isLoading = false
             res.onSuccess { searchResults = it }
                 .onFailure { errorMsg = it.message }
+        }
+    }
+
+    // Switching tabs abandons whatever was still loading in the old one.
+    LaunchedEffect(mode) {
+        if (isLoading) {
+            requestSeq.incrementAndGet()
+            searchJob?.cancel()
+            isLoading = false
+            lookupStageMsg = null
         }
     }
 

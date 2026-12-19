@@ -13,8 +13,8 @@ android {
         applicationId = "com.ironpulse.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "3.12.1"
+        versionCode = 24
+        versionName = "3.12.2"
     }
 
     signingConfigs {

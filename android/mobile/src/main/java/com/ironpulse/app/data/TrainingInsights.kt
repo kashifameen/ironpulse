@@ -233,11 +233,42 @@ object TrainingInsights {
 
     /** A superset is two or more neighbouring exercises sharing a letter; anything else loses its letter. */
     fun normalizeSupersets(exercises: List<RoutineExercise>): List<RoutineExercise> =
-        exercises.mapIndexed { i, ex ->
-            val g = ex.supersetGroup ?: return@mapIndexed ex
-            val paired = exercises.getOrNull(i - 1)?.supersetGroup == g || exercises.getOrNull(i + 1)?.supersetGroup == g
-            if (paired) ex else ex.copy(supersetGroup = null)
+        normalizeGroups(exercises.map { it.supersetGroup }).let { g -> exercises.mapIndexed { i, ex -> ex.copy(supersetGroup = g[i]) } }
+
+    /** [normalizeSupersets] on the letters alone, so a workout's exercises can share the rule. */
+    fun normalizeGroups(groups: List<String?>): List<String?> =
+        groups.mapIndexed { i, g ->
+            if (g == null) null
+            else if (groups.getOrNull(i - 1) == g || groups.getOrNull(i + 1) == g) g
+            else null
         }
+
+    /** [toggleSupersetWithNext] on the letters alone. */
+    fun toggleGroupWithNext(groups: List<String?>, index: Int): List<String?> {
+        if (index < 0 || index + 1 >= groups.size) return groups
+        val list = groups.toMutableList()
+        val used = groups.filterNotNull().toSet()
+        fun freshLetter() = ('A'..'Z').map { it.toString() }.firstOrNull { it !in used } ?: "A"
+        fun relabelRunFrom(from: Int, letter: String) {
+            val old = list[from]
+            var i = from
+            while (i < list.size && list[i] == old) {
+                list[i] = letter
+                i++
+                if (old == null) break
+            }
+        }
+        val a = groups[index]
+        val b = groups[index + 1]
+        if (a != null && a == b) {
+            relabelRunFrom(index + 1, freshLetter())
+        } else {
+            val letter = a ?: b ?: freshLetter()
+            list[index] = letter
+            if (b != letter) relabelRunFrom(index + 1, letter)
+        }
+        return normalizeGroups(list)
+    }
 
     /**
      * Links exercise [index] with the one after it, or unlinks them if they already are. Linking

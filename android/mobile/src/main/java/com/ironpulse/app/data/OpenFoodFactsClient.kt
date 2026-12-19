@@ -1,5 +1,6 @@
 package com.ironpulse.app.data
 
+import com.ironpulse.app.data.NutritionEngine.MIN_SERVING_GRAMS
 import com.ironpulse.shared.AppSettings
 import com.ironpulse.shared.FoodServing
 import com.ironpulse.shared.ScannedFoodProduct
@@ -346,7 +347,7 @@ class OpenFoodFactsClient(
         val servingLabel = prod.str("serving_size") ?: "100g"
         val servingQty = (prod.finiteDouble("serving_quantity")?.takeIf { it > 0.0 }
             ?: extractGramsFromServingLabel(servingLabel)
-            ?: 100.0).coerceIn(5.0, 2000.0)
+            ?: 100.0).coerceIn(MIN_SERVING_GRAMS, 2000.0)
 
         val nut = prod.obj("nutriments")
 
@@ -477,7 +478,7 @@ class OpenFoodFactsClient(
                 else -> amt
             }
         }
-        val servingSize = (convertedServing ?: 100.0).coerceIn(5.0, 2000.0)
+        val servingSize = (convertedServing ?: 100.0).coerceIn(MIN_SERVING_GRAMS, 2000.0)
         val householdServing = food.str("householdServingFullText").orEmpty()
         val servingLabel = if (householdServing.isNotBlank()) {
             "$householdServing (${servingSize.roundToInt()}g)"
@@ -859,9 +860,11 @@ class OpenFoodFactsClient(
         // Search v3 flags the serving people normally eat; otherwise the first one is used.
         val primary = servingsList.firstOrNull { it.str("is_default") == "1" } ?: servingsList.first()
         val rawSrvLabel = primary.str("serving_description").orEmpty()
-        val primaryGrams = (metricServingGrams(primary)
-            ?: extractGramsFromServingLabel(rawSrvLabel)
-            ?: 100.0).coerceIn(5.0, 2000.0)
+        val primaryGrams = plausibleServingGrams(
+            metricServingGrams(primary) ?: extractGramsFromServingLabel(rawSrvLabel) ?: 100.0,
+            kcal = primary.finiteDouble("calories"),
+            macroGrams = listOf("protein", "carbohydrate", "fat").sumOf { primary.finiteDouble(it)?.coerceAtLeast(0.0) ?: 0.0 },
+        )
         val srvGrams = round1(primaryGrams)
         val srvLabel = rawSrvLabel.ifBlank { "${srvGrams.roundToInt()}g" }
 
@@ -955,7 +958,11 @@ class OpenFoodFactsClient(
         val srvUnit = food.str("serving_unit").orEmpty()
         // Coerce srvGrams BEFORE computing scale so tiny/zero serving weights never explode macros to Infinity
         val rawSrvGrams = food.finiteDouble("serving_weight_grams")?.takeIf { it > 0.0 } ?: 100.0
-        val srvGrams = rawSrvGrams.coerceIn(5.0, 2000.0)
+        val srvGrams = plausibleServingGrams(
+            rawSrvGrams,
+            kcal = food.finiteDouble("nf_calories"),
+            macroGrams = listOf("nf_protein", "nf_total_carbohydrate", "nf_total_fat").sumOf { food.finiteDouble(it)?.coerceAtLeast(0.0) ?: 0.0 },
+        )
         val scale = 100.0 / srvGrams
         val imageUrl = food.obj("photo")?.str("thumb")
         val ingredients = food.str("nf_ingredient_statement").orEmpty()
@@ -1088,7 +1095,7 @@ class OpenFoodFactsClient(
                         brand = brand,
                         imageUrl = img,
                         servingSizeLabel = sizeLabel,
-                        servingGrams = estGrams.coerceIn(5.0, 2000.0),
+                        servingGrams = estGrams.coerceIn(MIN_SERVING_GRAMS, 2000.0),
                         sourceDatabase = "UPCitemdb",
                         needsMacros = true,
                     )
@@ -1170,6 +1177,18 @@ class OpenFoodFactsClient(
     private fun normalizeRegion(raw: String): String {
         val cleaned = raw.trim().uppercase()
         return if (cleaned in ALLOWED_REGIONS) cleaned else "GB"
+    }
+
+    /**
+     * A serving's weight, raised to what its own nutrients prove it must weigh: at least the grams
+     * of protein + carbs + fat, and at least kcal / 9 (nothing has more than 9 kcal per gram).
+     * Stops a bad "0.0001 g" weight from turning into thousands of kcal per 100 g.
+     */
+    internal fun plausibleServingGrams(raw: Double, kcal: Double?, macroGrams: Double): Double {
+        val r = raw.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
+        val byKcal = (kcal?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0) / 9.0
+        val byMacros = macroGrams.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        return maxOf(r, byKcal, byMacros).coerceIn(MIN_SERVING_GRAMS, 2000.0)
     }
 
     private fun Double.clampNutrient(max: Double = 100_000.0): Double =

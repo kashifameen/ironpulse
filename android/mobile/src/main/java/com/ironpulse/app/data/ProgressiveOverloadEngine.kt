@@ -191,9 +191,13 @@ object ProgressiveOverloadEngine {
         }
 
         // Stall detection: last 3 sessions flat or declining e1RM, with no deload among them.
-        val isStalled = if (points.size >= 3 && deloadFlags.takeLast(3).none { it }) {
-            val lastThree = points.takeLast(3).map { it.bestE1Rm }
-            lastThree[2] <= lastThree[1] && lastThree[1] <= lastThree[0] && lastThree[0] > 0.0
+        // Volume must be flat too: in double progression the first set often stays the same while
+        // the later sets gain reps, which is progress, not a plateau.
+        val isStalled = if (points.size >= 3 && deloadFlags.takeLast(3).none { it } && !allHitTop) {
+            val lastThree = points.takeLast(3)
+            val e1 = lastThree.map { it.bestE1Rm }
+            val vol = lastThree.map { it.totalVolume }
+            e1[2] <= e1[1] && e1[1] <= e1[0] && e1[0] > 0.0 && vol[2] <= vol[1] && vol[1] <= vol[0]
         } else false
 
         if (isStalled && topWeight > 0.0) {
@@ -233,7 +237,9 @@ object ProgressiveOverloadEngine {
                     sessionsCount = points.size,
                 )
             } else {
-                val nextReps = maxRep + 2
+                // No load to add: keep adding reps beyond the range rather than repeating its top + 2.
+                val bestReps = lastSets.maxOf { it.reps }
+                val nextReps = maxOf(maxRep + 1, bestReps + 1)
                 OverloadRecommendation(
                     exerciseId = exerciseId,
                     hasHistory = true,
@@ -243,8 +249,8 @@ object ProgressiveOverloadEngine {
                     recommendedWeight = topWeight,
                     recommendedReps = nextReps,
                     targetRepRange = targetRepRange,
-                    badge = "↑ Push +2 Reps",
-                    reason = "You mastered all sets last time! Push to $nextReps reps or add weight.",
+                    badge = "↑ Aim for $nextReps reps",
+                    reason = "You mastered all sets last time! Push to $nextReps reps, or add weight once that gets easy.",
                     bestEstimated1Rm = best1Rm,
                     sessionsCount = points.size,
                 )
@@ -289,14 +295,17 @@ object ProgressiveOverloadEngine {
         )
     }
 
-    /** Generates 3 ramped warm-up sets (50% × 8, 70% × 5, 85% × 2) before working sets. */
+    /**
+     * Generates 3 ramped warm-up sets (50% × 8, 70% × 5, 85% × 2) before working sets. [barWeight]
+     * is the lightest a warm-up can be (the empty bar for barbell lifts, 0 for anything else).
+     * Warm-ups never come out heavier than the working weight; with no load there are none.
+     */
     fun generateWarmupSets(workingWeight: Double, barWeight: Double = 20.0, step: Double = 2.5): List<LoggedSet> {
+        if (workingWeight <= 0.0) return emptyList()
         val w = workingWeight.coerceAtLeast(barWeight)
-        val ramp = listOf(
-            roundToIncrement((w * 0.50).coerceAtLeast(barWeight), step) to 8,
-            roundToIncrement((w * 0.70).coerceAtLeast(barWeight), step) to 5,
-            roundToIncrement((w * 0.85).coerceAtLeast(barWeight), step) to 2,
-        )
+        val ramp = listOf(0.50 to 8, 0.70 to 5, 0.85 to 2)
+            .map { (pct, reps) -> roundToIncrement((w * pct).coerceAtLeast(barWeight), step).coerceAtMost(w) to reps }
+            .filter { (weight, _) -> weight > 0.0 }
         return ramp.mapIndexed { idx, (weight, reps) ->
             LoggedSet(
                 id = UUID.randomUUID().toString(),

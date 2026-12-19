@@ -122,11 +122,20 @@ jobs:
           gh release create "$TAG" "${TARGET_ARGS[@]}" \
             release-apks/IronPulse-Android-Phone.apk \
             release-apks/IronPulse-WearOS-Watch.apk \
-            --title "IronPulse $TAG (adaptive calorie target ignores scale noise)" \
+            --title "IronPulse $TAG (food sync with the website, training fixes)" \
             --notes "## What's New in $TAG
           ### Food
-          - **Adaptive calorie target ignores scale noise**: a kilo up overnight is water, not a week of overeating, and it used to be able to drop a fat-loss target to the 1,400 kcal minimum. The adaptive target now needs 3 full days of logged food and two weigh-ins one to four weeks apart, with the latest in the last two weeks. Until then your formula target is used. This is the same rule the website uses.
-          - **One weigh-in a day**: if you weigh in twice on the same day, only the later one counts towards your weight trend, so a corrected typo no longer bends it.
-          - **Old weigh-ins no longer count**: weigh-ins from months ago are not set against this month's food.
-          - **Clearer wording**: the Adaptive Diet Coach card and Settings say what the adaptive target needs and how many weigh-ins and logged days you have so far.
-          - **Update**: open IronPulse and tap **Update Available** (or **Menu → Check for Updates**) to install in place."
+          - **Phone and website share your food log**: food you log on the phone shows on the IronPulse website and food logged on the website shows in the app (marked WEB, edit it where you logged it). While you're signed in with Auto Sync on, phone changes, edits and deletes included, reach the server about 15 seconds after you make them. The app picks up website food when it opens, or straight away with **Settings → Sync Now**. The last 30 days are kept in step.
+          - **Changing an amount no longer loses nutrients**: shrinking a food and growing it back used to round protein, fat and fibre down to zero. Amount edits now work from the food as first logged.
+          - **Tiny servings are right**: sweeteners, spices and supplements with servings under 5 g used to get per-100 g values that were far too low.
+          - **Past midnight**: with the Meals screen left open overnight, food now goes on the new day, not yesterday.
+          - **No stale results**: a slow barcode lookup or search can no longer replace a newer one.
+          ### Training
+          - **Workouts with your own exercises sync**: the server used to reject any workout that included a custom exercise, so it never reached the website. It is saved now, and your custom exercises stay private to you.
+          - **No false deloads**: adding reps at the same weight (for example 100 kg × 12/10/8, then 12/11/10) is progress, and no longer triggers a -10% deload.
+          - **Swapping keeps your sets**: swapping an exercise mid-workout keeps the sets you already ticked off; only the remaining sets move to the replacement. The plan only changes when that exercise is in it.
+          - **Removing an exercise asks first** when it has logged sets.
+          - **Units**: switching kg/lb (also in onboarding) converts your data and the bar (20 kg ↔ 45 lb) instead of relabelling it.
+          - **Warm-ups** are never heavier than your working weight, and dumbbells don't get an empty-bar warm-up.
+          - **Bodyweight exercises** keep adding reps past the top of the range; **supersets** link as a chain; removing a set re-checks your records.
+          - **Update**: open IronPulse and tap **Update Available** (or **Menu → Check for Updates**) to install in place.

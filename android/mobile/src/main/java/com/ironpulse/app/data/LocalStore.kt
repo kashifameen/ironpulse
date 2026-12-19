@@ -57,6 +57,16 @@ class LocalStore(private val context: Context) {
         private const val ACTIVE_WORKOUT_FILE = "active_workout.json"
         private const val BACKUP_FORMAT = "ironpulse-backup"
         const val KG_TO_LB = 2.2046226218
+
+        /** The bar's weight (kept in the current unit) in [toUnit]: standard bars map to standard bars. */
+        fun convertBarWeight(bar: Double, toUnit: String): Double {
+            val pairs = listOf(20.0 to 45.0, 15.0 to 35.0, 10.0 to 25.0, 7.0 to 15.0)
+            return if (toUnit.equals("lb", ignoreCase = true)) {
+                pairs.firstOrNull { kotlin.math.abs(it.first - bar) < 0.01 }?.second ?: ((bar * KG_TO_LB) * 2).roundToInt() / 2.0
+            } else {
+                pairs.firstOrNull { kotlin.math.abs(it.second - bar) < 0.01 }?.first ?: ((bar / KG_TO_LB) * 2).roundToInt() / 2.0
+            }
+        }
         private val BACKUP_FILES = listOf(
             "settings.json", "active_plan.json", "workout_history.json", "custom_exercises.json",
             "body_measurements.json", "daily_checkins.json", "nutrition_logs.json", "recent_foods.json",
@@ -304,6 +314,7 @@ class LocalStore(private val context: Context) {
             goalBodyWeight = c(settings.goalBodyWeight),
             // Plate sizes differ between kg and lb sets; start again from the full standard set.
             platesOwned = emptyList(),
+            barWeightKg = convertBarWeight(settings.barWeightKg, to),
         )
         saveSettings(updated)
         updated
@@ -562,6 +573,39 @@ class LocalStore(private val context: Context) {
                 }
             }
             pushedWorkouts to pushedMeasurements
+        }
+    }
+
+    /**
+     * Sends the phone's food for the last 30 days to the server (deletions included) and returns
+     * the foods logged on the website in that window. See [FoodServerSync].
+     */
+    suspend fun syncFoodWithServer(
+        settings: AppSettings,
+        logs: List<NutritionLogEntry>,
+        today: LocalDate = LocalDate.now(),
+    ): Result<List<NutritionLogEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (settings.authToken.isBlank()) error("Sign in to your server first")
+            val base = settings.serverUrl.trimEnd('/')
+            val up = Request.Builder()
+                .url("$base/api/v1/nutrition/logs/sync")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .post(FoodServerSync.uploadBody(logs, today).toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(up).execute().use { resp ->
+                if (!resp.isSuccessful) error("Food upload failed (HTTP ${resp.code})")
+            }
+            val down = Request.Builder()
+                .url("$base/api/v1/nutrition/logs?days=${FoodServerSync.DAYS + 1}")
+                .header("Authorization", "Bearer ${settings.authToken}")
+                .get()
+                .build()
+            http.newCall(down).execute().use { resp ->
+                if (!resp.isSuccessful) error("Food download failed (HTTP ${resp.code})")
+                val body = resp.body?.string().orEmpty()
+                FoodServerSync.websiteEntries(json.parseToJsonElement(body), today)
+            }
         }
     }
 

@@ -113,3 +113,79 @@ def test_fatsecret_proxy_needs_login_only_for_server_keys(monkeypatch):
         headers={"Authorization": "Bearer not-a-real-token"},
     )
     assert bad_token.status_code == 401
+
+
+def test_workout_with_a_custom_exercise_is_saved_and_the_exercise_stays_private():
+    alice, bob = _register(), _register()
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+    custom_id = f"custom_{uuid.uuid4().hex[:8]}"
+    body = {
+        "id": str(uuid.uuid4()), "name": "Push", "started_at": now, "finished_at": now,
+        "sets": [
+            {"exercise_id": custom_id, "exercise_name": "Hammer Strength Press", "set_number": 1, "weight": 60, "reps": 10},
+            {"exercise_id": custom_id, "exercise_name": "Hammer Strength Press", "set_number": 2, "weight": 60, "reps": 9},
+        ],
+    }
+    # The sets point at an exercise the server has never seen: on Postgres that used to fail the
+    # whole workout on the foreign key. The server now adds it as Alice's custom exercise.
+    res = client.post("/api/v1/workouts", headers=alice, json=body)
+    assert res.status_code == 200, res.text
+    assert len(res.json()["sets"]) == 2
+    # Saving again (sync retries) reuses the row instead of failing on a duplicate id.
+    assert client.post("/api/v1/workouts", headers=alice, json=body).status_code == 200
+
+    def library(headers=None):
+        return [e["id"] for e in client.get("/api/v1/exercises", params={"q": "Hammer Strength Press"}, headers=headers or {}).json()]
+
+    assert custom_id in library(alice)
+    assert custom_id not in library(bob)
+    assert custom_id not in library()
+    assert custom_id not in library({"Authorization": "Bearer not-a-token"})
+
+
+def test_health_counts_only_the_shared_exercise_library():
+    before = client.get("/health").json()["exercises_count"]
+    alice = _register()
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+    body = {"name": "Arms", "started_at": now, "finished_at": now,
+            "sets": [{"exercise_id": f"custom_{uuid.uuid4().hex[:8]}", "exercise_name": "Cable thing", "set_number": 1, "weight": 10, "reps": 12}]}
+    assert client.post("/api/v1/workouts", headers=alice, json=body).status_code == 200
+    assert client.get("/health").json()["exercises_count"] == before
+
+
+def test_food_sync_updates_edits_and_removes_what_the_device_deleted():
+    alice, bob = _register(), _register()
+
+    def sync(headers, entries, replace=None):
+        body = {"entries": entries}
+        if replace:
+            body["replace"] = replace
+        res = client.post("/api/v1/nutrition/logs/sync", headers=headers, json=body)
+        assert res.status_code == 200, res.text
+        return res
+
+    def logs(headers):
+        return {e["external_id"]: e for e in client.get("/api/v1/nutrition/logs?days=365", headers=headers).json()}
+
+    window = {"external_id_prefix": "phone:", "from_date": "2026-12-10", "to_date": "2026-12-12"}
+    oats = {"external_id": "phone:a", "date_str": "2026-12-11", "meal_slot": "breakfast", "name": "Oats", "calories": 300, "protein_g": 10}
+    chicken = {"external_id": "phone:b", "date_str": "2026-12-11", "meal_slot": "lunch", "name": "Chicken", "calories": 400, "protein_g": 50}
+    old = {"external_id": "phone:c", "date_str": "2026-12-01", "name": "Outside the window", "calories": 100}
+    imported = {"external_id": "mfp_x", "date_str": "2026-12-11", "name": "From MyFitnessPal", "calories": 500, "source": "myfitnesspal_csv"}
+    sync(alice, [oats, chicken, old, imported])
+    sync(bob, [{**oats, "name": "Bob's oats"}])
+
+    # Oats edited (moved to dinner, doubled), chicken deleted on the phone
+    sync(alice, [{**oats, "meal_slot": "dinner", "name": "Oats (big bowl)", "calories": 600}], replace=window)
+    now = logs(alice)
+    assert now["phone:a"]["meal_slot"] == "dinner"
+    assert now["phone:a"]["name"] == "Oats (big bowl)"
+    assert now["phone:a"]["calories"] == 600
+    assert "phone:b" not in now, "deleted on the phone, so deleted here"
+    assert "phone:c" in now, "outside the window: untouched"
+    assert "mfp_x" in now, "other sources: untouched"
+    assert "phone:a" in logs(bob), "another user's foods: untouched"
+
+    # A too-short prefix would match everything: ignored
+    sync(alice, [], replace={"external_id_prefix": "p", "from_date": "2026-12-01", "to_date": "2026-12-31"})
+    assert "phone:a" in logs(alice)

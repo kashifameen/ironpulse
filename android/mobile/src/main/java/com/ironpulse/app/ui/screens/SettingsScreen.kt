@@ -1293,7 +1293,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("Sync Workouts & Body Metrics Now", fontWeight = FontWeight.Bold)
+                    Text("Sync Workouts, Body Metrics & Food Now", fontWeight = FontWeight.Bold)
                 }
                 syncMessage?.let {
                     Text(it, color = ElectricBlue, fontSize = 12.sp)

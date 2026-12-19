@@ -21,6 +21,7 @@ import com.ironpulse.app.data.ExerciseRepository
 import com.ironpulse.app.data.ExerciseSessionPoint
 import com.ironpulse.app.data.FiveWeekProjection
 import com.ironpulse.app.data.HealthConnectAvailability
+import com.ironpulse.app.data.FoodServerSync
 import com.ironpulse.app.data.HealthConnectSyncManager
 import com.ironpulse.app.data.InstallLaunchResult
 import com.ironpulse.app.data.LocalStore
@@ -34,6 +35,7 @@ import com.ironpulse.app.data.RecoveryState
 import com.ironpulse.app.data.RedditAllStarAnalytics
 import com.ironpulse.app.data.StoreChange
 import com.ironpulse.app.data.StoreSyncBus
+import com.ironpulse.app.data.TrainingInsights
 import com.ironpulse.app.data.WatchWorkoutStarter
 import com.ironpulse.app.data.StreakStats
 import com.ironpulse.app.data.StrengthLevelStatus
@@ -380,6 +382,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
         // Automatically check GitHub Releases for newer signed versions on app launch
         checkForAppUpdate(silent = true)
+        // Food logged on the website since last time, and anything not yet uploaded
+        scheduleFoodServerSync(delayMs = 3_000L)
     }
 
     private fun handleWatchTelemetry(watch: WatchBiometricsSnapshot) {
@@ -586,6 +590,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         autoBuildPlan: Boolean,
     ) {
         val safeDays = daysPerWeek.coerceIn(2, 6)
+        // Re-running setup with the other unit must convert logged weights, not just relabel them.
+        if (!_settings.value.weightUnit.equals(weightUnit, ignoreCase = true)) setWeightUnit(weightUnit)
         updateSettings { s ->
             s.copy(
                 hasCompletedOnboarding = true,
@@ -599,6 +605,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 fitnessGoal = fitnessGoal,
                 experienceLevel = experienceLevel,
                 weeklyWorkoutGoal = safeDays,
+                // Bar weight is kept in the current unit (the name predates lb support)
                 barWeightKg = if (weightUnit == "lb") 45.0 else 20.0,
             )
         }
@@ -1143,6 +1150,10 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             _foodSyncStatus.value = "This meal comes from MyFitnessPal — edit or delete it there."
             return
         }
+        if (entryId.startsWith(NutritionLogEntry.WEBSITE_ID_PREFIX)) {
+            _foodSyncStatus.value = "This food was logged on the IronPulse website — edit or delete it there."
+            return
+        }
         _nutritionLogs.value = store.updateNutritionLogs { current -> current.filterNot { it.id == entryId } }
         afterFoodChange(removedIds = listOf(entryId))
     }
@@ -1152,7 +1163,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
      * new amount / old amount. Imported (MyFitnessPal) entries are left alone.
      */
     fun updateNutritionEntry(entryId: String, amountFactor: Double = 1.0, mealSlot: String? = null): Boolean {
-        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX)) return false
+        if (entryId.startsWith(NutritionLogEntry.IMPORTED_ID_PREFIX) || entryId.startsWith(NutritionLogEntry.WEBSITE_ID_PREFIX)) return false
         var changed: NutritionLogEntry? = null
         _nutritionLogs.value = store.updateNutritionLogs { current ->
             current.map { e ->
@@ -1175,11 +1186,53 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(app) }
         runCatching { IronPulseWidgetUpdater.refreshQuickLogWidgets(app) }
+        scheduleFoodServerSync()
         if (!_settings.value.writeFoodToHealthConnect) return
         viewModelScope.launch(Dispatchers.IO) {
             if (removedIds.isNotEmpty()) HealthConnectSyncManager.deleteNutritionEntries(app, removedIds)
             if (added.isNotEmpty()) HealthConnectSyncManager.writeNutritionEntries(app, added)
         }
+    }
+
+    // ---------------- Food diary on the server (website) ----------------
+
+    private var foodServerSyncJob: Job? = null
+
+    /**
+     * Sends the food diary to the server a little after the last change (several quick edits
+     * make one upload) and brings in food logged on the website. Only when signed in with
+     * auto-sync on; failures are quiet and the next change or app start tries again.
+     */
+    private fun scheduleFoodServerSync(delayMs: Long = 15_000L) {
+        val s = _settings.value
+        if (!s.autoSyncEnabled || s.authToken.isBlank()) return
+        foodServerSyncJob?.cancel()
+        foodServerSyncJob = viewModelScope.launch {
+            delay(delayMs)
+            syncFoodWithServerNow()
+        }
+    }
+
+    /** One food sync with the server; returns the number of website foods now in the diary, or null on failure. */
+    private suspend fun syncFoodWithServerNow(): Int? {
+        val today = LocalDate.now()
+        return store.syncFoodWithServer(_settings.value, _nutritionLogs.value, today).fold(
+            onSuccess = { web ->
+                var changed = false
+                val next = withContext(Dispatchers.IO) {
+                    store.updateNutritionLogs { current ->
+                        FoodServerSync.mergeWebsiteEntries(current, web, today)?.also { changed = true } ?: current
+                    }
+                }
+                if (changed) {
+                    _nutritionLogs.value = next
+                    val app = getApplication<Application>()
+                    runCatching { IronPulseWidgetUpdater.refreshMacrosWidgets(app) }
+                }
+                web.size
+            },
+            onFailure = { null },
+        )
     }
 
     // ---------------- Favourite foods ----------------
@@ -1719,7 +1772,13 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         val cur = stateBefore.exercises.getOrNull(exerciseIndex) ?: return
         val rec = recommendationFor(replacement.id, cur.targetReps)
         val prevSets = ProgressiveOverloadEngine.lastSessionWorkingSets(replacement.id, _history.value)
-        val workingCount = cur.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3)
+        // Sets already ticked off stay with the exercise they were done on; only the rest move.
+        val doneSets = cur.sets.filter { it.completed }
+        val workingCount = if (doneSets.isEmpty()) {
+            cur.sets.count { it.setType != SetType.WARMUP }.coerceAtLeast(3)
+        } else {
+            cur.sets.count { !it.completed && it.setType != SetType.WARMUP }.coerceAtLeast(1)
+        }
         val newSets = (1..workingCount).map { idx ->
             val prev = prevSets.getOrNull(idx - 1) ?: prevSets.lastOrNull()
             LoggedSet(
@@ -1744,31 +1803,47 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
             sets = newSets,
         )
         _workout.update { state ->
-            state.copy(exercises = state.exercises.mapIndexed { idx, ex -> if (idx == exerciseIndex) replaced else ex })
+            if (doneSets.isEmpty()) {
+                state.copy(exercises = state.exercises.mapIndexed { idx, ex -> if (idx == exerciseIndex) replaced else ex })
+            } else {
+                // The finished part leaves any superset; the replacement takes its place in it.
+                val kept = cur.copy(sets = doneSets.mapIndexed { i, s -> s.copy(setNumber = i + 1) }, supersetGroup = null)
+                val list = state.exercises.toMutableList()
+                if (exerciseIndex in list.indices) {
+                    list[exerciseIndex] = kept
+                    list.add(exerciseIndex + 1, replaced)
+                }
+                val groups = TrainingInsights.normalizeGroups(list.map { it.supersetGroup })
+                state.copy(exercises = list.mapIndexed { i, ex -> ex.copy(supersetGroup = groups[i]) })
+            }
         }
         var updatedPlan = false
         val routineId = stateBefore.routineId
         if (alsoUpdatePlan && routineId != null) {
+            // By id only: the workout's position means nothing in a routine edited since it started.
             val routine = _activePlan.value?.routines?.firstOrNull { it.id == routineId }
-            val planIdx = routine?.exercises?.indexOfFirst { it.exerciseId == cur.exerciseId }
-                ?.takeIf { it >= 0 }
-                ?: exerciseIndex.takeIf { routine != null && it in routine.exercises.indices }
+            val planIdx = routine?.exercises?.indexOfFirst { it.exerciseId == cur.exerciseId }?.takeIf { it >= 0 }
             if (planIdx != null) {
                 swapExerciseInRoutine(routineId, planIdx, replacement)
                 updatedPlan = true
             }
         }
+        val keptNote = if (doneSets.isNotEmpty()) " Your ${doneSets.size} finished set${if (doneSets.size == 1) "" else "s"} of ${cur.exerciseName} are kept." else ""
         _swapFeedbackBanner.value = if (updatedPlan) {
-            "⇄ Swapped to ${replacement.name} (workout & plan updated)"
+            "⇄ Swapped to ${replacement.name} (workout & plan updated).$keptNote"
+        } else if (alsoUpdatePlan && routineId != null) {
+            "⇄ Swapped to ${replacement.name} for today. ${cur.exerciseName} isn't in this routine, so the plan is unchanged.$keptNote"
         } else {
-            "⇄ Swapped to ${replacement.name} for today's workout"
+            "⇄ Swapped to ${replacement.name} for today's workout.$keptNote"
         }
         pushWearSnapshot()
     }
 
     fun removeExerciseFromWorkout(exerciseIndex: Int) {
         _workout.update { state ->
-            state.copy(exercises = state.exercises.filterIndexed { i, _ -> i != exerciseIndex })
+            val left = state.exercises.filterIndexed { i, _ -> i != exerciseIndex }
+            val groups = TrainingInsights.normalizeGroups(left.map { it.supersetGroup })
+            state.copy(exercises = left.mapIndexed { i, ex -> ex.copy(supersetGroup = groups[i]) })
         }
         pushWearSnapshot()
     }
@@ -1805,17 +1880,43 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         pushWearSnapshot()
     }
 
+    /**
+     * The bar weight in the current unit. Setup used to store 45 for lb users and a later switch
+     * to kg kept it, so a kg value above 30 is that old lb bar: use 20 kg.
+     */
+    fun effectiveBarWeight(s: AppSettings = _settings.value): Double {
+        val lb = s.weightUnit.equals("lb", ignoreCase = true)
+        val bar = s.barWeightKg
+        return when {
+            bar <= 0.0 -> if (lb) 45.0 else 20.0
+            !lb && bar > 30.0 -> 20.0
+            else -> bar
+        }
+    }
+
     fun addWarmupRamp(exerciseIndex: Int) {
         _workout.update { state ->
             val updated = state.exercises.mapIndexed { idx, ex ->
                 if (idx != exerciseIndex) ex
                 else {
                     val lb = _settings.value.weightUnit == "lb"
-                    val bar = if (lb) 45.0 else _settings.value.barWeightKg
-                    val workingWeight = ex.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight?.takeIf { it > 0.0 } ?: bar
-                    val warmups = ProgressiveOverloadEngine.generateWarmupSets(workingWeight, bar, step = if (lb) 5.0 else 2.5)
-                    val combined = (warmups + ex.sets).mapIndexed { i, s -> s.copy(setNumber = i + 1) }
-                    ex.copy(sets = combined)
+                    val eq = ex.equipment?.lowercase().orEmpty()
+                    val barbell = eq == "barbell" || eq == "e-z curl bar"
+                    val bar = if (barbell) effectiveBarWeight(_settings.value) else 0.0
+                    val step = when {
+                        barbell -> if (lb) 5.0 else 2.5
+                        eq == "dumbbell" || eq == "kettlebells" -> if (lb) 5.0 else 2.0
+                        else -> if (lb) 5.0 else 2.5
+                    }
+                    val workingWeight = ex.sets.firstOrNull { it.setType != SetType.WARMUP }?.weight?.takeIf { it > 0.0 }
+                        ?: if (barbell) bar else 0.0
+                    val warmups = ProgressiveOverloadEngine.generateWarmupSets(workingWeight, bar, step)
+                    if (warmups.isEmpty()) {
+                        ex
+                    } else {
+                        val combined = (warmups + ex.sets).mapIndexed { i, s -> s.copy(setNumber = i + 1) }
+                        ex.copy(sets = combined)
+                    }
                 }
             }
             state.copy(exercises = updated)
@@ -1825,20 +1926,11 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleSupersetWithNext(exerciseIndex: Int) {
         _workout.update { state ->
-            val list = state.exercises.toMutableList()
+            val list = state.exercises
             if (exerciseIndex < 0 || exerciseIndex >= list.lastIndex) return@update state
-            val a = list[exerciseIndex]
-            val b = list[exerciseIndex + 1]
-            if (a.supersetGroup != null && a.supersetGroup == b.supersetGroup) {
-                list[exerciseIndex] = a.copy(supersetGroup = null)
-                list[exerciseIndex + 1] = b.copy(supersetGroup = null)
-            } else {
-                val usedGroups = list.mapNotNull { it.supersetGroup }.toSet()
-                val nextLetter = ('A'..'Z').first { it.toString() !in usedGroups }.toString()
-                list[exerciseIndex] = a.copy(supersetGroup = nextLetter)
-                list[exerciseIndex + 1] = b.copy(supersetGroup = nextLetter)
-            }
-            state.copy(exercises = list)
+            // Same rule as the plan editor: chains of three or more, and unlinking splits the chain.
+            val groups = TrainingInsights.toggleGroupWithNext(list.map { it.supersetGroup }, exerciseIndex)
+            state.copy(exercises = list.mapIndexed { i, ex -> ex.copy(supersetGroup = groups[i]) })
         }
     }
 
@@ -1874,7 +1966,8 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
                 else {
                     val remaining = ex.sets.filterIndexed { i, _ -> i != setIndex }
                         .mapIndexed { i, s -> s.copy(setNumber = i + 1) }
-                    ex.copy(sets = remaining)
+                    // The removed set may have held the record flag: score the rest again.
+                    ex.copy(sets = ProgressiveOverloadEngine.markPrs(remaining, bestE1RmFor(ex.exerciseId)))
                 }
             }
             state.copy(exercises = updated)
@@ -2626,10 +2719,17 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncNow(silent: Boolean = false) {
         viewModelScope.launch {
-            if (!silent) _syncMessage.value = "Syncing workouts & body metrics..."
+            if (!silent) _syncMessage.value = "Syncing workouts, body metrics & food..."
             val res = store.syncAllToServer(_settings.value, _history.value, _measurements.value)
             res.onSuccess { (wCount, mCount) ->
-                _syncMessage.value = "Synced $wCount workouts & $mCount body logs to server."
+                foodServerSyncJob?.cancel()
+                val web = syncFoodWithServerNow()
+                val food = when (web) {
+                    null -> " Food sync failed; it will try again."
+                    0 -> " Food diary sent."
+                    else -> " Food diary sent; $web food${if (web == 1) "" else "s"} from the website."
+                }
+                _syncMessage.value = "Synced $wCount workouts & $mCount body logs to server.$food"
             }.onFailure { err ->
                 if (!silent) _syncMessage.value = "Sync failed: ${err.message}"
             }
@@ -2796,7 +2896,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         private const val AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS = 5 * 60_000L
         private const val ALLOW_ALL_WINDOW_MS = 10 * 60_000L
         internal fun sanitizeProduct(product: ScannedFoodProduct): ScannedFoodProduct {
-            val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(5.0, 5000.0)
+            val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(NutritionEngine.MIN_SERVING_GRAMS, 5000.0)
             return product.copy(
                 barcode = product.barcode.trim(),
                 name = product.name.trim().ifBlank { "Food Item" },
