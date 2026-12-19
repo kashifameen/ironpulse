@@ -113,3 +113,41 @@ def test_fatsecret_proxy_needs_login_only_for_server_keys(monkeypatch):
         headers={"Authorization": "Bearer not-a-real-token"},
     )
     assert bad_token.status_code == 401
+
+
+def test_workout_with_a_custom_exercise_is_saved_and_the_exercise_stays_private():
+    alice, bob = _register(), _register()
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+    custom_id = f"custom_{uuid.uuid4().hex[:8]}"
+    body = {
+        "id": str(uuid.uuid4()), "name": "Push", "started_at": now, "finished_at": now,
+        "sets": [
+            {"exercise_id": custom_id, "exercise_name": "Hammer Strength Press", "set_number": 1, "weight": 60, "reps": 10},
+            {"exercise_id": custom_id, "exercise_name": "Hammer Strength Press", "set_number": 2, "weight": 60, "reps": 9},
+        ],
+    }
+    # The sets point at an exercise the server has never seen: on Postgres that used to fail the
+    # whole workout on the foreign key. The server now adds it as Alice's custom exercise.
+    res = client.post("/api/v1/workouts", headers=alice, json=body)
+    assert res.status_code == 200, res.text
+    assert len(res.json()["sets"]) == 2
+    # Saving again (sync retries) reuses the row instead of failing on a duplicate id.
+    assert client.post("/api/v1/workouts", headers=alice, json=body).status_code == 200
+
+    def library(headers=None):
+        return [e["id"] for e in client.get("/api/v1/exercises", params={"q": "Hammer Strength Press"}, headers=headers or {}).json()]
+
+    assert custom_id in library(alice)
+    assert custom_id not in library(bob)
+    assert custom_id not in library()
+    assert custom_id not in library({"Authorization": "Bearer not-a-token"})
+
+
+def test_health_counts_only_the_shared_exercise_library():
+    before = client.get("/health").json()["exercises_count"]
+    alice = _register()
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+    body = {"name": "Arms", "started_at": now, "finished_at": now,
+            "sets": [{"exercise_id": f"custom_{uuid.uuid4().hex[:8]}", "exercise_name": "Cable thing", "set_number": 1, "weight": 10, "reps": 12}]}
+    assert client.post("/api/v1/workouts", headers=alice, json=body).status_code == 200
+    assert client.get("/health").json()["exercises_count"] == before
