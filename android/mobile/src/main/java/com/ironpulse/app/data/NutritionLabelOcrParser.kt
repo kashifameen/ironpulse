@@ -1,5 +1,6 @@
 package com.ironpulse.app.data
 
+import com.ironpulse.app.data.NutritionEngine.MIN_SERVING_GRAMS
 import kotlin.math.round
 
 data class ParsedNutritionLabel(
@@ -39,13 +40,13 @@ object NutritionLabelOcrParser {
         val lower = normalized.lowercase()
 
         // Detect serving size in grams/ml (e.g. "Serving size: 2/3 cup (55g)", "(45g / 1.6oz)", or "Per 30g serving")
-        val servingGrams = (extractServingGrams(lower) ?: 100.0).safeFinite(100.0).coerceIn(5.0, 2000.0)
+        val servingGrams = (extractServingGrams(lower) ?: 100.0).safeFinite(100.0).coerceIn(MIN_SERVING_GRAMS, 2000.0)
 
         // Detect whether the label's primary column is per 100g/100ml (UK/EU standard) vs per serving (US).
         // Require header-like context so US prose like "made with 100g fruit" doesn't override per-serving scaling.
         val hasPer100 = Regex("""(?:per|typical\s+values(?:\s+per)?|values\s+per|/|in)\s*100\s*(?:g|ml)\b""").containsMatchIn(lower) ||
             Regex("""(?m)^\s*100\s*(?:g|ml)\s*(?:$|\||/|per\b|\d+\s*(?:g|ml)\b)""").containsMatchIn(lower)
-        val isUsServingOnly = !hasPer100 && servingGrams in 5.0..2000.0 && servingGrams != 100.0
+        val isUsServingOnly = !hasPer100 && servingGrams in MIN_SERVING_GRAMS..2000.0 && servingGrams != 100.0
         val scaleTo100 = if (isUsServingOnly) (100.0 / servingGrams).safeFinite(1.0) else 1.0
 
         // Calories: prefer explicit kcal (e.g. "1650kJ / 392kcal", "Energy 392 kcal", "Calories 230", "Calories 0")
@@ -85,7 +86,7 @@ object NutritionLabelOcrParser {
             sugarPer100g = sug100.safeFinite().coerceIn(0.0, 100.0),
             saturatedFatPer100g = sat100.safeFinite().coerceIn(0.0, 100.0),
             sodiumMgPer100g = sod100.safeFinite().coerceIn(0.0, 40000.0),
-            servingGrams = servingGrams.safeFinite(100.0).coerceIn(5.0, 2000.0),
+            servingGrams = servingGrams.safeFinite(100.0).coerceIn(MIN_SERVING_GRAMS, 2000.0),
             detectedBasis = if (isUsServingOnly) "scaled from ${servingGrams.toInt()}g serving" else "per 100g",
             fieldsDetectedCount = detectedCount,
         )
@@ -120,7 +121,7 @@ object NutritionLabelOcrParser {
         )
         for (p in patterns) {
             val v = p.find(lower)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-            if (v != null && v.isFinite() && v in 5.0..2000.0 && v != 100.0) return v
+            if (v != null && v.isFinite() && v in MIN_SERVING_GRAMS..2000.0 && v != 100.0) return v
         }
         return null
     }

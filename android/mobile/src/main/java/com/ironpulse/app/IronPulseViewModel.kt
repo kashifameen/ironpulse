@@ -2896,7 +2896,7 @@ class IronPulseViewModel(app: Application) : AndroidViewModel(app) {
         private const val AUTO_BIOMETRICS_SYNC_DEBOUNCE_MS = 5 * 60_000L
         private const val ALLOW_ALL_WINDOW_MS = 10 * 60_000L
         internal fun sanitizeProduct(product: ScannedFoodProduct): ScannedFoodProduct {
-            val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(5.0, 5000.0)
+            val safeServingGrams = product.servingGrams.safeFinite(100.0).coerceIn(NutritionEngine.MIN_SERVING_GRAMS, 5000.0)
             return product.copy(
                 barcode = product.barcode.trim(),
                 name = product.name.trim().ifBlank { "Food Item" },

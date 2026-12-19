@@ -151,10 +151,24 @@ fun MealsScreen(
     var recipeBeingEdited by remember { mutableStateOf<com.ironpulse.shared.UserRecipe?>(null) }
 
     val targets = remember(settings, measurements, workout.isActive, activePlan, fitbit) { vm.dailyMacroTargets() }
-    val realTodayKey = vm.todayDateKey()
+    var realTodayKey by remember { mutableStateOf(vm.todayDateKey()) }
     var selectedDateKey by remember { mutableStateOf(realTodayKey) }
+    var currentHour by remember { mutableStateOf(java.time.LocalTime.now().hour) }
+    // The screen can stay open past midnight: "today" moves on, and so does the selected day if it
+    // was today, so a late snack isn't filed under yesterday.
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            currentHour = java.time.LocalTime.now().hour
+            val now = vm.todayDateKey()
+            if (now != realTodayKey) {
+                if (selectedDateKey == realTodayKey) selectedDateKey = now
+                realTodayKey = now
+            }
+        }
+    }
     val isToday = selectedDateKey == realTodayKey
-    val defaultSlot = remember { com.ironpulse.app.data.NutritionEngine.mealSlotForHour(java.time.LocalTime.now().hour) }
+    val defaultSlot = remember(currentHour) { com.ironpulse.app.data.NutritionEngine.mealSlotForHour(currentHour) }
     // "today*" names below mean "the selected day"; food and water are added to that day.
     val todaySummary = remember(nutritionLogs, selectedDateKey) { vm.macroSummaryFor(selectedDateKey) }
     val todayEntries = remember(nutritionLogs, selectedDateKey) { vm.nutritionEntriesFor(selectedDateKey) }

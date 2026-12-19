@@ -665,10 +665,11 @@ class OpenFoodFactsClientTest {
 
         val tiny = client.lookupBarcode("5000112637922", settings = settings).getOrThrow()
         assertEquals("Nutritionix", tiny.sourceDatabase)
-        assertEquals(5.0, tiny.servingGrams, 0.01) // clamped to 5g BEFORE scaling
+        // 1.5 + 4 + 0.5 g of macros means the serving weighs at least 6 g, whatever it claims
+        assertEquals(6.0, tiny.servingGrams, 0.01)
         assertTrue(tiny.caloriesPer100g.isFinite())
-        assertEquals(500.0, tiny.caloriesPer100g, 0.1) // 25 * (100 / 5) = 500, NOT 25,000,000!
-        assertEquals(30.0, tiny.proteinPer100g, 0.1)
+        assertEquals(416.7, tiny.caloriesPer100g, 0.1) // 25 * (100 / 6), NOT 25,000,000!
+        assertEquals(25.0, tiny.proteinPer100g, 0.1)
 
         val zero = client.lookupBarcode("5449000131805", settings = settings).getOrThrow()
         assertEquals(100.0, zero.servingGrams, 0.01) // 0.0 falls back to 100g
