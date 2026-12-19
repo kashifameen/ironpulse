@@ -145,6 +145,7 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
     var progressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     val cardioIds by vm.cardioExerciseIds.collectAsState()
     var editNoteIndex by remember { mutableStateOf<Int?>(null) }
+    var confirmRemoveIndex by remember { mutableStateOf<Int?>(null) }
     var holdTimerExerciseName by remember { mutableStateOf<String?>(null) }
 
     // Auto-dismiss live PR celebration banner after 7 seconds
@@ -576,7 +577,10 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                             onOpenHoldTimer = { holdTimerExerciseName = exLog.exerciseName },
                             onToggleDumbbell = { vm.toggleDumbbellDoubled(eIdx) },
                             onEditNote = { editNoteIndex = eIdx },
-                            onRemoveExercise = { vm.removeExerciseFromWorkout(eIdx) },
+                            onRemoveExercise = {
+                                if (exLog.sets.any { it.completed }) confirmRemoveIndex = eIdx
+                                else vm.removeExerciseFromWorkout(eIdx)
+                            },
                             onSetUpdate = { sIdx, w, r, type -> vm.updateSet(eIdx, sIdx, w, r, type) },
                             onAdjustSet = { sIdx, wDelta, rDelta -> vm.adjustSetValue(eIdx, sIdx, wDelta, rDelta) },
                             onCycleRpe = { sIdx -> vm.cycleSetRpe(eIdx, sIdx) },
@@ -688,7 +692,7 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
         PlateCalculatorDialog(
             initialWeight = initW,
             weightUnit = settings.weightUnit,
-            defaultBarWeight = settings.barWeightKg,
+            defaultBarWeight = vm.effectiveBarWeight(settings),
             onDismiss = { plateCalcWeight = null },
             platesOwned = settings.platesOwned,
             onPlatesOwnedChange = { vm.setPlatesOwned(it) },
@@ -830,6 +834,29 @@ fun WorkoutScreen(vm: IronPulseViewModel, onLogFood: () -> Unit = {}) {
                 TextButton(onClick = { showRestPicker = false }) { Text("Cancel") }
             },
         )
+    }
+
+    confirmRemoveIndex?.let { idx ->
+        val target = workout.exercises.getOrNull(idx)
+        if (target == null) {
+            confirmRemoveIndex = null
+        } else {
+            val doneSets = target.sets.count { it.completed }
+            AlertDialog(
+                onDismissRequest = { confirmRemoveIndex = null },
+                title = { Text("Remove ${target.exerciseName}?") },
+                text = { Text("You've logged $doneSets set${if (doneSets == 1) "" else "s"} of this exercise. Removing it deletes them from this workout.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.removeExerciseFromWorkout(idx)
+                        confirmRemoveIndex = null
+                    }) { Text("Remove", color = CoralPrimary) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmRemoveIndex = null }) { Text("Keep") }
+                },
+            )
+        }
     }
 
     if (showDiscardConfirm) {
