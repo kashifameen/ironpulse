@@ -1,5 +1,7 @@
 # IronFajr downloads
 
+The gym app that trains around your prayers. Free, no ads, no account needed.
+
 This page holds the Android app and the watch app. You don't need a GitHub account.
 
 **[Download the Android app](https://github.com/kashifameen/ironpulse/releases/latest/download/IronFajr-Android-Phone.apk)**
